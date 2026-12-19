@@ -11,7 +11,7 @@ from PPC64.Insn use Insn
 from PPC64.Machine use
     Allows, CanExecute, Outcome, allowed, call_level, done, fault, perform, step, step_insn, step_word,
     stuck, wraps
-from PPC64.Memory use all_pass, load
+from PPC64.Memory use all_pass, load, over
 from PPC64Compiler.Encode use encode
 from PPC64Proof.Decoding use encode_decodes
 from PPC64Proof.Loaded use HasCode, Is, Text
@@ -55,7 +55,7 @@ pub fetches : (p : Profile) (rights : Rights) (text : Text) (i : Insn) (from to 
 unfolding step step_word
 fetches p rights text i from to s has is at =
     rw (at,
-        word_at s.bytes from (encode i) (encode_small i is.fields_fit)
+        word_at (over rights.text s.bytes) from (encode i) (encode_small i is.fields_fit)
           (has.byte from (encode i % 256) is.byte_0)
           (has.byte (from + 1) (encode i / 2 ^ 8 % 256) is.byte_1)
           (has.byte (from + 2) (encode i / 2 ^ 16 % 256) is.byte_2)

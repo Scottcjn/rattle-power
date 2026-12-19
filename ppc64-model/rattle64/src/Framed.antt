@@ -17,9 +17,9 @@ from PPC64Proof.Loaded use HasCode, Lies
 from PPC64Proof.Runs use Straight, go, len, stop
 from PPC64Rattle.Bridge use all_in, same_read
 from PPC64Rattle.Calls use load_same, step_ld
-from PPC64Rattle.Performs use Suited, backend, command_performs, in_image, readable_under
+from PPC64Rattle.Performs use Suited, backend, command_performs, readable_under
 from PPC64Rattle.R64 use PlainCommand, command_code, registers
-from PPC64Rattle.Target use Abi, code_of, core_of, many_steps, power
+from PPC64Rattle.Target use Abi, code_of, core_of, in_image, many_steps, no_table, power
 from PPC64Words.Reaches use lies_at, lies_left, lies_right, straight_ends, straight_reaches
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.assembler.specs.Lemmas.Bytes use load-lt
@@ -36,6 +36,7 @@ from RattleMiniProof.Machine.Words use after_keeps
 from RattleNeutral.Neutral use Backend, Performs
 from std.Bool use false, true
 from std.List use List, [], ◌∷◌
+from std.Option use none
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- ld r30, -8(r31), then the command's code
@@ -96,6 +97,7 @@ mod _ (p : Profile) (abi : Abi) (setting : Setting) where
         let code : List Insn = command_code frame.places command in
         let slot : ℕ = frame.pointer - image_depth in
         let small : Rights = record {
+              text = λ _. none;
               readable = readable_under (plain_rights (power p abi) setting now);
               writable = λ _. false;
               executable = in_range setting.image.code;
@@ -122,6 +124,7 @@ mod _ (p : Profile) (abi : Abi) (setting : Setting) where
             writable = λ _ may. absurd (cc may);
             executable = λ _ is_code. is_code;
           })
+          (no_table setting.image)
           reaches.runs
           λ cpu1 n1 same least.
             let cia1 : cpu1.registers.cia ≡ s.cia + 4 * len (i ∷ []) =

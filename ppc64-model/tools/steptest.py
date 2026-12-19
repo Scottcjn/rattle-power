@@ -282,7 +282,7 @@ test g cr xer lr ctr held body =
     let in_text : ℕ → Bool = λ a. leb START a && ltb a end in
     let in_data : ℕ → Bool = λ a. leb DATA a && ltb a (DATA + 256) in
     let rights : Rights =
-          record { readable = λ a. in_text a || in_data a; writable = in_data; executable = in_text } in
+          record { text = λ _. none; readable = λ a. in_text a || in_data a; writable = in_data; executable = in_text } in
     drive BOUND end rights (record {
       gpr = nth g; cr = cr; xer = xer; lr = lr; ctr = ctr; cia = START;
       bytes = λ a.

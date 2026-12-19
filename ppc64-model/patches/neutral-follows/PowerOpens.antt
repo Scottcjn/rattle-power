@@ -1,0 +1,127 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- THEOREM `opening_reaches_power`: upstream's `runs_opening` for the POWER opening
+-- (Frames.antt), from the entry state of a call, in upstream's `Reaches`. In a host on the
+-- POWER chip, if the image's code holds the POWER opening at the entry's address, then the
+-- goal is reached from the entry state if it is reached, in upstream's `From`, from every
+-- core after the opening that is upstream's `IsOpen 0`. The statement is that of the A64
+-- slice's `opening_reaches_a64`, so that the two line up.
+--
+-- It is the case with room on the stack: a `Call` already has upstream's `has_room`.
+--
+-- Hypotheses that upstream does not need:
+--   * the frame's size + 8 is at most 32768 (the opening lowers the stack pointer with one
+--     addi), and the image starts below 2^64;
+--   * registers 25 and 29 of the entry state are numbers below 2^64 (the model does not bound
+--     a register; see PowerBridge.antt). This is why the theorem starts from the entry state
+--     and not, as upstream's `runs_opening`, from any registers that show the entry's core.
+-- Nothing is asked about writes to the code: the run takes it from the image's code table.
+--
+-- The seat asks that the program's target equal upstream's `x86_64`, false for 64 KiB pages.
+--
+-- This file needs the patched upstream; it is checked on the scratch copy only.
+from PPC64.Core use Core, Profile, Rights
+from PPC64Proof.Loaded use HasCode, Lies
+from PPC64Rattle.Frames use opening, opening_runs
+from PPC64Rattle.PowerBridge use opened_is_open
+from PPC64Rattle.PowerChip use power_chip, power_follows, role, view
+from PPC64Rattle.PowerJoins use abi_of
+from PPC64Rattle.Protect use Protected, from_table
+from PPC64Rattle.Target use code_of, code_table, in_image, many_steps
+use PPC64Rattle.Target as Target
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Follows use core_of
+from Rattle.assembler.specs.Lemmas.Running use From, Goal
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Machine use Core as Shown
+from Rattle.assembler.specs.Running use the_processor
+from RattleFunction.Simulation use Reaches, assumes
+from RattleLanguage.Bytes use in_range
+from RattleMiniProof.Activation.Changes use is_ordered
+from RattleMiniProof.Activation.Trees use world_on
+from RattleMiniProof.Control.Entering.Opening use IsOpen, first_heap, is_free
+from RattleMiniProof.Host use mini_abi, runner_of
+from RattleMiniProof.Invariant use Activation
+from RattleNeutral.Seat use Call, Seat, activation_on
+from native.Bool use leb, ltb
+from std.Bool use false, ◌&&◌
+from std.Logic use inr
+from std.Path use ap, refl, ◌∙◌
+
+mod _ (p : Profile) {linked : Linked} {seat : Seat linked}
+    (call : Call (power_chip p) (power_follows p) seat) where
+  abbrev this : Activation linked
+  this = activation_on (power_chip p) (power_follows p) call
+
+  abbrev pc : ℕ
+  pc = call.start.cpu.registers.cia
+
+  abbrev top : ℕ
+  top = call.start.cpu.registers.gpr 25
+
+  -- what the opening may touch: it writes the 24 bytes below the entry stack pointer
+  abbrev small : Rights
+  small = record {
+    text = code_of seat.setting.image;
+    readable = λ _. false;
+    writable = λ a. leb (top - 24) a && ltb a top;
+    executable = in_range seat.setting.image.code;
+  }
+
+  pub opening_reaches_power : {goal : Goal (runner_of this.host)} (over : ℕ)
+      → Lies (code_of seat.setting.image) pc (opening call.plan.size linked.start over)
+      → call.plan.size + 8 ≤ 32768
+      → linked.start < 2 ^ 64
+      → top < 2 ^ 64
+      → call.start.cpu.registers.gpr 29 < 2 ^ 64
+      → (goal.steps ≤ call.start.steps) × (goal.instructions ≤ call.start.instructions)
+      → ((t : Shown)
+          → IsOpen this 0 t
+          → From goal (world_on this call.start.frames call.start.thread (first_heap this)) (pc + 52) t)
+      → Reaches (the_processor (runner_of this.host)) seat.setting goal.Holds call.start
+  unfolding view role
+  opening_reaches_power {goal} over lies small_size small_start narrow narrow29 counts rest =
+      assumes λ valid.
+        let abi = abi_of p (mini_abi (power_chip p) linked.start seat.places) in
+        let order = is_ordered this in
+        let passes = call.is_entry.is_call.passes in
+        let s : Core = Target.core_of call.start.cpu in
+        let has : HasCode (code_of seat.setting.image) small s.bytes = record {
+              byte = from_table (code_of seat.setting.image) s.bytes;
+              may_run = λ address n is_code. (in_image _ _ n is_code).0;
+            } in
+        let protected : Protected (code_of seat.setting.image) small = λ _ _ is_code. inr is_code in
+        let run =
+              opening_runs p small (code_of seat.setting.image) call.plan.size linked.start over s
+                protected lies has (λ address low high. grind (low, high)) small_size
+                (omega (narrow, order.has_reserve, order.has_frame))
+                (omega (narrow, order.has_reserve, order.has_frame))
+                (omega (narrow, order.is_low))
+                (omega (narrow, narrow29, call.has_room, order.is_low))
+                (omega (narrow, narrow29, call.has_room)) in
+        many_steps p abi seat.setting goal.Holds run.reaches.count call.start small s run.last refl
+          (record {
+            readable = λ _ may. absurd (cc may);
+            writable = λ address may.
+                let inside : (top - 24 ≤ address) × (address < top) = grind may in
+                let is_hidden = is_free this address (
+                      omega (inside, narrow, order.has_reserve, order.has_frame, order.has_return)) in
+                grind_qf only is_hidden;
+            executable = λ _ is_code. is_code;
+          })
+          (code_table seat.setting.image)
+          run.reaches.runs
+          λ cpu instructions same least.
+            (rest (core_of (power_chip p) cpu)
+                (opened_is_open p call small (code_of seat.setting.image) narrow run cpu same small_start)).reaches
+              cpu.registers call.start.steps instructions
+              (record {
+                is_at = ap (λ (x : Core). x.cia) same ∙ run.cia;
+                register = refl;
+                xmm = refl;
+                wide = refl;
+                flags = (power_follows p).has_unknown_flags cpu.registers;
+              })
+              (omega (counts, least))

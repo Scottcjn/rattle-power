@@ -1,0 +1,14 @@
+The ten one-token changes on the round-10 model, against the POWER9 step-test results, first 100 of the 600 programs.
+mutant 1 (cond (taken bo bi s) (s.lr % 2 ^ 64)): the model's own run failed: the model was stuck, ran out of steps or met a system call: {0: 69, 2: 18, 1: 13} 
+mutant 2 (effective ra d s = (s.gpr ra + sext 16 d)): check exit 1; programs that differ: 11
+mutant 3: not finished in 240 s (stopped)
+mutant 4 (keeps_count bo = eqb (bo / 2 % 2) 1): the model's own run failed: the model was stuck, ran out of steps or met a system call: {0: 71, 3: 13, 1: 16} 
+mutant 5 ((s.cr / 2 ^ (31 - bi) % 2) 1): check exit 1; programs that differ: 31
+mutant 6 ((cond aa 0 s.cia + sext 14 (bd * 4))): check exit 1; programs that differ: 2
+mutant 7 ((eqb (bo / 2 % 2) 1)): check exit 1; programs that differ: 34
+mutant 8 (execute p (BranchLr bo bi lk) s = link lk s): check exit 1; programs that differ: 9
+mutant 9 ((s.cia + sext 26 (li * 4))): check exit 1; programs that differ: 40
+mutant 10 (cond (holds bo bi s) (s.lr / 4 * 4 % 2 ^ 64)): the model's own run failed: the model was stuck, ran out of steps or met a system call: {0: 59, 3: 15, 1: 26} 
+
+Mutant 3 with STEPTEST_BOUND=300 (100 programs):
+mutant 3 (link lk s = cond lk (record s { lr = s.cia }) s): the model's own run failed: the model was stuck, ran out of steps or met a system call: {3: 45, 0: 43, 1: 12} 

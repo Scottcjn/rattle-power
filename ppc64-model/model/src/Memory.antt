@@ -9,6 +9,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
 from native.Bool use eqb, leb
 from std.Bool use Bool, cond, true, ◌&&◌
+from std.Option use Option, none, some
 
 -- the number that `count` bytes from `address` on make
 unfoldable pub load : (count address : ℕ) (bytes : ℕ → ℕ) → ℕ
@@ -20,6 +21,10 @@ unfoldable pub stored : (count address word : ℕ) (bytes : ℕ → ℕ) → ℕ
 stored zero address word bytes a = bytes a
 stored (suc count) address word bytes a =
     cond (eqb a address) (word % 256) (stored count (address + 1) (word / 256) bytes a)
+
+-- memory with a table of bytes laid over it
+abbrev pub over : (ℕ → Option ℕ) → (ℕ → ℕ) → ℕ → ℕ
+over text bytes address = elim (text address) [ none ↦ bytes address | some n ↦ n ]
 
 pub record Range : Type 0 where
   pub start : ℕ

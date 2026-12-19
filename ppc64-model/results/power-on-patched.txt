@@ -1,22 +1,43 @@
-== rattle64 + patches/neutral-follows/{PowerChip,PowerSimple,PowerJoins,PowerOwed}.antt, mounted on the scratch copy (upstream + the RunsX86 pair + public-helpers + in-frame-pub), with RattleNeutral instantiated on it
-PowerChip.antt: same as the file in patches/ (fd4adc5a9467d9fd…)
-PowerSimple.antt: same as the file in patches/ (7dd527677be52194…)
-PowerJoins.antt: same as the file in patches/ (fc91b0b0f1b8f46f…)
-PowerOwed.antt: same as the file in patches/ (63c2022f868ef822…)
+== rattle64 + patches/neutral-follows/{PowerChip,PowerSimple,PowerJoins,PowerOwed,PowerVacuous,PowerExample,PowerBridge,PowerOpens}.antt, mounted on a scratch copy of upstream with the four patches, RattleNeutral instantiated on it
+cf972f8243cfbbfa7219860ace3d27b5124189277c6cee69a7565a426629eeb1  PowerBridge.antt
+fd4adc5a9467d9fdc668f4fd3f6476c10240a8a862d1b66b43f22609d38149cd  PowerChip.antt
+3e677bdb821c3ee4213ebd3cd6c3de731305924a1dbbf5e9b528a82bc8a7b6a8  PowerExample.antt
+a9decb65a1029a0e7fb30585fe69b311b70caf7ea0185a6bc423f8bba4318067  PowerJoins.antt
+d9d9eb401564b87f9ed90e86074fca139c8f0a29250b5b481728532a9aa68daa  PowerOpens.antt
+c81e2c22648b5b62777bdee80a90e7e0483261589b277925cae9854357a5fdf7  PowerOwed.antt
+7dd527677be5219435dec13ec30e19f25eb4b33c278ea0add808f8dec49d8a41  PowerSimple.antt
+1f9d8372aee0824ee109588cc811f79e5b34e06f2103be33b214d77c5b0b385d  PowerVacuous.antt
 $ antt check --no-cache -j 4 --process-memory 12GiB .
-2026-12-19T09:46:13Z
-neutral-c/src/Neutral.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
-neutral-c/src/Joins.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
-neutral-c/src/LongDivision.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
-neutral-c/src/Owed.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes
-neutral-c/src/Seat.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+2026-12-19T16:53:22Z
+neutral-d/src/Neutral.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+neutral-d/src/Joins.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+neutral-d/src/Lib.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+neutral-d/src/LongDivision.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+neutral-d/src/Owed.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes
+neutral-d/src/Seat.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Protect.antt:10:29: warning: 2 names that this file's `use` lines bring in are used by nothing in it: `none`, `◌∙◌`: take them off those lines (`antt check src/Protect.antt` says where)
+./src/Protect.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Target.antt:17:45: warning: `◌-◌` is brought in here and nothing in this file uses it: take it off the `use` line
+./src/Target.antt: 29 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Performs.antt:12:30: warning: 9 names that this file's `use` lines bring in are used by nothing in it: `Protected`, `Grows`, `rights_at` and 6 more: take them off those lines (`antt check src/Performs.antt` says where)
+./src/Performs.antt: 9 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Framed.antt:17:39: warning: 3 names that this file's `use` lines bring in are used by nothing in it: `backend`, `CanRun`, `true`: take them off those lines (`antt check src/Framed.antt` says where)
 ./src/Framed.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+./src/PowerChip.antt:13:34: warning: `◌<◌` is brought in here and nothing in this file uses it: take it off the `use` line
 ./src/PowerChip.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
-./src/PowerJoins.antt: 8 declaration(s) admitted, 0 rejected, 0 with holes
-./src/PowerOwed.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+./src/PowerBridge.antt: 16 declaration(s) admitted, 0 rejected, 0 with holes
+./src/PowerJoins.antt:11:21: warning: 2 names that this file's `use` lines bring in are used by nothing in it: `Insn`, `List`: take them off those lines (`antt check src/PowerJoins.antt` says where)
+./src/PowerJoins.antt: 7 declaration(s) admitted, 0 rejected, 0 with holes
+./src/PowerOwed.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes
+./src/PowerExample.antt:523:93: note: `example_command` is an `abbrev` with no `unfolding` line of its own, so it unfolds everywhere already: on this `unfolding` line the name does nothing and can go (in `example_can_run`)
+./src/PowerExample.antt:529:93: note: `example_command` is an `abbrev` with no `unfolding` line of its own, so it unfolds everywhere already: on this `unfolding` line the name does nothing and can go (in `example_after`)
+./src/PowerExample.antt: 66 declaration(s) admitted, 0 rejected, 0 with holes
+./src/PowerOpens.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes
 ./src/PowerSimple.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
-./src/Table.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
-./antt-project.json: 74 libraries checked together: 2824 module(s), 52176 declaration(s) admitted, 0 not, in 60.19 s
+./src/PowerVacuous.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Table.antt:19:26: warning: 3 names that this file's `use` lines bring in are used by nothing in it: `suc`, `zero`, `◌≤◌`: take them off those lines (`antt check src/Table.antt` says where)
+./src/Table.antt: 8 declaration(s) admitted, 0 rejected, 0 with holes
+./antt-project.json: 74 libraries checked together: 2829 module(s), 52317 declaration(s) admitted, 0 not, in 41.82 s
+./antt-project.json: note: only dependencies outside this folder declare or rest on Prim.Axiom.ac, Prim.Axiom.lem; this project's own libraries do not
 exit status: 0
-$ antt report .
-report exit status: 0
+antt report . afterwards (from the cache): exit 0, verdict accepted, trust.assumed empty

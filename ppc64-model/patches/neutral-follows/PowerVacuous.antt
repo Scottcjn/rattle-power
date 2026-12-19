@@ -1,0 +1,86 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- THEOREM `avoids_code_is_false`: the hypothesis `AvoidsCode` that `run_command_power`,
+-- `run_owed_power` and `simple_runs_power` had until round 10 is false for every activation
+-- whose image holds a byte of code; and `avoids_code_is_false_at`: it contradicts the theorems'
+-- own hypothesis that the command's code lies in the image. So those three theorems, as they
+-- stood, said nothing about any real image. This file keeps the old definition only to prove that.
+--
+-- Why it is false. `AvoidsCode` spoke of EVERY heap: "in every heap, no byte of the image's code
+-- is writable". Rattle's `Heap` is any list of blocks with any list of touched accesses, and
+-- `is_writable` is true of a byte that lies in a real block and that a touched access wrote. So
+-- one block laid over a byte of the code, with one write to it, is a heap in which that byte is
+-- writable. (No run of a program reaches that heap; the hypothesis did not say "reached".)
+--
+-- This file needs the patched upstream; it is checked on the scratch copy only.
+from PPC64.Core use Profile
+from PPC64Proof.Loaded use Lies, one_more
+from PPC64Rattle.Avoiding use Avoids
+from PPC64Rattle.Framed use framed_code
+from PPC64Rattle.PowerChip use power_chip, power_follows
+from PPC64Rattle.Target use code_of, in_image
+from Prim.Native.Nat use ℕ
+from Rattle.assembler.specs.Loaded use Linked
+from RattleLanguage.Bytes use range
+from RattleLanguage.Options use is_some
+from RattleLanguage.Value use uninit
+
+from RattleMemory.Memory use new_block, pages
+from RattleMini.Words use Command
+from RattleMiniProof.Activation.Changes use is_ordered
+from RattleMiniProof.Invariant use Activation, Heap, rights_in
+from RattleNeutral.Seat use Call, Seat, activation_on
+from std.Bool use false, true
+from std.List use [], ◌∷◌
+from std.Option use some
+from std.Path use ap, ◌≡◌
+
+-- one block that covers this byte alone, and one touched write to it
+abbrev pub heap_over : ℕ → Heap
+heap_over address = record {
+  memory = [ new_block pages (range address 1) λ _. uninit ];
+  touched =
+      [ record { location = record { block = 0; addresses = range address 1 }; writes = true; is_atomic = false } ];
+}
+
+-- in that heap, a byte of the image is writable
+pub is_writable_there : {linked : Linked} (this : Activation linked) (address n : ℕ)
+    → this.host.setting.image.bytes address ≡ some n
+    → (rights_in this (heap_over address)).may_write address ≡ true
+is_writable_there this address n found =
+    let order = is_ordered this in
+    let has : is_some (this.host.setting.image.bytes address) ≡ true = ap is_some found in
+    let apart = this.is_valid.image_is_apart address (grind_qf only has) in
+    let low = this.is_valid.is_mapped address (grind_qf only has) in
+    grind_qf (has, apart, low, order.has_reserve, order.has_frame, order.has_return, order.is_inside)
+
+mod _ (p : Profile) {linked : Linked} {seat : Seat linked}
+    {call : Call (power_chip p) (power_follows p) seat} where
+  abbrev this : Activation linked
+  this = activation_on (power_chip p) (power_follows p) call
+
+  -- the hypothesis as it stood: no byte of the image's code is writable, in any heap
+  abbrev pub AvoidsCode : Type 0
+  AvoidsCode = (h : Heap) → Avoids seat.setting.image (rights_in this h)
+
+  -- THEOREM. It is false as soon as the image's code has one byte.
+  pub avoids_code_is_false : (address n : ℕ)
+      → code_of seat.setting.image address ≡ some n
+      → AvoidsCode
+      → ⊥
+  avoids_code_is_false address n is_code avoids =
+      let can = is_writable_there this address n (in_image _ _ n is_code).1 in
+      let not : (rights_in this (heap_over address)).may_write address ≡ false =
+            avoids (heap_over address) address n is_code in
+      grind_qf only (can, not)
+
+  -- THEOREM. It contradicts what `run_command_power` asks beside it: that the command's code
+  -- lies in the image's code.
+  pub avoids_code_is_false_at : (command : Command) (from : ℕ)
+      → Lies (code_of seat.setting.image) from (framed_code seat.places command)
+      → AvoidsCode
+      → ⊥
+  avoids_code_is_false_at command from (one_more _ _ _ it _) avoids =
+      avoids_code_is_false from _ it.byte_0 avoids

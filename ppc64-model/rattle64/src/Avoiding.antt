@@ -1,30 +1,35 @@
 -- Copyright 2026 Elyan Labs
 -- SPDX-License-Identifier: GPL-3.0-or-later
 --
--- `Avoids`, the part of `Suited` that says a command writes no byte of the image's code,
--- from one fact about the accesses that Rattle's state lists as touched. Rattle's
--- `IsWellFormed` does not give that fact; it is a hypothesis here.
+-- `Avoids`: the command's rights let it write no byte of the image's code. It follows from one
+-- fact about the accesses that Rattle's state lists as touched; Rattle's `IsWellFormed` does not
+-- give that fact, and it is a hypothesis here.
+--
+-- Until round 10 `Avoids` was part of `Suited`, which every theorem about a command asked for.
+-- It no longer is, and no theorem of this library needs `Avoids` now.
 
 from PPC64.Core use Profile
-use PPC64Rattle.Performs
-from PPC64Rattle.Performs use Avoids, Suited, writable_under
-from PPC64Rattle.Target use Abi, power
+from PPC64Rattle.Performs use writable_under
+from PPC64Rattle.Target use Abi, code_of, power
 from Prim.Native.Nat use ℕ
 from RattleFunction.Agreement use IsWellFormed, has_byte
 from RattleFunction.Operations use is_writable, touched_after
-from RattleFunction.Processor use Setting
+from RattleFunction.Processor use Image, Setting
 from RattleFunction.Simulation use State, plain_rights
 from RattleLanguage.Bytes use in_range
 from RattleLanguage.Options use any
 use RattleMachine.History
 from RattleMemory.Memory use Block, Memory
 use RattleMiniProof.Machine.Meaning as Meaning
-from RattleMiniProof.Machine.Meaning use Frame
-from RattleMiniProof.Machine.Scene use Fits
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
 from std.Path use refl, ◌≡◌
+
+-- No byte of the image's code may be written under these rights.
+abbrev pub Avoids : Image → Meaning.Rights → Type 0
+Avoids image rights =
+    (address n : ℕ) → code_of image address ≡ some n → rights.may_write address ≡ false
 
 -- The fact: a byte of a block that a touched access writes lies in a block that may be
 -- written.
@@ -92,19 +97,3 @@ mod _ (p : Profile) (abi : Abi) (setting : Setting) where
               ≡ true = grind_qf only (can, apart) in
         let no : ⊥ = grind_qf only (inside address held wrote, apart) in
         absurd no
-
-  -- so the whole of `Suited` follows from the fit of the frame and the two inclusions
-  pub suited_from : (frame : Frame) (rights : Meaning.Rights) (now : State (power p abi))
-      {bytes : ℕ → ℕ}
-      → IsWellFormed setting now.memory bytes
-      → WritesWritable now.memory now.touched
-      → Fits frame
-      → ((address : ℕ)
-          → rights.may_read address ≡ true
-          → Performs.readable_under (plain_rights (power p abi) setting now) address ≡ true)
-      → ((address : ℕ)
-          → rights.may_write address ≡ true
-          → writable_under (plain_rights (power p abi) setting now) address ≡ true)
-      → Suited p abi setting frame rights now
-  suited_from frame rights now well_formed inside fits reads writes =
-      (fits, reads, writes, avoids_from rights now well_formed inside writes)

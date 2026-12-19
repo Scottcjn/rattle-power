@@ -1,0 +1,49 @@
+machine: ppc64le; cpu		: POWER9 (raw), altivec supported; revision	: 2.3 (pvr 004e 1203)
+programs that the model runs to the end: 503; the machine's registers and data bytes equal the model's: 503
+programs that the model ends in a fault: 97; the machine's fault address, saved registers and data bytes equal the model's: 97
+exit 0
+
+The same programs under qemu-ppc64le 10.1.0 -cpu power9 (a smoke test, not evidence):
+MISMATCH t7 (access base r30 displacement negative, access base r31 displacement positive, ba to a place that is not mapped, bcctr bo=15 lk, bcctr bo=6, store Bits16): fault address: machine 0x0, model 0x7e4
+MISMATCH t48 (b forward, ba, bc forward bo=4, bca): fault address: machine 0x0, model 0x2f50
+MISMATCH t60 (access base r27 displacement positive, access base r28 displacement negative, access base r29 displacement positive, ba lk, ba to a place that is not mapped, bc backward bo=16, bc backward bo=25 lk, bc forward bo=0, bc forward bo=2, bcctr bo=14, bcctr bo=6 lk, bclr bo=20, bl backward, blr lk, load Bits16, load Bits32, load Bits8, store Bits32): fault address: machine 0x0, model 0x294
+MISMATCH t73 (access base r28 displacement negative, bc backward bo=0, bca, bclr bo=16, bclr bo=6, bl backward, blr, load Bits16): fault address: machine 0x0, model 0x6c5c
+MISMATCH t106 (access base r27 displacement positive, access base r31 displacement positive, ba to a place that is not mapped, bl backward, blr, store Bits16, store Bits8): fault address: machine 0x0, model 0xbfc
+MISMATCH t109 (access base r27 displacement positive, access base r29 displacement positive, access base r31 displacement positive, ba, ba to a place that is not mapped, bc forward bo=8, bclr bo=0, bclr bo=25 lk, load Bits32, store Bits64, store Bits8): fault address: machine 0x0, model 0xfffffffffffff408
+MISMATCH t135 (access base r27 displacement positive, access base r28 displacement negative, access base r30 displacement negative, ba to a place that is not mapped, bc backward bo=18, bc forward bo=10 lk, load Bits16, load Bits32, store Bits32): fault address: machine 0x0, model 0xc18
+MISMATCH t136 (access base r27 displacement positive, access base r31 displacement positive, ba, bc forward bo=0, bca, bcl backward bo=20, bclr bo=15, bl backward, blr, blr lk, store Bits16, store Bits32): fault address: machine 0x0, model 0x3054
+MISMATCH t205 (access base r31 displacement positive, ba to a place that is not mapped, load Bits8): fault address: machine 0x0, model 0xfffffffffffffb60
+MISMATCH t231 (access base r30 displacement positive, access base r31 displacement positive, ba to a place that is not mapped, bc backward bo=16 lk, bl backward, blr, load Bits16, store Bits64, store Bits8): fault address: machine 0x0, model 0xfffffffffffffd68
+MISMATCH t243 (access base r28 displacement negative, access base r30 displacement negative, access base r30 displacement positive, ba to a place that is not mapped, bc forward bo=25 lk, bcctr bo=7 lk, bclr bo=27, bclr bo=27 lk, load Bits32, store Bits16, store Bits32): fault address: machine 0x0, model 0xfffffffffffff8e4
+MISMATCH t251 (access base r28 displacement negative, access base r31 displacement positive, bcctr bo=6, bcctr bo=7, bcl backward bo=20, bclr bo=26, bclr bo=4 lk, bl backward, blr, blr lk, load Bits16, load Bits8, store Bits64): xer: machine 0xb90e4dbe, model 0xa00e4dbe
+MISMATCH t277 (ba to a place that is not mapped, bclr bo=2): fault address: machine 0x0, model 0x864
+MISMATCH t282 (access base r31 displacement positive, bc backward bo=26, bca, bcctr bo=7 lk, bclr bo=20 lk, bclr bo=6, bl backward, blr lk, load Bits16): fault address: machine 0x0, model 0xffffffffffffb0a4
+MISMATCH t300 (access base r30 displacement positive, access base r31 displacement positive, ba, ba to a place that is not mapped, bc backward bo=18 lk, bcctr bo=12 lk, bcctr bo=15, bcctr bo=7 lk, bclr bo=7, load Bits16, store Bits8): fault address: machine 0x0, model 0xf0
+MISMATCH t358 (access base r28 displacement negative, bc forward bo=14 lk, bca, load Bits16): fault address: machine 0x0, model 0x188
+MISMATCH t359 (access base r28 displacement negative, access base r30 displacement negative, access base r31 displacement positive, ba to a place that is not mapped, bc backward bo=25 lk, bc backward bo=26 lk, bc forward bo=0 lk, bc forward bo=2 lk, bl backward, blr, load Bits16, store Bits32): fault address: machine 0x0, model 0xfffffffffffff7a8
+MISMATCH t360 (access base r27 displacement positive, access base r31 displacement positive, bc backward bo=0, bc forward bo=12, bcctr bo=12, bclr bo=4, store Bits16, store Bits64): xer: machine 0xb384e7a5, model 0xa004e7a5
+MISMATCH t361 (access base r31 displacement positive, ba lk, ba to a place that is not mapped, bc backward bo=27, load Bits8): fault address: machine 0x0, model 0xfffffffffffffc8c
+MISMATCH t367 (access base r31 displacement positive, bc forward bo=24 lk, bcctr bo=20 lk, bclr bo=20, bclr bo=26 lk, bclr bo=6 lk, bl backward, blr, load Bits16): xer: machine 0xef0f12ba, model 0xe00f12ba
+MISMATCH t389 (access base r27 displacement positive, access base r28 displacement negative, access base r29 displacement positive, access base r30 displacement negative, bc backward bo=0, bc backward bo=25 lk, bc backward bo=26, bcctr bo=14, bcctr bo=4, bclr bo=18, load Bits16, store Bits16, store Bits32, store Bits8): xer: machine 0xf474bfbd, model 0xe004bfbd
+MISMATCH t399 (access base r27 displacement positive, b forward, ba to a place that is not mapped, bc backward bo=26 lk, bc forward bo=0 lk, bc forward bo=14, bcctr bo=4, bclr bo=15, bclr bo=24, bl backward, blr, blr lk, load Bits8): fault address: machine 0x0, model 0xfffffffffffffc38
+MISMATCH t409 (access base r29 displacement positive, access base r30 displacement positive, access base r31 displacement positive, ba lk, bc forward bo=26, bca, bcctr bo=4, bcctr bo=7 lk, bcl backward bo=20, bclr bo=15, bl backward, blr, blr lk, load Bits64, load Bits8, store Bits64, store Bits8): fault address: machine 0x0, model 0xffffffffffffe390
+MISMATCH t441 (ba to a place that is not mapped): fault address: machine 0x0, model 0xfffffffffffff0a8
+MISMATCH t443 (ba to a place that is not mapped, bcctr bo=6): fault address: machine 0x0, model 0xfffffffffffffb18
+MISMATCH t449 (access base r28 displacement negative, access base r30 displacement positive, ba, bc backward bo=26, bc forward bo=14, bc forward bo=14 lk, bca, bcctr bo=15, bcctr bo=20 lk, bcctr bo=6, bclr bo=0, store Bits16, store Bits8): fault address: machine 0x0, model 0xffffffffffffbc58
+MISMATCH t462 (ba to a place that is not mapped, bc forward bo=2 lk, bcctr bo=6 lk): fault address: machine 0x0, model 0xcc8
+MISMATCH t464 (bc forward bo=10): xer: machine 0xf7bfcbea, model 0xe00fcbea
+MISMATCH t515 (access base r29 displacement positive, access base r30 displacement negative, access base r30 displacement positive, ba to a place that is not mapped, bc backward bo=25 lk, bclr bo=10, bclr bo=7, bl backward, blr, load Bits16, load Bits64, store Bits16): fault address: machine 0x0, model 0xeb4
+MISMATCH t520 (access base r28 displacement negative, ba, load Bits8): xer: machine 0x42303a02, model 0x40003a02
+MISMATCH t529 (access base r31 displacement positive, b forward, bc backward bo=0 lk, bc backward bo=16 lk, bc forward bo=4 lk, bcl backward bo=20, blr lk, load Bits16, store Bits8): xer: machine 0x30068080, model 0x20068080
+MISMATCH t531 (bcctr bo=6 lk, bl backward, blr): xer: machine 0x7fffffff, model 0x600fffff
+MISMATCH t532 (access base r27 displacement positive, access base r29 displacement positive, b forward, bc backward bo=24 lk, bc backward bo=26 lk, bc backward bo=8 lk, bc forward bo=16, bcctr bo=20, bcctr bo=6 lk, bcl backward bo=20, blr, load Bits16, load from the program, store Bits32): xer: machine 0xdffbffff, model 0xc00bffff
+MISMATCH t556 (access base r27 displacement positive, access base r29 displacement positive, bc forward bo=10 lk, bca, bclr bo=14 lk, bclr bo=26, load Bits16, store Bits8): fault address: machine 0x0, model 0x19c4
+MISMATCH t563 (bca, bclr bo=4 lk): fault address: machine 0x0, model 0xffffffffffffdca0
+MISMATCH t568 (access base r28 displacement negative, access base r30 displacement positive, access base r31 displacement positive, ba, ba to a place that is not mapped, bc backward bo=24, bc backward bo=24 lk, bc backward bo=27, bcctr bo=12 lk, bcctr bo=20 lk, bcctr bo=6 lk, bclr bo=14, bl backward, blr, load Bits32, load from the program, store Bits16, store Bits8): fault address: machine 0x0, model 0xfffffffffffff090
+MISMATCH t573 (access base r27 displacement positive, bc forward bo=4, bclr bo=12, bclr bo=14, bl backward, blr, load Bits32): xer: machine 0x7fffffff, model 0x600fffff
+MISMATCH t578 (access base r28 displacement negative, access base r29 displacement positive, bc backward bo=0 lk, bc backward bo=16, bc forward bo=10, bca, bcctr bo=12 lk, bclr bo=25 lk, load Bits16, load Bits32, load from the program, store Bits64, store Bits8): fault address: machine 0x0, model 0xffffffffffffeff4
+MISMATCH t599 (access base r29 displacement positive, bca, bcctr bo=4 lk, bclr bo=20, bl backward, blr, load Bits64): fault address: machine 0x0, model 0x4cc8
+machine: qemu-ppc64le -cpu power9; cpu : qemu user mode; qemu-ppc64le version 10.1.0 (Debian 1:10.1.0+ds-5ubuntu2.7)
+programs that the model runs to the end: 503; the machine's registers and data bytes equal the model's: 493
+programs that the model ends in a fault: 97; the machine's fault address, saved registers and data bytes equal the model's: 68
+All 39 differences are qemu's: 29 times it gives fault address 0 for a fetch from a place that is not mapped, 10 times XER keeps bits that the POWER9 clears after mtxer. The POWER9 agrees with the model on all 600.

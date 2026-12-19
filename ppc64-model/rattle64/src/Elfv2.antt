@@ -27,7 +27,8 @@ from PPC64.Exec use count_down, counts, holds, keeps_count, link, next, taken
 from PPC64.Insn use BranchLr, Insn
 from PPC64Proof.Forms use branch_lr_executes
 from PPC64Proof.Loaded use HasCode, Is, Lies, Text, one_more
-from PPC64Rattle.Target use Abi, Grows, code_of, core_of, one_step, power, rights_at
+from PPC64Rattle.Target use
+    Abi, Grows, code_of, core_of, in_image, no_table, one_step, power, rights_at
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.x64_refinement.specs.Convention use Holds, type_of, type_size, word_bytes
 from RattleDenotation.Operations use call
@@ -145,13 +146,6 @@ unit_is_empty setting = record {
   };
 }
 
--- a byte of the image's code is a byte of the image, in its code
-in_image : (inside : Bool) (byte : Option ℕ) (n : ℕ)
-    → cond inside byte none ≡ some n
-    → (inside ≡ true) × (byte ≡ some n)
-in_image true byte n e = (refl, e)
-in_image false byte n e = absurd (cc e)
-
 first_is : (text : Text) (i : Insn) (rest : List Insn) (from : ℕ)
     → Lies text from (i ∷ rest)
     → Is i text from (from + 4)
@@ -216,6 +210,7 @@ mod _ (p : Profile) (image : ℕ) (places : Places) (setting : Setting) where
 
       only_code : Rights
       only_code = record {
+        text = λ _. none;
         readable = λ _. false;
         writable = λ _. false;
         executable = in_range setting.image.code;
@@ -243,6 +238,7 @@ mod _ (p : Profile) (image : ℕ) (places : Places) (setting : Setting) where
               writable = λ address can. absurd (cc can);
               executable = λ address can. can;
             })
+            (no_table setting.image)
             stepped
             λ cpu same.
               arrives (inl (record {

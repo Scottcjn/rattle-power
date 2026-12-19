@@ -1,0 +1,320 @@
+model: /path/to/build/rattle-ppc64-model/stage/model
+corpus: /path/to/build/rattle-ppc64-model/../rattle-harness/corpus/corpus-seed1.jsonl.zst
+profile: isa_3_0; records with outcome ok: 70500; other outcomes: {}
+mnemonic    records    agree  disagree  undef-tagged
+add             604      604         0             0
+add.            604      604         0             0
+addc            604      604         0             0
+addc.           604      604         0             0
+addco           604      604         0             0
+addco.          604      604         0             0
+adde            860      860         0             0
+adde.           860      860         0             0
+addeo           860      860         0             0
+addeo.          860      860         0             0
+addi            470      470         0             0
+addic           432      432         0             0
+addic.          432      432         0             0
+addis           470      470         0             0
+addme           378      378         0             0
+addme.          378      378         0             0
+addmeo          378      378         0             0
+addmeo.         378      378         0             0
+addo            604      604         0             0
+addo.           604      604         0             0
+addze           378      378         0             0
+addze.          378      378         0             0
+addzeo          378      378         0             0
+addzeo.         378      378         0             0
+and             604      604         0             0
+and.            604      604         0             0
+andc            604      604         0             0
+andc.           604      604         0             0
+andi.           416      416         0             0
+andis.          416      416         0             0
+cmp             836      836         0             0
+cmpi            628      628         0             0
+cmpl            836      836         0             0
+cmpli           596      596         0             0
+cntlzd          350      350         0             0
+cntlzd.         350      350         0             0
+cnttzd          350      350         0             0
+cnttzd.         350      350         0             0
+divd            662      662         0            59
+divd.           662      662         0            59
+divdo           662      662         0            60
+divdo.          662      662         0            62
+divdu           662      662         0            45
+divdu.          662      662         0            47
+divduo          662      662         0            45
+divduo.         662      662         0            47
+eqv             604      604         0             0
+eqv.            604      604         0             0
+extsb           350      350         0             0
+extsb.          350      350         0             0
+extsh           350      350         0             0
+extsh.          350      350         0             0
+extsw           350      350         0             0
+extsw.          350      350         0             0
+isel            438      438         0             0
+mfcr            194      194         0             0
+mfctr           194      194         0             0
+mflr            194      194         0             0
+mfxer           194      194         0             0
+mtcrf           400      400         0             0
+mtctr           244      244         0             0
+mtlr            244      244         0             0
+mtocrf          208      208         0             0
+mtxer           244       61       183             0
+mulhd           604      604         0             0
+mulhd.          604      604         0             0
+mulhdu          604      604         0             0
+mulhdu.         604      604         0             0
+mulld           604      604         0             0
+mulld.          604      604         0             0
+mulldo          604      604         0             0
+mulldo.         604      604         0             0
+mulli           432      432         0             0
+nand            604      604         0             0
+nand.           604      604         0             0
+neg             350      350         0             0
+neg.            350      350         0             0
+nego            350      350         0             0
+nego.           350      350         0             0
+nor             604      604         0             0
+nor.            604      604         0             0
+or              664      664         0             0
+or.             604      604         0             0
+orc             604      604         0             0
+orc.            604      604         0             0
+ori             416      416         0             0
+oris            416      416         0             0
+popcntd         350      350         0             0
+rldcl           948      948         0             0
+rldcl.          948      948         0             0
+rldic           722      722         0             0
+rldic.          722      722         0             0
+rldicl          722      722         0             0
+rldicl.         722      722         0             0
+rldicr          722      722         0             0
+rldicr.         722      722         0             0
+rldimi          722      722         0             0
+rldimi.         722      722         0             0
+sld             588      588         0             0
+sld.            588      588         0             0
+srad            588      588         0             0
+srad.           588      588         0             0
+sradi           496      496         0             0
+sradi.          496      496         0             0
+srd             588      588         0             0
+srd.            588      588         0             0
+subf            604      604         0             0
+subf.           604      604         0             0
+subfc           604      604         0             0
+subfc.          604      604         0             0
+subfco          604      604         0             0
+subfco.         604      604         0             0
+subfe           860      860         0             0
+subfe.          860      860         0             0
+subfeo          860      860         0             0
+subfeo.         860      860         0             0
+subfic          432      432         0             0
+subfme          378      378         0             0
+subfme.         378      378         0             0
+subfmeo         378      378         0             0
+subfmeo.        378      378         0             0
+subfo           604      604         0             0
+subfo.          604      604         0             0
+subfze          378      378         0             0
+subfze.         378      378         0             0
+subfzeo         378      378         0             0
+subfzeo.        378      378         0             0
+xor             604      604         0             0
+xor.            604      604         0             0
+xori            416      416         0             0
+xoris           416      416         0             0
+TOTAL         70500    70317       183           424
+verdict codes of disagreements: sum of 1 gpr, 2 CR, 4 XER, 8 LR, 16 CTR, 32 cia; 64 sc; 128 not decoded
+  id 68387 mtxer 0x7f4103a6 verdict 4
+  id 68388 mtxer 0x7fe103a6 verdict 4
+  id 68389 mtxer 0x7e2103a6 verdict 4
+  id 68392 mtxer 0x7f4103a6 verdict 4
+  id 68394 mtxer 0x7ca103a6 verdict 4
+  id 68397 mtxer 0x7f2103a6 verdict 4
+  id 68399 mtxer 0x7e6103a6 verdict 4
+  id 68401 mtxer 0x7c2103a6 verdict 4
+  id 68402 mtxer 0x7c2103a6 verdict 4
+  id 68403 mtxer 0x7fe103a6 verdict 4
+  id 68405 mtxer 0x7e4103a6 verdict 4
+  id 68406 mtxer 0x7e6103a6 verdict 4
+  id 68408 mtxer 0x7da103a6 verdict 4
+  id 68409 mtxer 0x7fa103a6 verdict 4
+  id 68411 mtxer 0x7ec103a6 verdict 4
+  id 68412 mtxer 0x7c0103a6 verdict 4
+  id 68413 mtxer 0x7c0103a6 verdict 4
+  id 68415 mtxer 0x7c0103a6 verdict 4
+  id 68416 mtxer 0x7c2103a6 verdict 4
+  id 68417 mtxer 0x7c2103a6 verdict 4
+  id 68425 mtxer 0x7da103a6 verdict 4
+  id 68426 mtxer 0x7da103a6 verdict 4
+  id 68427 mtxer 0x7da103a6 verdict 4
+  id 68428 mtxer 0x7fc103a6 verdict 4
+  id 68429 mtxer 0x7d8103a6 verdict 4
+  id 68430 mtxer 0x7fa103a6 verdict 4
+  id 68431 mtxer 0x7e6103a6 verdict 4
+  id 68432 mtxer 0x7fa103a6 verdict 4
+  id 68433 mtxer 0x7e4103a6 verdict 4
+  id 68434 mtxer 0x7e8103a6 verdict 4
+  id 68435 mtxer 0x7ee103a6 verdict 4
+  id 68436 mtxer 0x7f2103a6 verdict 4
+  id 68437 mtxer 0x7ca103a6 verdict 4
+  id 68438 mtxer 0x7c2103a6 verdict 4
+  id 68439 mtxer 0x7c6103a6 verdict 4
+  id 68440 mtxer 0x7c6103a6 verdict 4
+  id 68441 mtxer 0x7ee103a6 verdict 4
+  id 68444 mtxer 0x7d4103a6 verdict 4
+  id 68445 mtxer 0x7c8103a6 verdict 4
+  id 68446 mtxer 0x7d2103a6 verdict 4
+  id 68447 mtxer 0x7c8103a6 verdict 4
+  id 68448 mtxer 0x7d8103a6 verdict 4
+  id 68449 mtxer 0x7ea103a6 verdict 4
+  id 68450 mtxer 0x7d6103a6 verdict 4
+  id 68451 mtxer 0x7d0103a6 verdict 4
+  id 68452 mtxer 0x7fe103a6 verdict 4
+  id 68453 mtxer 0x7e0103a6 verdict 4
+  id 68454 mtxer 0x7ea103a6 verdict 4
+  id 68457 mtxer 0x7d6103a6 verdict 4
+  id 68460 mtxer 0x7c6103a6 verdict 4
+  id 68461 mtxer 0x7ea103a6 verdict 4
+  id 68462 mtxer 0x7ec103a6 verdict 4
+  id 68463 mtxer 0x7d4103a6 verdict 4
+  id 68464 mtxer 0x7c4103a6 verdict 4
+  id 68465 mtxer 0x7e8103a6 verdict 4
+  id 68466 mtxer 0x7ec103a6 verdict 4
+  id 68467 mtxer 0x7d4103a6 verdict 4
+  id 68468 mtxer 0x7c2103a6 verdict 4
+  id 68469 mtxer 0x7fe103a6 verdict 4
+  id 68470 mtxer 0x7c6103a6 verdict 4
+  id 68471 mtxer 0x7d2103a6 verdict 4
+  id 68472 mtxer 0x7d0103a6 verdict 4
+  id 68473 mtxer 0x7f6103a6 verdict 4
+  id 68475 mtxer 0x7ec103a6 verdict 4
+  id 68476 mtxer 0x7fe103a6 verdict 4
+  id 68477 mtxer 0x7ec103a6 verdict 4
+  id 68478 mtxer 0x7c8103a6 verdict 4
+  id 68479 mtxer 0x7d6103a6 verdict 4
+  id 68480 mtxer 0x7e0103a6 verdict 4
+  id 68481 mtxer 0x7cc103a6 verdict 4
+  id 68482 mtxer 0x7fc103a6 verdict 4
+  id 68483 mtxer 0x7d2103a6 verdict 4
+  id 68484 mtxer 0x7ca103a6 verdict 4
+  id 68485 mtxer 0x7c8103a6 verdict 4
+  id 68486 mtxer 0x7c8103a6 verdict 4
+  id 68489 mtxer 0x7fe103a6 verdict 4
+  id 68490 mtxer 0x7e6103a6 verdict 4
+  id 68491 mtxer 0x7dc103a6 verdict 4
+  id 68492 mtxer 0x7e6103a6 verdict 4
+  id 68493 mtxer 0x7d8103a6 verdict 4
+  id 68497 mtxer 0x7ec103a6 verdict 4
+  id 68499 mtxer 0x7e2103a6 verdict 4
+  id 68500 mtxer 0x7ce103a6 verdict 4
+  id 68501 mtxer 0x7e8103a6 verdict 4
+  id 68502 mtxer 0x7c8103a6 verdict 4
+  id 68504 mtxer 0x7f6103a6 verdict 4
+  id 68505 mtxer 0x7ee103a6 verdict 4
+  id 68506 mtxer 0x7d0103a6 verdict 4
+  id 68507 mtxer 0x7c8103a6 verdict 4
+  id 68508 mtxer 0x7cc103a6 verdict 4
+  id 68509 mtxer 0x7ea103a6 verdict 4
+  id 68510 mtxer 0x7ca103a6 verdict 4
+  id 68511 mtxer 0x7c6103a6 verdict 4
+  id 68512 mtxer 0x7cc103a6 verdict 4
+  id 68513 mtxer 0x7ce103a6 verdict 4
+  id 68515 mtxer 0x7f2103a6 verdict 4
+  id 68516 mtxer 0x7fa103a6 verdict 4
+  id 68517 mtxer 0x7d2103a6 verdict 4
+  id 68518 mtxer 0x7ce103a6 verdict 4
+  id 68519 mtxer 0x7ca103a6 verdict 4
+  id 68520 mtxer 0x7ea103a6 verdict 4
+  id 68521 mtxer 0x7da103a6 verdict 4
+  id 68522 mtxer 0x7f6103a6 verdict 4
+  id 68523 mtxer 0x7e6103a6 verdict 4
+  id 68525 mtxer 0x7c8103a6 verdict 4
+  id 68526 mtxer 0x7e6103a6 verdict 4
+  id 68527 mtxer 0x7d4103a6 verdict 4
+  id 68529 mtxer 0x7cc103a6 verdict 4
+  id 68530 mtxer 0x7e0103a6 verdict 4
+  id 68531 mtxer 0x7ca103a6 verdict 4
+  id 68532 mtxer 0x7c2103a6 verdict 4
+  id 68534 mtxer 0x7de103a6 verdict 4
+  id 68535 mtxer 0x7f8103a6 verdict 4
+  id 68537 mtxer 0x7de103a6 verdict 4
+  id 68539 mtxer 0x7f0103a6 verdict 4
+  id 68541 mtxer 0x7f8103a6 verdict 4
+  id 68542 mtxer 0x7d4103a6 verdict 4
+  id 68543 mtxer 0x7ec103a6 verdict 4
+  id 68544 mtxer 0x7e8103a6 verdict 4
+  id 68545 mtxer 0x7e6103a6 verdict 4
+  id 68546 mtxer 0x7f0103a6 verdict 4
+  id 68548 mtxer 0x7f8103a6 verdict 4
+  id 68549 mtxer 0x7c4103a6 verdict 4
+  id 68550 mtxer 0x7c6103a6 verdict 4
+  id 68552 mtxer 0x7e2103a6 verdict 4
+  id 68553 mtxer 0x7e8103a6 verdict 4
+  id 68554 mtxer 0x7f2103a6 verdict 4
+  id 68555 mtxer 0x7d2103a6 verdict 4
+  id 68556 mtxer 0x7c0103a6 verdict 4
+  id 68557 mtxer 0x7ee103a6 verdict 4
+  id 68558 mtxer 0x7c0103a6 verdict 4
+  id 68559 mtxer 0x7f2103a6 verdict 4
+  id 68560 mtxer 0x7ca103a6 verdict 4
+  id 68561 mtxer 0x7ee103a6 verdict 4
+  id 68563 mtxer 0x7de103a6 verdict 4
+  id 68564 mtxer 0x7e4103a6 verdict 4
+  id 68565 mtxer 0x7d6103a6 verdict 4
+  id 68566 mtxer 0x7da103a6 verdict 4
+  id 68567 mtxer 0x7da103a6 verdict 4
+  id 68568 mtxer 0x7ec103a6 verdict 4
+  id 68569 mtxer 0x7f6103a6 verdict 4
+  id 68570 mtxer 0x7e6103a6 verdict 4
+  id 68571 mtxer 0x7c0103a6 verdict 4
+  id 68573 mtxer 0x7de103a6 verdict 4
+  id 68574 mtxer 0x7d8103a6 verdict 4
+  id 68575 mtxer 0x7c2103a6 verdict 4
+  id 68577 mtxer 0x7d6103a6 verdict 4
+  id 68578 mtxer 0x7c0103a6 verdict 4
+  id 68579 mtxer 0x7ca103a6 verdict 4
+  id 68580 mtxer 0x7f2103a6 verdict 4
+  id 68581 mtxer 0x7d6103a6 verdict 4
+  id 68582 mtxer 0x7e2103a6 verdict 4
+  id 68583 mtxer 0x7c8103a6 verdict 4
+  id 68584 mtxer 0x7c0103a6 verdict 4
+  id 68585 mtxer 0x7f0103a6 verdict 4
+  id 68588 mtxer 0x7fa103a6 verdict 4
+  id 68589 mtxer 0x7fc103a6 verdict 4
+  id 68591 mtxer 0x7f6103a6 verdict 4
+  id 68592 mtxer 0x7e2103a6 verdict 4
+  id 68593 mtxer 0x7fc103a6 verdict 4
+  id 68594 mtxer 0x7fe103a6 verdict 4
+  id 68595 mtxer 0x7fe103a6 verdict 4
+  id 68596 mtxer 0x7fe103a6 verdict 4
+  id 68599 mtxer 0x7c2103a6 verdict 4
+  id 68600 mtxer 0x7f6103a6 verdict 4
+  id 68601 mtxer 0x7c0103a6 verdict 4
+  id 68602 mtxer 0x7d4103a6 verdict 4
+  id 68603 mtxer 0x7de103a6 verdict 4
+  id 68605 mtxer 0x7c4103a6 verdict 4
+  id 68606 mtxer 0x7ca103a6 verdict 4
+  id 68607 mtxer 0x7da103a6 verdict 4
+  id 68608 mtxer 0x7d0103a6 verdict 4
+  id 68609 mtxer 0x7f2103a6 verdict 4
+  id 68610 mtxer 0x7f0103a6 verdict 4
+  id 68613 mtxer 0x7e4103a6 verdict 4
+  id 68615 mtxer 0x7e4103a6 verdict 4
+  id 68617 mtxer 0x7d6103a6 verdict 4
+  id 68618 mtxer 0x7f6103a6 verdict 4
+  id 68619 mtxer 0x7d6103a6 verdict 4
+  id 68620 mtxer 0x7d6103a6 verdict 4
+  id 68621 mtxer 0x7e8103a6 verdict 4
+  id 68622 mtxer 0x7fa103a6 verdict 4
+  id 68625 mtxer 0x7c6103a6 verdict 4

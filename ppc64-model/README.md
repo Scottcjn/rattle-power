@@ -20,19 +20,31 @@ upstream commit 3237c1496bb7566637d2bacf51c67d8c984d4e56, kept outside this fold
 `upstream/` is an unmodified copy of that commit's AnTT sources (see "The copy of upstream"
 below); `rattle64/` mounts Rattle's own libraries from it.
 
-## STATUS FOR THE SIBLING PROJECTS (round 9, 2026-12-19)
+## STATUS (round 10, 2026-12-19)
 
-**Correction: the round-8 theorems `run_command_power`, `run_owed_power` and
-`simple_runs_power` are empty.** They check, but their hypothesis `AvoidsCode` is false for every
-program that has code, so nothing follows from them. See "Round 9", item 1. The neutral files
-(`../neutral/`), the five projects on the unmodified upstream and the patches do not use it.
-Read what this README says of those three theorems below with that in mind.
+**The gap reported in round 9 is closed.** `run_command_power`, `run_owed_power` and
+`simple_runs_power` had a hypothesis, `AvoidsCode`, that no image with code can meet, so they said
+nothing about any real program. Now:
 
-**Stopped: the disk `/path/to/disk` (checker, upstream copies, caches) left the USB bus on
-2026-12-19 at 09:54.** Nothing has been checked since. The sources of the five projects are
-unchanged since the last full check of `rattle64` (2,821 modules, 52,199 declarations, exit 0).
+* that `AvoidsCode` is false is a theorem (`PowerVacuous.avoids_code_is_false`);
+* the hypothesis is gone from the three theorems: the proofs take the code from the image's code
+  table, and the processor they speak of still fetches from memory;
+* they are not empty: `PowerExample.antt` applies `run_command_power` to a closed program, linked
+  text, call and state, with no hypothesis left.
 
-**Newest: a fourth patch, `function-layer-public.RunsX86.patch`**, applied after the other
+Also new: the state after the POWER opening is open and laid out in upstream's sense
+(`PowerBridge.antt`), and the opening is run in upstream's `Reaches` (`PowerOpens.antt`).
+
+**Not done: upstream's `prologue_runs` for POWER, the return, and upstream's `Implements` for a
+function compiled from MIR.** Every seat still needs a program whose target record equals
+`x86_64`'s, which is false for a target with 64 KiB pages. Details: "Round 10".
+
+Where an older section below says `AvoidsCode`, `Avoids` in `Suits`, or `suited_from`, it
+describes that round, not the files as they are.
+
+## Patches for the sibling projects (round 9)
+
+**A fourth patch, `function-layer-public.RunsX86.patch`**, applied after the other
 three (sha256 b8ec07eb64abc90df4a70c59df885cf599edd8be072422fb5a3c23155c032703, 9 files). It
 makes public, outside every `x86` block, the helpers of `Control/Returning.antt` (`is_out`,
 `IsLeaving`, `HasResult`, `HasGone`, `signature`, `has_passing`, `limits`, `same_result`,
@@ -146,13 +158,9 @@ $M/neutral-unpatched`). Checking `rattle64` checks all of upstream's bootstrap p
 (74 libraries together, counting this one).
 
 The outcome of the last run on the files listed in `results/SOURCES.sha256` is in
-`results/antt-check-*.txt` and is summed up in the hand-back report. Last run (2026-12-19, all
-with `--no-cache`, all exit 0): model 130 modules, 3,731 declarations; compiler 135, 3,760; proof
-145, 3,826; words 155, 3,911; rattle64 2,820 modules, 52,154 declarations, each with 0 not
-admitted and 0 holes (round 8; `PPC64Rattle` gained `Table`; `RattleNeutral`, which it
-mounts, gained `Seat` and `Owed`). `antt report .` after each: verdict `accepted`,
-`trust.assumed` empty; for rattle64, 28 modules are `accepted:with-axioms`, all 28 in
-upstream's `seplogic` library, none in a POWER file.
+`results/antt-check-*.txt`. Last run (round 10, 2026-12-19, all with `--no-cache`, all exit 0):
+model 130 modules, 3,732 declarations; compiler 135, 3,761; proof 145, 3,827; words 155, 3,913;
+rattle64 2,821 modules, 52,204 declarations, each with 0 not admitted.
 On the patched scratch copies (`results/patch-neutral-follows.txt`, `--no-cache`, exit 0 each):
 upstream's bootstrap proof with the sibling's patch and `executes-threaded.patch`, 2,755 modules,
 51,459 declarations; the same with `upstream-invariant.patch`, 51,464; rattle64 with `Owed`,
@@ -1209,7 +1217,7 @@ the word `mod` of an inner block's header for a name, and so judges some blocks 
 
 ## Round 9
 
-### 1. `AvoidsCode` cannot be met (found by reading; not yet a theorem in AnTT)
+### 1. `AvoidsCode` cannot be met (found by reading; a theorem since round 10)
 
 `PowerOwed.antt` assumes `AvoidsCode = (h : Heap) → Avoids image (rights_in this h)`: in EVERY heap
 no byte of the image's code may be written. Upstream's `Heap` is any memory with any list of
@@ -1230,7 +1238,7 @@ the draft `PowerOpens.antt` can be met, and should follow from the valid state t
 
 The cause is that the model's step fetches from memory, so the proofs must keep the code
 unwritten. Upstream's x86 processor and the A64 sibling take the instruction from the image.
-The way out is started, not checked and not applied: `patches/code-table/`.
+The way out was the code table: done in round 10.
 
 ### 2. The frame in the model (`rattle64/src/Frames.antt`; checked, on the unmodified upstream)
 
@@ -1254,7 +1262,7 @@ run on 3 programs each, ten change 2 of the 3 and one changes all 3, and AnTT re
 
 `patches/neutral-follows/README.md`, item 5.
 
-### 4. Not done
+### 4. Not done at the end of round 9 (see "Round 10" for what is)
 
 * `PowerBridge.antt` and `PowerOpens.antt` (upstream's `HasRegisters`, `IsOpen 0`, `IsLaidOut` after
   the POWER opening) are drafts; there is no record that AnTT checked them.
@@ -1266,6 +1274,111 @@ run on 3 programs each, ten change 2 of the 3 and one changes all 3, and AnTT re
 * Any seat for POWER still needs `target ≡ x86_64`, which is false for a target with 64 KiB pages
   ("Round 8", item 4). So even a finished `Implements` would hold only of a program whose target
   record equals x86_64's.
+
+## Round 10
+
+### 1. `AvoidsCode` is false: a theorem (`patches/neutral-follows/PowerVacuous.antt`)
+
+    avoids_code_is_false : (address n : ℕ)
+        → code_of seat.setting.image address ≡ some n → AvoidsCode → ⊥
+    avoids_code_is_false_at : (command : Command) (from : ℕ)
+        → Lies (code_of seat.setting.image) from (framed_code seat.places command) → AvoidsCode → ⊥
+
+for every profile, seat and call. `AvoidsCode` is written out there as it was in `PowerOwed.antt`.
+`is_writable_there` is the reason, for any activation on any chip: some heap makes any given
+byte outside the two excluded parts of the stack writable.
+
+### 2. The code table
+
+* **The trusted model changed.** `Rights` (`model/src/Core.antt`) has a field `text`, a code table;
+  `step` fetches `load 4 s.cia (over rights.text s.bytes)`: the table's byte where it has one,
+  else memory's. With an empty table that is the old fetch.
+* `Target.power`, the processor the theorems speak of, uses the **empty** table (`allowed_by`), so it
+  fetches from memory as before. Only the rights that a proof runs under carry
+  `text = code_of image`. `Target.one_step` joins the two at each step, by upstream's
+  `IsWellFormed.has_image`: memory holds the image's bytes in every valid state. It, `after` and
+  `many_steps` have a new hypothesis, `OfImage setting.image small.text` (a byte of the table is the
+  image's); `no_table` and `code_table` prove it for the two tables in use.
+* Where the obligation went: a run that overwrites its own code leaves the valid states, and upstream's
+  `Reaches` lets a proof assume validity at each step. So such a run is outside what the theorems
+  say, as it is for upstream's x86; that a loader and kernel keep the code unwritten is still not
+  proved here.
+* `Protected text rights` asks of each byte of the text that it may not be written OR is in the table.
+* `Avoids` is no longer a clause of `Suited` (the `Suits` of `command_performs` and the framed
+  backend). **`suited_from` is removed**: it existed to prove that clause. `avoids_from` and the
+  lemmas on `WritesWritable` stay; nothing needs them now.
+* `Table.table_is_model` has a new hypothesis, that the rights' own table is empty
+  (`(a : ℕ) → rights.text a ≡ none`). `same_may_run` and `same_step` are stated as before.
+
+Because `step` is trusted, its tests were run again: see 5.
+
+### 3. The three theorems without the hypothesis
+
+`PowerOwed.antt`. What `run_command_power` asks, in full: upstream's `IsLaidOut`; `PlainCommand
+command` and at most 10 registers; fewer than 2^22 instructions, lying in the image's code at `from`;
+upstream's `HasRegisters`; the image's address in its slot of the frame; upstream's `CanRun`; and
+the continuation. Its seat contains `is_for_x86` (the program's target equals `x86_64`).
+
+### 4. A closed example (`patches/neutral-follows/PowerExample.antt`)
+
+One function, a linked text that holds the 13 POWER instructions of "store the doubleword 42 at 24
+below the frame pointer", the image, a `Seat`, a `Call` with its entry state, and the state after a
+prologue, all given outright. For every profile `p`, with no other hypothesis:
+
+* `example_call : Call (power_chip p) (power_follows p) example_seat`;
+* `example_runs`: `run_command_power` applied, in upstream's `From`;
+* `example_reaches`: in upstream's `Reaches`, a state whose memory holds 42 there.
+
+`Reaches` may assume at each step that the state is valid, and it holds of a failed thread, so three
+more theorems say that the conclusion is not had for nothing: `example_starts_valid` (the first
+state is `IsWellFormed`), `example_starts_otherwise` (0 is there at first), `example_has_not_failed`
+(its thread has not faulted, panicked or run out of stack).
+
+What it is not: the function's MIR body is `skip` and unrelated to the stored 42, and the state after
+the prologue is written down, not reached by running one. It shows that the hypotheses can be met
+together on an image with real code, not that a compiled function is right.
+
+Controls, each rejected by AnTT: the goal says 43; the code's range is one instruction short; the
+command stores 41; the stack pointer is off by 8.
+
+The same 13 words, at the same addresses, ran on the POWER9 (`tools/gen_example.py`,
+`demo/example.elf`, `demo/example-talos.txt`): the doubleword 42 is there and the exit status is 42. With
+the constant's last instruction changed to 43 it is 43. The code around the 13 words is
+hand-written and nothing is proved of it.
+
+### 5. What was run
+
+| what | where the output is | result |
+|---|---|---|
+| the five projects on the unmodified upstream, `--no-cache` | `results/antt-check-*.txt` | all exit 0, 0 not admitted; counts under "How to check" |
+| rattle64 + the eight `Power*.antt` on upstream with the four patches, `--no-cache` | `results/power-on-patched.txt` | 2,829 modules, 52,317 declarations, 0 not, exit 0; report `accepted`, `trust.assumed` empty |
+| corpus replay, POWER9 profile | `results/replay-seed*-power9-round10.txt` | 70,500 of 70,500; 70,499 of 70,499 |
+| the same, records with one bit flipped | `results/replay-seed*-mutated-records-round10.txt` | all rejected |
+| the same, plain ISA 3.0 profile | `results/replay-seed1-isa_3_0-round10.txt` | 183 disagree, all `mtxer`, the same table as before |
+| step test on the POWER9, run again | `results/steptest-seed1-round10-talos.txt` | 503 of 503 and 97 of 97; the programs made from the new model are byte for byte the old ones |
+| step mutants on the new model, first 100 programs | `results/step-mutants-seed1-round10.txt` | all ten detected: six by disagreeing with the machine (2 to 40 programs), four because the model itself gets stuck or runs out of steps (one of them, mutant 3, with the step bound at 300) |
+
+The corpus and the step test run the model with an empty table. The fetch from a table is tested by
+nothing; what the theorems about `power` need of it is proved (`one_step`). The compiler's code did
+not change, so the earlier runs of compiled commands on the POWER9 were not repeated.
+
+### 6. The bridge and the opening
+
+* `PowerBridge.antt` (a draft in round 9, now checked): `opened_is_open`, upstream's `IsOpen 0` of the
+  state after the POWER opening, and `opened_is_laid_out`, upstream's `IsLaidOut`.
+* `PowerOpens.antt`: `opening_reaches_power`, the opening in upstream's `Reaches`, for a call with room
+  on the stack. The draft's hypothesis that the opening writes no code is gone.
+
+Both ask registers 25 (and 29) of the entry state to be below 2^64, the frame's size + 8 to be at
+most 32768, and the image to start below 2^64.
+
+### 7. Not done
+
+* Upstream's `prologue_runs` for POWER: the spills and the receiving in `Reaches`, the branch without
+  room (`opening_overflows` is proved over the model's steps only), and the two joined.
+* The return to upstream's `IsExit`, and upstream's `Implements` for a function compiled from MIR.
+* Removing the "< 2^64" on registers 25 and 29 (see "Round 9", 4).
+* `target ≡ x86_64` in every seat ("Round 8", item 4).
 
 ## What this is not
 

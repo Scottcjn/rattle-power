@@ -4,18 +4,17 @@
 -- The POWER instance of the neutral join (`Joins` of RattleNeutral): what Rattle's own
 -- function layer knows at a station is enough for the framed POWER code of a command
 -- (`performs_framed` of Framed.antt), and what that code leaves is what the function layer
--- wants back. From it, `command_runs_power`: Rattle's `From` for one command on POWER.
+-- wants back. From it, `command_runs_power`: Rattle's `From` for one command on POWER. Nothing is
+-- asked that Rattle's function layer does not give (`Asks` is Unit; until round 10 it was that
+-- the command may not write the image's code).
 --
 -- This file needs the patched upstream (a `Runner` whose chip does not execute x86
 -- instructions); it is checked on the scratch copy only.
---
--- One hypothesis is not Rattle's: `Asks`, that the command may not write the image's code.
 from PPC64.Core use Core as Registers, Profile
 from PPC64.Insn use Insn
 from PPC64Proof.Loaded use Lies
 from PPC64Proof.Runs use len
 from PPC64Rattle.Framed use FramedKept, framed_backend, framed_code, performs_framed
-from PPC64Rattle.Performs use Avoids
 from PPC64Rattle.PowerChip use power_chip, power_follows, role, view
 from PPC64Rattle.R64 use PlainCommand, registers
 use PPC64Rattle.Target as Target
@@ -93,22 +92,17 @@ mod _ (p : Profile) {linked : Linked} (abi : Running.Abi (power_chip p)) (settin
   abbrev pub Covers : Command → Type 0
   Covers command = PlainCommand command × (registers command ≤ 10)
 
-  -- not Rattle's: the command may not write the bytes of the image's code
-  abbrev pub Asks : (w : World runner) → Station runner w → Type 0
-  Asks w station = Avoids setting.image station.rights
-
   unfoldable pub power_joins : Joins runner (framed_backend p (abi_of p abi))
   unfolding view role
   power_joins = record {
     Covers = Covers;
-    Asks = Asks;
+    Asks = λ _ _. Unit;
     performs = λ w station command covers.
         performs_framed p (abi_of p abi) setting station.frame station.rights command covers.0 covers.1;
     suits = λ w station registers bytes steps count valid asks.
         ((station.fits,
             (λ a may. (station.reads a may).0),
-            (λ a may. (station.writes a may).0),
-            asks),
+            (λ a may. (station.writes a may).0)),
           station.reads_image,
           omega station.has_room,
           λ a lo hi.
@@ -139,7 +133,6 @@ mod _ (p : Profile) {linked : Linked} (abi : Running.Abi (power_chip p)) (settin
       (goal : Goal runner) (w : World runner) (station : Station runner w) (command : Command)
       (from : ℕ) (s : Core)
       → Covers command
-      → Asks w station
       → CanRun station.frame station.rights s.bytes command
       → (len (framed_code station.frame.places command) < 2 ^ 22)
         × Lies (code_of setting.image) from (framed_code station.frame.places command)
@@ -150,6 +143,6 @@ mod _ (p : Profile) {linked : Linked} (abi : Running.Abi (power_chip p)) (settin
           → From goal w (from + 4 * len (framed_code station.frame.places command)) t)
       → From goal w from s
   unfolding power_joins
-  command_runs_power goal w station command from s covers asks can placed at rest =
+  command_runs_power goal w station command from s covers can placed at rest =
       command_runs runner (framed_backend p (abi_of p abi)) power_joins goal w station command from s
-        covers asks can placed at rest
+        covers tt can placed at rest

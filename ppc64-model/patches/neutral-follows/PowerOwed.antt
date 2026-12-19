@@ -13,15 +13,18 @@
 -- What differs from upstream's statements: the code is held by the image's code table
 -- (`Lies (code_of image)`) and is shorter than 2^22 instructions, where upstream has x86 code
 -- in the linked text; the command is one that `command_performs` covers (plain, at most ten
--- registers); and one hypothesis that upstream does not have, `avoids`: in every heap, no
--- byte of the image's code is writable.
+-- registers). There is no other hypothesis, but the seat itself holds one, as in all of this layer:
+-- the program's target equals upstream's `x86_64` (`Seat.is_for_x86`), which is false for a POWER
+-- target with 64 KiB pages.
+--
+-- Until round 10 they had one more, `AvoidsCode`, which no real image meets: PowerVacuous.antt
+-- proves it false. PowerExample.antt applies `run_command_power` to a closed example.
 --
 -- This file needs the patched upstream; it is checked on the scratch copy only.
 from PPC64.Core use Profile
 from PPC64Proof.Loaded use Lies
 from PPC64Proof.Runs use len
 from PPC64Rattle.Framed use framed_backend, framed_code
-from PPC64Rattle.Performs use Avoids
 from PPC64Rattle.PowerChip use power_chip, power_follows
 from PPC64Rattle.PowerJoins use abi_of, power_joins
 from PPC64Rattle.R64 use PlainCommand, registers
@@ -56,77 +59,72 @@ mod _ (p : Profile) {linked : Linked} {seat : Seat linked}
   abbrev this : Activation linked
   this = activation_on (power_chip p) (power_follows p) call
 
-  -- no byte of the image's code is writable, in any heap
-  abbrev pub AvoidsCode : Type 0
-  AvoidsCode = (h : Heap) → Avoids seat.setting.image (rights_in this h)
+  mod _ {goal : Goal (runner_of this.host)} {frames : List Stack.Frame} {thread : Thread}
+      {h : Heap} {scope : Scope this} {from : ℕ} {s : Core} where
+    abbrev Reaching : (pc : ℕ) → Core → Type 0
+    Reaching = From goal (world_on this frames thread h)
 
-  mod _ (avoids : AvoidsCode) where
-    mod _ {goal : Goal (runner_of this.host)} {frames : List Stack.Frame} {thread : Thread}
-        {h : Heap} {scope : Scope this} {from : ℕ} {s : Core} where
-      abbrev Reaching : (pc : ℕ) → Core → Type 0
-      Reaching = From goal (world_on this frames thread h)
-
-      pub run_command_power : (command : Command) {bytes : ℕ → ℕ}
-          → IsLaidOut this scope h.memory bytes
-          → PlainCommand command × (registers command ≤ 10)
-          → (len (framed_code seat.places command) < 2 ^ 22)
-            × Lies (code_of seat.setting.image) from (framed_code seat.places command)
-          → HasRegisters this s
-          → load 8 (frame_pointer this - image_depth) s.bytes ≡ linked.start
-          → CanRun (the_frame this) (rights_in this h) s.bytes command
-          → ((t : Core)
-              → HasRegisters this t
-              → AgreeOutside this t.bytes (after (the_frame this) command s.bytes)
-              → Reaching (from + 4 * len (framed_code seat.places command)) t)
-          → Reaching from s
-      unfolding power_joins
-      run_command_power command frame covers placed has image can rest =
-          run_command {this = this}
-            (framed_backend p (abi_of p (mini_abi (power_chip p) linked.start seat.places)))
-            (power_joins p (mini_abi (power_chip p) linked.start seat.places) seat.setting seat.has_code)
-            {scope = scope} (λ _ _ later _ _ _ _. avoids later)
-            command frame covers placed has image can rest
-
-      pub run_owed_power : (command : Command) {changed : Locals}
-          → PlainCommand command × (registers command ≤ 10)
-          → (len (framed_code seat.places command) < 2 ^ 22)
-            × Lies (code_of seat.setting.image) from (framed_code seat.places command)
-          → IsOwed this scope command changed h s
-          → ((t : Core)
-              → Ready this scope changed h.memory t
-              → Reaching (from + 4 * len (framed_code seat.places command)) t)
-          → Reaching from s
-      unfolding power_joins
-      run_owed_power command covers placed owed rest =
-          run_owed {this = this}
-            (framed_backend p (abi_of p (mini_abi (power_chip p) linked.start seat.places)))
-            (power_joins p (mini_abi (power_chip p) linked.start seat.places) seat.setting seat.has_code)
-            {scope = scope} (λ _ _ later _ _ _ _. avoids later)
-            command covers placed owed rest
-
-    pub simple_runs_power :
-        (scope : Scope this) (statement : Statement) (command : Command)
-        (goal : Goal (runner_of this.host)) (locals : Locals) (h : Heap) (from : ℕ) (s : Core)
-        (rest : Flow → Computation)
-        → simple call.context call.plan seat.places statement ≡ some command
+    pub run_command_power : (command : Command) {bytes : ℕ → ℕ}
+        → IsLaidOut this scope h.memory bytes
         → PlainCommand command × (registers command ≤ 10)
         → (len (framed_code seat.places command) < 2 ^ 22)
           × Lies (code_of seat.setting.image) from (framed_code seat.places command)
-        → Ready this scope locals h.memory s
-        → ((changed : Locals) (later : Heap) (t : Core)
-            → Ready this scope changed later.memory t
-            → At this goal scope.frames
-                (rest (normally changed))
-                later
-                (from + 4 * len (framed_code seat.places command))
-                t)
-        → At this goal scope.frames
-            (run_statement call.context (local_types call.f) statement locals >>= rest)
-            h from s
+        → HasRegisters this s
+        → load 8 (frame_pointer this - image_depth) s.bytes ≡ linked.start
+        → CanRun (the_frame this) (rights_in this h) s.bytes command
+        → ((t : Core)
+            → HasRegisters this t
+            → AgreeOutside this t.bytes (after (the_frame this) command s.bytes)
+            → Reaching (from + 4 * len (framed_code seat.places command)) t)
+        → Reaching from s
     unfolding power_joins
-    simple_runs_power scope statement command goal locals h from s rest found covers placed ready next =
-        simple_runs {this = this}
+    run_command_power command frame covers placed has image can rest =
+        run_command {this = this}
           (framed_backend p (abi_of p (mini_abi (power_chip p) linked.start seat.places)))
           (power_joins p (mini_abi (power_chip p) linked.start seat.places) seat.setting seat.has_code)
-          scope (λ _ _ later _ _ _ _. avoids later)
-          statement command goal locals h from s rest found covers placed ready next
+          {scope = scope} (λ _ _ _ _ _ _ _. tt)
+          command frame covers placed has image can rest
+
+    pub run_owed_power : (command : Command) {changed : Locals}
+        → PlainCommand command × (registers command ≤ 10)
+        → (len (framed_code seat.places command) < 2 ^ 22)
+          × Lies (code_of seat.setting.image) from (framed_code seat.places command)
+        → IsOwed this scope command changed h s
+        → ((t : Core)
+            → Ready this scope changed h.memory t
+            → Reaching (from + 4 * len (framed_code seat.places command)) t)
+        → Reaching from s
+    unfolding power_joins
+    run_owed_power command covers placed owed rest =
+        run_owed {this = this}
+          (framed_backend p (abi_of p (mini_abi (power_chip p) linked.start seat.places)))
+          (power_joins p (mini_abi (power_chip p) linked.start seat.places) seat.setting seat.has_code)
+          {scope = scope} (λ _ _ _ _ _ _ _. tt)
+          command covers placed owed rest
+
+  pub simple_runs_power :
+      (scope : Scope this) (statement : Statement) (command : Command)
+      (goal : Goal (runner_of this.host)) (locals : Locals) (h : Heap) (from : ℕ) (s : Core)
+      (rest : Flow → Computation)
+      → simple call.context call.plan seat.places statement ≡ some command
+      → PlainCommand command × (registers command ≤ 10)
+      → (len (framed_code seat.places command) < 2 ^ 22)
+        × Lies (code_of seat.setting.image) from (framed_code seat.places command)
+      → Ready this scope locals h.memory s
+      → ((changed : Locals) (later : Heap) (t : Core)
+          → Ready this scope changed later.memory t
+          → At this goal scope.frames
+              (rest (normally changed))
+              later
+              (from + 4 * len (framed_code seat.places command))
+              t)
+      → At this goal scope.frames
+          (run_statement call.context (local_types call.f) statement locals >>= rest)
+          h from s
+  unfolding power_joins
+  simple_runs_power scope statement command goal locals h from s rest found covers placed ready next =
+      simple_runs {this = this}
+        (framed_backend p (abi_of p (mini_abi (power_chip p) linked.start seat.places)))
+        (power_joins p (mini_abi (power_chip p) linked.start seat.places) seat.setting seat.has_code)
+        scope (λ _ _ _ _ _ _ _. tt)
+        statement command goal locals h from s rest found covers placed ready next

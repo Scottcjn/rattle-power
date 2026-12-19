@@ -42,6 +42,10 @@ zero divisor is from the arithmetic section. The System Call instruction (Book I
 Facility chapter; its section number was not looked up again for this note) is modelled only
 as far as "the run stops here with the LEV field".
 
+The field `text` of `Rights` (round 10) is this project's own device for proofs and no fact from the ISA:
+an optional table from which `step` takes an instruction's bytes. The processor of the theorems
+(`Target.power`) and all tests use the empty table, with which the fetch is from memory.
+
 ## ELF and Linux facts
 
 `tools/mkelf.py`, `wordtest.py`, `steptest.py` and `rattletest.py` write ELF files byte by

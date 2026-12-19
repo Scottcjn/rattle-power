@@ -38,8 +38,12 @@ Known gaps:
   state that meets the theorem's conditions.
   The example is still declared as an x86-64 program, because Rattle's own definitions require that. There is no
   theorem yet about linking or about a whole ARM program.
-- The POWER theorems `run_command_power`, `run_owed_power` and `simple_runs_power` rest on a condition that real
-  programs appear unable to meet. They check, but say nothing useful yet. A fix is in progress.
+- The POWER theorems about running commands and simple statements now apply to real code, and a small worked
+  example meets all their conditions. They assume that a program's code isn't overwritten while it runs. Nothing
+  here proves that the loader or the kernel guarantees this.
+- Those theorems borrow a Rattle record that says the target is x86-64 with 4 KiB pages. That isn't true of a
+  POWER machine with 64 KiB pages, so this part of Rattle still needs changing.
+- On POWER, the function prologue, the return and `Implements` aren't finished against Rattle's own definitions.
 - The native backend uses the proved compilers for only part of each program. `native-backend/README.md` has
   the exact share.
 - For 4 of the 35 programs (`files_more`, `floats`, `pages`, `churn`), the expected output comes from our own x86-64 build of the same source.
@@ -74,6 +78,12 @@ a patched copy in a scratch folder, leaves your checkout alone, and checks them:
 
 ```sh
 A64_BUILD=/path/to/scratch ANTT_BIN=/folder/holding/antt sh a64-model/tools/rebase_slice.sh --no-cache
+```
+
+The POWER theorems that need the patches work the same way:
+
+```sh
+ANTT=/path/to/antt ./check-power-patched.sh /path/to/scratch
 ```
 
 ## Common questions

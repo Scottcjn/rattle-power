@@ -1,0 +1,186 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- From the model's state after `opening` (Frames.antt, `Opened`) to what upstream's bootstrap
+-- proof asks of the state after its x86 prologue: `HasRegisters`
+-- (bootstrap/proof/src/Invariant.antt), the fields of `IsOpen 0`
+-- (bootstrap/proof/src/Control/Entering/Opening.antt) and, by upstream's own `is_laid_out`,
+-- `IsLaidOut`. The statements are those of the A64 slice's Bridge.antt for its chip, so that
+-- the two line up; the proofs are for this model.
+--
+-- The entry state is upstream's: the state of a `Call` on the POWER chip, in which the
+-- return address is in memory at the stack pointer (register 25). On POWER that is the state
+-- after `entering` (Frames.antt), not the state at the `bctrl`.
+--
+-- One hypothesis is not upstream's: `narrow`, that register 25 of the entry state is a
+-- number below 2^64. The model does not bound a register, and the chip shows a register
+-- modulo 2^64 (PowerChip.antt, `view`), so upstream's facts about the stack pointer are
+-- facts about register 25 modulo 2^64.
+--
+-- The seat asks that the program's target equal upstream's `x86_64`, false for 64 KiB pages.
+--
+-- This file needs the patched upstream; it is checked on the scratch copy only.
+from PPC64.Core use Core, Profile, Rights
+from PPC64.Memory use load as read
+from PPC64Proof.Loaded use Text
+from PPC64Rattle.Bridge use same_read
+from PPC64Rattle.Calls use load_stored, stored_above, stored_below
+from PPC64Rattle.Frames use Opened, opened, read_under
+from PPC64Rattle.PowerChip use power_chip, power_follows, role, view
+use PPC64Rattle.Target as Target
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Follows use core_of
+from Rattle.assembler.specs.Instructions use
+    R11, R8, R9, Rbp, Rcx, Rdi, Rdx, Rsi
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Machine use load
+from RattleFunction.Processor use Cpu
+from RattleMini.Frames use image_depth, result_depth
+from RattleMiniProof.Activation.Changes use is_ordered
+from RattleMiniProof.Control.Entering.Opening use IsOpen, is_laid_out
+from RattleMiniProof.Control.Entering.Start use outermost
+from RattleMiniProof.Invariant use Activation, HasRegisters, IsLaidOut, entry_core, frame_pointer
+from RattleNeutral.Seat use Call, Seat, activation_on
+from std.List use [], map, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- `o` is the model's run of the opening from the entry state, for the plan's size and the
+-- image's address; `cpu` is a processor state that is where the run ended.
+mod _ (p : Profile) {linked : Linked} {seat : Seat linked}
+    (call : Call (power_chip p) (power_follows p) seat) (rights : Rights) (text : Text)
+    (narrow : call.start.cpu.registers.gpr 25 < 2 ^ 64)
+    (o : Opened p rights text call.plan.size linked.start (Target.core_of call.start.cpu))
+    (cpu : Cpu Core) (same : Target.core_of cpu ≡ o.last) where
+  abbrev this : Activation linked
+  this = activation_on (power_chip p) (power_follows p) call
+
+  abbrev top : ℕ
+  top = call.start.cpu.registers.gpr 25
+
+  gpr_is : (k : ℕ) → cpu.registers.gpr k ≡ o.last.gpr k
+  gpr_is k = ap (λ (x : Core). x.gpr k) same
+
+  bytes_are : cpu.bytes
+      ≡ opened top (call.start.cpu.registers.gpr 31) linked.start (call.start.cpu.registers.gpr 11)
+          call.start.cpu.bytes
+  bytes_are = ap (λ (x : Core). x.bytes) same ∙ o.bytes
+
+  fp_is : frame_pointer this ≡ top - 8
+  unfolding view role
+  fp_is = omega narrow
+
+  -- upstream's `is_ordered` puts the frame inside the stack, 4112 bytes above its start
+  top_big : 24 ≤ top
+  top_big =
+      let order = is_ordered this in
+      omega (fp_is, order.has_reserve, order.has_frame)
+
+  -- a register that the opening keeps shows what it showed at the entry
+  kept : (k : ℕ) → 3 < k → (k ≡ 25 → ⊥) → (k ≡ 31 → ⊥)
+      → cpu.registers.gpr k % 2 ^ 64 ≡ call.start.cpu.registers.gpr k % 2 ^ 64
+  kept k far n25 n31 = ap (λ (x : ℕ). x % 2 ^ 64) (gpr_is k ∙ o.others k far n25 n31)
+
+  -- THEOREM (IsOpen.registers). The state after the opening has upstream's `HasRegisters`:
+  -- the stack pointer (register 25) is the frame pointer less the plan's size, the frame
+  -- pointer (register 31) is the entry stack pointer less 8, and the five registers that a
+  -- call keeps are as at the entry.
+  pub opened_has_registers : HasRegisters this (core_of (power_chip p) cpu)
+  unfolding view role
+  opened_has_registers = record {
+    rsp = omega (gpr_is 25, o.stack, narrow, top_big);
+    rbp = omega (gpr_is 31, o.frame, narrow, top_big);
+    others = grind (kept 28 omega (λ e. omega e) (λ e. omega e),
+        kept 27 omega (λ e. omega e) (λ e. omega e), kept 26 omega (λ e. omega e) (λ e. omega e),
+        kept 13 omega (λ e. omega e) (λ e. omega e), kept 29 omega (λ e. omega e) (λ e. omega e));
+  }
+
+  -- THEOREM (IsOpen.keeps_incoming, written out). The six argument registers and the
+  -- result's address are as at the entry.
+  pub opened_keeps_incoming :
+      map (core_of (power_chip p) cpu).register [ Rdi, Rsi, Rdx, Rcx, R8, R9, R11 ]
+      ≡ map (entry_core this).register [ Rdi, Rsi, Rdx, Rcx, R8, R9, R11 ]
+  unfolding view role
+  opened_keeps_incoming = grind (kept 4 omega (λ e. omega e) (λ e. omega e),
+      kept 5 omega (λ e. omega e) (λ e. omega e), kept 6 omega (λ e. omega e) (λ e. omega e),
+      kept 7 omega (λ e. omega e) (λ e. omega e), kept 8 omega (λ e. omega e) (λ e. omega e),
+      kept 9 omega (λ e. omega e) (λ e. omega e), kept 11 omega (λ e. omega e) (λ e. omega e))
+
+  -- THEOREM (IsOpen.keeps_rest, written out: upstream's `KeepsRest`). Every byte more than
+  -- 64 below the frame pointer, or from 8 above it, is as at the entry.
+  pub opened_keeps_rest : (address : ℕ)
+      → (address + 64 < frame_pointer this) ⊎ (frame_pointer this + 8 ≤ address)
+      → cpu.bytes address ≡ call.start.cpu.bytes address
+  unfolding opened
+  opened_keeps_rest address (inl below) =
+      ap (λ (m : ℕ → ℕ). m address) bytes_are
+      ∙ stored_below 8 (top - 24) _ _ address (omega (below, fp_is))
+      ∙ stored_below 8 (top - 16) _ _ address (omega (below, fp_is))
+      ∙ stored_below 8 (top - 8) _ _ address (omega (below, fp_is))
+  opened_keeps_rest address (inr above) =
+      ap (λ (m : ℕ → ℕ). m address) bytes_are
+      ∙ stored_above 8 (top - 24) _ _ address (omega (above, fp_is, top_big))
+      ∙ stored_above 8 (top - 16) _ _ address (omega (above, fp_is, top_big))
+      ∙ stored_above 8 (top - 8) _ _ address (omega (above, fp_is, top_big))
+
+  -- upstream's `load` of the bytes after the opening, as the model's
+  loads : (a : ℕ)
+      → load 8 a cpu.bytes
+        ≡ read 8 a
+            (opened top (call.start.cpu.registers.gpr 31) linked.start
+              (call.start.cpu.registers.gpr 11) call.start.cpu.bytes)
+  loads a = sym (same_read 8 a cpu.bytes) ∙ ap (read 8 a) bytes_are
+
+  -- THEOREM (IsOpen.saves_rbp). The word at the frame pointer is the caller's frame pointer.
+  pub opened_saves_rbp : load 8 (frame_pointer this) (core_of (power_chip p) cpu).bytes
+      ≡ (entry_core this).register Rbp
+  unfolding view role opened
+  opened_saves_rbp =
+      ap (λ (a : ℕ). load 8 a cpu.bytes) fp_is
+      ∙ loads (top - 8)
+      ∙ read_under (top - 8) (top - 24) _ _ (omega top_big)
+      ∙ read_under (top - 8) (top - 16) _ _ (omega top_big)
+      ∙ load_stored (top - 8) (call.start.cpu.registers.gpr 31) call.start.cpu.bytes
+
+  -- THEOREM (IsOpen.has_image). The word 8 below the frame pointer is the image's address.
+  pub opened_has_image : linked.start < 2 ^ 64
+      → load 8 (frame_pointer this - image_depth) (core_of (power_chip p) cpu).bytes ≡ linked.start
+  unfolding opened
+  opened_has_image small =
+      let at : frame_pointer this - image_depth ≡ top - 16 = omega (fp_is, top_big) in
+      ap (λ (a : ℕ). load 8 a cpu.bytes) at
+      ∙ loads (top - 16)
+      ∙ read_under (top - 16) (top - 24) _ _ (omega top_big)
+      ∙ load_stored (top - 16) (linked.start % 2 ^ 64) _
+      ∙ omega small
+
+  -- THEOREM (IsOpen.has_result). The word 16 below the frame pointer is the result's address
+  -- (register 11 at the entry).
+  pub opened_has_result :
+      load 8 (frame_pointer this - result_depth) (core_of (power_chip p) cpu).bytes
+      ≡ (entry_core this).register R11
+  unfolding view role opened
+  opened_has_result =
+      let at : frame_pointer this - result_depth ≡ top - 24 = omega (fp_is, top_big) in
+      ap (λ (a : ℕ). load 8 a cpu.bytes) at
+      ∙ loads (top - 24)
+      ∙ load_stored (top - 24) (call.start.cpu.registers.gpr 11) _
+
+  -- THEOREM (upstream's `IsOpen 0`). The state after the POWER opening is open in upstream's
+  -- sense, with no argument register spilled yet.
+  pub opened_is_open : linked.start < 2 ^ 64 → IsOpen this 0 (core_of (power_chip p) cpu)
+  opened_is_open small = record {
+    registers = opened_has_registers;
+    keeps_incoming = opened_keeps_incoming;
+    keeps_rest = opened_keeps_rest;
+    saves_rbp = opened_saves_rbp;
+    has_image = opened_has_image small;
+    has_result = opened_has_result;
+    spilled = λ index less _. omega less;
+  }
+
+  -- THEOREM (upstream's `IsLaidOut` after the POWER opening), by upstream's own `is_laid_out`.
+  pub opened_is_laid_out : linked.start < 2 ^ 64
+      → IsLaidOut this (outermost this) call.start.memory cpu.bytes
+  opened_is_laid_out small = is_laid_out this (opened_is_open small)

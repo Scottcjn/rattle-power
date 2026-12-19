@@ -13,9 +13,10 @@ from PPC64Proof.Loaded use HasCode, Lies
 from PPC64Proof.Runs use len
 from PPC64Rattle.CommandRuns use Performed, command_runs
 from RattleNeutral.Neutral use Backend, Performs
-from PPC64Rattle.Protect use Protected
+from PPC64Rattle.Protect use Protected, from_table
 from PPC64Rattle.R64 use PlainCommand, command_code, registers
-from PPC64Rattle.Target use Abi, Grows, code_of, core_of, many_steps, power, rights_at
+from PPC64Rattle.Target use
+    Abi, Grows, code_of, code_table, core_of, in_image, many_steps, power, rights_at
 use PPC64Rattle.WordRuns as Words
 from PPC64Rattle.WordRuns use Bounded
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
@@ -33,6 +34,7 @@ from RattleMiniProof.Machine.Meaning use CanRun, Frame, after
 from RattleMiniProof.Machine.Scene use Fits
 from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use List
+from std.Logic use inr
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -52,14 +54,9 @@ abbrev pub writable_under : Function.Rights → ℕ → Bool
 writable_under (plain readable writable) = writable
 writable_under (atomic access) = λ address. false
 
--- No byte of the image's code may be written by the command.
-abbrev pub Avoids : Image → Meaning.Rights → Type 0
-Avoids image rights =
-    (address n : ℕ) → code_of image address ≡ some n → rights.may_write address ≡ false
-
--- What the backend asks of a state: the frame fits the address space, the command's rights
--- are within what Rattle gives a plain instruction in this state, and they let no byte of
--- the image's code be written.
+-- What the backend asks of a state: the frame fits the address space, and the command's rights
+-- are within what Rattle gives a plain instruction in this state. It asks nothing about writes
+-- to the image's code (until round 10 it did).
 abbrev pub Suited : (p : Profile) (abi : Abi) → Setting → Frame → Meaning.Rights → State (power p abi) → Type 0
 Suited p abi setting frame rights now =
     Fits frame
@@ -69,7 +66,6 @@ Suited p abi setting frame rights now =
     × ((address : ℕ)
         → rights.may_write address ≡ true
         → writable_under (plain_rights (power p abi) setting now) address ≡ true)
-    × Avoids setting.image rights
 
 -- What the POWER backend gives the neutral statement. The code is a list of instructions.
 -- It is placed when it lies in the image's code and is short enough for its jumps. There
@@ -86,20 +82,16 @@ backend p abi = record {
   KeepsSaved = Kept;
 }
 
--- a byte of the image's code is a byte of the image, in its code
-pub in_image : (inside : Bool) (byte : Option ℕ) (n : ℕ)
-    → cond inside byte none ≡ some n
-    → (inside ≡ true) × (byte ≡ some n)
-in_image true byte n e = (refl, e)
-in_image false byte n e = absurd (cc e)
-
 mod _ (p : Profile) (abi : Abi) (setting : Setting) where
   abbrev machine : Processor
   machine = power p abi
 
-  -- the model's rights for a command that has these
+  -- The model's rights for a command that has these. The code is fetched from the table, so
+  -- the run of the model does not depend on what the command writes; `many_steps` goes from
+  -- there to the processor, which fetches from memory.
   abbrev rights_for : Meaning.Rights → Rights
   rights_for rights = record {
+    text = code_of setting.image;
     readable = rights.may_read;
     writable = rights.may_write;
     executable = in_range setting.image.code;
@@ -139,13 +131,12 @@ mod _ (p : Profile) (abi : Abi) (setting : Setting) where
         let s : Core = core_of now.cpu in
         let model : Rights = rights_for rights in
         let has : HasCode (code_of setting.image) model s.bytes = record {
-              byte = λ address n is_code.
-                  valid.0.has_image address n (in_image _ _ n is_code).1;
+              byte = from_table (code_of setting.image) s.bytes;
               may_run = λ address n is_code. (in_image _ _ n is_code).0;
             } in
         let done : Performed p model (code_of setting.image) frame command s =
               command_runs p model (code_of setting.image) frame suits.0
-                (is_bounded frame rights now valid.0 suits) suits.3 command is_plain room placed.0 s placed.1
+                (is_bounded frame rights now valid.0 suits) (λ _ _ is_code. inr is_code) command is_plain room placed.0 s placed.1
                 has at.1 (subst (λ (b : ℕ → ℕ). CanRun frame rights b command) (sym at.0) can)
                 valid.0.has_bytes in
         many_steps p abi setting Goal done.reaches.count now model s done.last refl
@@ -154,6 +145,7 @@ mod _ (p : Profile) (abi : Abi) (setting : Setting) where
             writable = suits.2;
             executable = λ _ is_code. is_code;
           })
+          (code_table setting.image)
           done.reaches.runs
           λ cpu instructions same least.
             rest cpu now.steps instructions

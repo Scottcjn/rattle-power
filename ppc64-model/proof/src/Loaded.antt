@@ -5,6 +5,7 @@
 
 from PPC64.Core use Rights
 from PPC64.Insn use Insn
+from PPC64.Memory use over
 from PPC64Compiler.Encode use encode
 from PPC64Compiler.Valid use valid
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
@@ -24,9 +25,10 @@ pub record Linked : Type 0 where
   pub end : ℕ
   pub is_low : end < 2 ^ 64
 
--- The text's bytes are in this memory, and may be run.
+-- The text's bytes are where the processor fetches from (in this memory, or in the code table
+-- of these rights), and may be run.
 pub record HasCode (text : Text) (rights : Rights) (bytes : ℕ → ℕ) : Type 0 where
-  pub byte : (address n : ℕ) → text address ≡ some n → bytes address ≡ n
+  pub byte : (address n : ℕ) → text address ≡ some n → over rights.text bytes address ≡ n
   pub may_run : (address n : ℕ) → text address ≡ some n → rights.executable address ≡ true
 
 -- Instruction `i` lies in the text from `from` to `to`, low byte first.

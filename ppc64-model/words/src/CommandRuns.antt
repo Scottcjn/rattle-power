@@ -7,7 +7,7 @@ from PPC64.Core use Core, Profile, Rights, advance
 from PPC64.Exec use access_of, byte_count, destination, execute, next
 from PPC64.Insn use Branch, Insn, Store, Width
 from PPC64.Machine use allowed, call_level, done, perform, step_insn, wraps
-from PPC64.Memory use all_pass, stored
+from PPC64.Memory use all_pass, over, stored
 from PPC64Proof.Loaded use HasCode, Lies, Text
 from PPC64Proof.Runs use len
 from PPC64Words.Jumps use
@@ -23,12 +23,25 @@ from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use some
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
--- No byte of the text may be written.
+-- No byte of the text may be written, unless the processor fetches it from the code table.
 abbrev pub Protected : Text → Rights → Type 0
-Protected text rights = (address n : ℕ) → text address ≡ some n → rights.writable address ≡ false
+Protected text rights =
+    (address n : ℕ)
+    → text address ≡ some n
+    → (rights.writable address ≡ false) ⊎ (rights.text address ≡ some n)
+
+-- what is fetched at an address is the same if the byte there is the same, or is in the table
+pub over_same : (table : ℕ → Option ℕ) (allows : ℕ → Bool) (b c : ℕ → ℕ) (x n : ℕ)
+    → (allows x ≡ false) ⊎ (table x ≡ some n)
+    → (allows x ≡ false → c x ≡ b x)
+    → over table b x ≡ n
+    → over table c x ≡ n
+over_same table allows b c x n (inl deny) same was = grind_qf only (same deny, was)
+over_same table allows b c x n (inr is) same was = rw is refl
 
 -- a store leaves alone every byte that may not be written
 stored_other : (allows : ℕ → Bool) (count address word : ℕ) (bytes : ℕ → ℕ) (x : ℕ)
@@ -309,9 +322,10 @@ command_runs p rights text frame protected (store w to v) fits short s lies has 
       bytes = rw (to_is, value_is, same) refl;
       has = record {
         byte = λ address n e.
-          stored_other rights.writable (byte_count w) (m.gpr 3) (m.gpr 4) m.bytes address pass
-            (protected address n e)
-            ∙ has_m.byte address n e;
+          over_same rights.text rights.writable m.bytes
+            (stored (byte_count w) (m.gpr 3) (m.gpr 4) m.bytes) address n (protected address n e)
+            (stored_other rights.writable (byte_count w) (m.gpr 3) (m.gpr 4) m.bytes address pass)
+            (has_m.byte address n e);
         may_run = has.may_run;
       };
       low = λ j h. b.below j omega ∙ a.below j h;

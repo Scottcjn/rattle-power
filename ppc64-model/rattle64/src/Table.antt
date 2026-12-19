@@ -2,7 +2,7 @@
 -- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
 -- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
 --
--- The POWER processor with a code table: it runs the instruction that the image's code holds
+-- A second POWER processor, one with a code table for good: it runs the instruction that the image's code holds
 -- at the program counter, whatever memory holds there (the shape of upstream's x86 processor,
 -- which runs what the linked text holds). Underneath it is the model's own step, which
 -- fetches from memory; ONE theorem joins them, `table_is_model`: where memory holds what the
@@ -10,26 +10,24 @@
 -- of Target.antt asks before it may run), the step from the table is the model's step.
 --
 -- So the processor of Target.antt and this one take the same steps wherever the first may
--- run (`same_may_run`, `same_step`). Nothing else is proved of the table processor yet: the
--- theorems about runs of many steps (PPC64Proof, PPC64Words, the rest of this library) are
--- about the model's step and keep the code in memory by forbidding writes to it.
+-- run (`same_may_run`, `same_step`). Nothing else is proved of the table processor. (Since
+-- round 10 the model's own step takes a code table from its rights, and `many_steps` of
+-- Target.antt uses the same argument at every step of a run; so this processor is not needed
+-- for the rest of this library. `table_step` is written here in full, so that it can be
+-- compared with the model's `step` by reading.)
 from PPC64.Core use Core, Profile, Rights
 from PPC64.Machine use Outcome, done, fault, step, step_word, stuck
-from PPC64.Memory use all_pass, fits, load, range
+from PPC64.Memory use all_pass, fits, load, over, range
 from PPC64Proof.Loaded use Text
-from PPC64Rattle.Target use Abi, OnImage, allowed_by, code_of, core_of
+from PPC64Rattle.Target use Abi, OnImage, allowed_by, code_of, core_of, laid, same_fetch
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from RattleFunction.Processor use Cpu, Image, Processor
+from RattleFunction.Processor use Cpu, Image, Processor, atomic, plain
 use RattleFunction.Processor as Theirs
 from RattleLanguage.Bytes use in_range
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
-
--- memory with the text laid over it
-unfoldable pub over : Text → (ℕ → ℕ) → ℕ → ℕ
-over text bytes address = elim (text address) [ none ↦ bytes address | some n ↦ n ]
 
 -- The model's step, but the word is fetched from the text. The instruction then reads and
 -- writes memory as it is.
@@ -41,37 +39,25 @@ table_step p rights text s =
         (fault s))
       (stuck s)
 
--- two memories that agree on the bytes that are loaded give the same number
-same_load : (count a : ℕ) (b c : ℕ → ℕ)
-    → ((x : ℕ) → a ≤ x → x < a + count → b x ≡ c x)
-    → load count a b ≡ load count a c
-unfolding load
-same_load zero a b c same = refl
-same_load (suc count) a b c same =
-    grind (same a omega omega, same_load count (a + 1) b c (λ x low high. same x omega omega))
-
--- a byte of the text that memory holds too
-laid : (found : Option ℕ) (byte : ℕ)
-    → ((n : ℕ) → found ≡ some n → byte ≡ n)
-    → elim found [ none ↦ byte | some n ↦ n ] ≡ byte
-laid none byte same = refl
-laid (some n) byte same = sym (same n refl)
-
 -- THEOREM. Where memory holds the text's bytes at the four addresses from the program
--- counter on, the step from the table is the model's step.
+-- counter on, the step from the table is the model's step from memory (the model's step under
+-- rights whose own table is empty).
 pub table_is_model : (p : Profile) (rights : Rights) (text : Text) (s : Core)
+    → ((a : ℕ) → rights.text a ≡ none)
     → ((k n : ℕ) → k < 4 → text (s.cia + k) ≡ some n → s.bytes (s.cia + k) ≡ n)
     → table_step p rights text s ≡ step p rights s
-unfolding table_step step over
-table_is_model p rights text s holds =
+unfolding table_step step
+table_is_model p rights text s empty holds =
+    let own : load 4 s.cia (over rights.text s.bytes) ≡ load 4 s.cia s.bytes =
+          same_fetch 4 s.cia (over rights.text s.bytes) s.bytes λ x low high. rw (empty x) refl in
     let same : load 4 s.cia (over text s.bytes) ≡ load 4 s.cia s.bytes =
-          same_load 4 s.cia (over text s.bytes) s.bytes λ x low high.
+          same_fetch 4 s.cia (over text s.bytes) s.bytes λ x low high.
             let at : s.cia + (x - s.cia) ≡ x = omega (low, high) in
             laid (text x) (s.bytes x) λ n found.
               ap s.bytes (sym at)
                 ∙ holds (x - s.cia) n (omega (low, high)) (ap text at ∙ found)
                  in
-    rw same refl
+    rw (same, own) refl
 
 -- a byte of the image's code is a byte of the image
 in_code : (inside : Bool) (byte : Option ℕ) (n : ℕ) → cond inside byte none ≡ some n → byte ≡ some n
@@ -99,6 +85,11 @@ power_table p abi = record {
   is_lent = abi.is_lent;
 }
 
+-- the processor of Target.antt has no code table
+no_text : (image : Image) (rights : Theirs.Rights) (a : ℕ) → (allowed_by image rights).text a ≡ none
+no_text image (plain readable writable) a = refl
+no_text image (atomic access) a = refl
+
 mod _ (p : Profile) (image : Image) (rights : Theirs.Rights) (cpu : Cpu Core)
     (on : OnImage image cpu) where
   -- on the image, the two steps are one
@@ -106,7 +97,7 @@ mod _ (p : Profile) (image : Image) (rights : Theirs.Rights) (cpu : Cpu Core)
       table_step p (allowed_by image rights) (code_of image) (core_of cpu)
       ≡ step p (allowed_by image rights) (core_of cpu)
   on_image =
-      table_is_model p (allowed_by image rights) (code_of image) (core_of cpu) λ k n low found.
+      table_is_model p (allowed_by image rights) (code_of image) (core_of cpu) (no_text image rights) λ k n low found.
         on.same k n low
           (in_code (in_range image.code (cpu.registers.cia + k))
             (image.bytes (cpu.registers.cia + k)) n found)

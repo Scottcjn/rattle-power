@@ -55,13 +55,13 @@ places:
 * **A64**: in the model's definition. Its `step` fetches from the image's code table, and no
   instruction changes that table (`a64-model/README.md`, "the code table"). The model
   therefore does not describe self-modifying code. This is part of the trusted model.
-* **POWER**: as a hypothesis. Its model fetches from memory, and the theorems that join it
-  to upstream carry `AvoidsCode` (`PowerOwed.antt`: in every heap, no byte of the image's
-  code is writable for a command) and, for the prologue, `apart` (`PowerOpens.antt`: the 24
-  bytes that the opening writes are not bytes of the image's code). Sizing the alternative
-  (restating the POWER model over a code table, as A64 did) gave about 400 statement sites
-  in five projects and new proofs for every single-instruction lemma; that is a rewrite of
-  the model, not a threading, and was not done.
+* **POWER**: in upstream's own valid-state assumption. The processor of the theorems fetches from
+  memory. `Reaches` lets a proof assume at every step that the state is valid, and a valid state's
+  memory holds the image's bytes (`IsWellFormed.has_image`), so the word fetched from memory is
+  the image's. Inside a run the proofs take it from a code table. Until round 10 the theorems
+  had a hypothesis instead, `AvoidsCode` (in every heap, no byte of the code is writable), which
+  no image with code can meet; that it is false is now a theorem (`PowerVacuous.antt`), and it is
+  gone (`ppc64-model/README.md`, "Round 10").
 
 **What a loader must guarantee for either to describe the machine**: every address `a` with
 `code_of image a ≡ some n` (the image's code range) is mapped readable and executable and
@@ -71,8 +71,8 @@ For an ELF image this is a `PT_LOAD` segment with flags R+X and no later `mprote
 `mmap` over it; the POWER test programs are built that way (one R+X segment for code, one
 R+W segment for data; `ppc64-model/tools/rattletest.py`, `elf`). Given that guarantee, upstream's writable addresses
 (`is_writable`: a private stack byte, or a byte of a block with a recorded write) are all
-outside the code range, which is `AvoidsCode` and `apart`. Neither backend proves the
-guarantee: on A64 it is in the model, on POWER it is the one hypothesis named above.
+outside the code range, and the state stays valid in the sense above. Neither backend proves the
+guarantee: on A64 it is in the model, on POWER in the assumption that every state is valid.
 
 ## Design note: `lp64le page`, and a per-target `user_top`
 

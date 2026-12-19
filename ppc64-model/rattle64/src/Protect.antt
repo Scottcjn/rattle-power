@@ -1,19 +1,37 @@
 -- Copyright 2026 Elyan Labs
 -- SPDX-License-Identifier: GPL-3.0-or-later
 --
--- A text that may not be written stays in memory through every store.
+-- A text that may not be written, or that is fetched from the code table, stays where the
+-- processor fetches it through every store.
 
 from PPC64.Core use Rights
-from PPC64.Memory use all_pass, stored as put
+from PPC64.Memory use all_pass, over, stored as put
 from PPC64Proof.Loaded use HasCode, Text
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌
 from std.Bool use Bool, false, true
-from std.Option use some
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
 from std.Path use refl, ◌∙◌, ◌≡◌
 
--- No byte of the text may be written.
+-- No byte of the text may be written, unless the processor fetches it from the code table.
 abbrev pub Protected : Text → Rights → Type 0
-Protected text rights = (address n : ℕ) → text address ≡ some n → rights.writable address ≡ false
+Protected text rights =
+    (address n : ℕ)
+    → text address ≡ some n
+    → (rights.writable address ≡ false) ⊎ (rights.text address ≡ some n)
+
+-- what is fetched at an address is the same if the byte there is the same, or is in the table
+pub over_same : (table : ℕ → Option ℕ) (allows : ℕ → Bool) (b c : ℕ → ℕ) (x n : ℕ)
+    → (allows x ≡ false) ⊎ (table x ≡ some n)
+    → (allows x ≡ false → c x ≡ b x)
+    → over table b x ≡ n
+    → over table c x ≡ n
+over_same table allows b c x n (inl deny) same was = grind_qf only (same deny, was)
+over_same table allows b c x n (inr is) same was = rw is refl
+
+-- a text that is the code table is fetched from there, whatever is in memory
+pub from_table : (text : Text) (bytes : ℕ → ℕ) (x n : ℕ) → text x ≡ some n → over text bytes x ≡ n
+from_table text bytes x n e = rw e refl
 
 -- a store leaves alone every byte that may not be written
 pub put_other : (allows : ℕ → Bool) (count address word : ℕ) (bytes : ℕ → ℕ) (x : ℕ)
@@ -25,7 +43,7 @@ put_other allows zero address word bytes x pass deny = refl
 put_other allows (suc count) address word bytes x pass deny =
     grind (pass, deny, put_other allows count (address + 1) (word / 256) bytes x grind deny)
 
--- the text is still in memory after a store that it allowed
+-- the text is still there after a store that it allowed
 pub has_after :
     (text : Text) (rights : Rights) (count address word : ℕ) (bytes : ℕ → ℕ)
     → Protected text rights
@@ -34,6 +52,7 @@ pub has_after :
     → HasCode text rights (put count address word bytes)
 has_after text rights count address word bytes protected has pass = record {
   byte = λ x n e.
-    put_other rights.writable count address word bytes x pass (protected x n e) ∙ has.byte x n e;
+    over_same rights.text rights.writable bytes (put count address word bytes) x n (protected x n e)
+      (put_other rights.writable count address word bytes x pass) (has.byte x n e);
   may_run = has.may_run;
 }

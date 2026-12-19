@@ -1,14 +1,15 @@
 -- Copyright 2026 Elyan Labs
 -- SPDX-License-Identifier: GPL-3.0-or-later
 --
--- One step, and runs. A step reads the four bytes at `cia` from memory, low byte first,
--- decodes them, and does what the instruction says, if the address space allows it.
+-- One step, and runs. A step reads the four bytes at `cia` from memory (or from the code
+-- table, where the rights have one; see `Rights` in Core.antt), low byte first, decodes them,
+-- and does what the instruction says, if the address space allows it.
 
 from PPC64.Core use Core, Profile, Rights
 from PPC64.Decode use decode
 from PPC64.Exec use access_of, destination, execute
 from PPC64.Insn use Insn, Sc
-from PPC64.Memory use Access, all_pass, fits, load, range, reads, writes
+from PPC64.Memory use Access, all_pass, fits, load, over, range, reads, writes
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌
 from native.Bool use eqb
 from std.Bool use Bool, cond, true, ◌&&◌
@@ -75,7 +76,7 @@ unfoldable pub step : Profile → Rights → Core → Outcome
 step p rights s =
     cond (eqb (s.cia % 4) 0 && fits (range s.cia 4))
       (cond (all_pass rights.executable 4 s.cia)
-        (step_word p rights (load 4 s.cia s.bytes) s)
+        (step_word p rights (load 4 s.cia (over rights.text s.bytes)) s)
         (fault s))
       (stuck s)
 

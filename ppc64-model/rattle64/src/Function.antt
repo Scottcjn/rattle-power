@@ -22,10 +22,10 @@ from PPC64Rattle.Calls use
     Entered, Left, epilogue, epilogue_runs, load_same, load_stored, prologue, prologue_runs, saved,
     stored_above, stored_below
 from PPC64Rattle.Elfv2 use HasArguments, HasReturned, InRegister, IsStart, elfv2, in_save_words
-from PPC64Rattle.Performs use Avoids, Kept, Suited, backend, command_performs
+from PPC64Rattle.Performs use Kept, Suited, backend, command_performs
 from PPC64Rattle.Protect use Protected
 from PPC64Rattle.R64 use Plain, PlainCommand, command_code, height, registers, word_code
-from PPC64Rattle.Target use Grows, code_of, core_of, many_steps, power
+from PPC64Rattle.Target use Grows, code_of, core_of, many_steps, no_table, power
 use PPC64Rattle.WordRuns as Words
 from PPC64Rattle.WordRuns use Bounded, word_runs
 from PPC64Words.Pieces use Went
@@ -283,6 +283,7 @@ mod _ (p : Profile) (image : ℕ) (places : Places) (setting : Setting) where
       -- the model's rights for the code at the start and at the end
       mine : Rights
       mine = record {
+        text = λ _. none;
         readable = in_reach sp;
         writable = in_reach sp;
         executable = in_range setting.image.code;
@@ -291,6 +292,7 @@ mod _ (p : Profile) (image : ℕ) (places : Places) (setting : Setting) where
       -- and for the code of the word
       inner : Rights
       inner = record {
+        text = λ _. none;
         readable = in_frame sp;
         writable = in_frame sp;
         executable = in_range setting.image.code;
@@ -345,7 +347,7 @@ mod _ (p : Profile) (image : ℕ) (places : Places) (setting : Setting) where
                               well.image_is_apart a (grind_qf only (in_code (in_range setting.image.code a) (setting.image.bytes a) n is_code))) in
                       absurd no)
                     λ out. out in
-          let protected : Protected text mine = not_code in
+          let protected : Protected text mine = λ a n is_code. inl (not_code a n is_code) in
           let has0 : HasCode text mine s.bytes = record {
                 byte = λ a n is_code. well.has_image a n (in_code (in_range setting.image.code a) (setting.image.bytes a) n is_code);
                 may_run = λ a n is_code. inside (in_range setting.image.code a) (setting.image.bytes a) n is_code;
@@ -374,7 +376,7 @@ mod _ (p : Profile) (image : ℕ) (places : Places) (setting : Setting) where
           let first0 : X64.load 8 (sp - 144) (saved s) ≡ s.gpr 3 % 2 ^ 64 =
                 sym (same_read 8 (sp - 144) (saved s)) ∙ saved_first s in
           let can0 : CanRun frame rights (saved s) command = comp.can_run (saved s) small0 first0 in
-          let avoids : Avoids setting.image rights =
+          let avoids : (a n : ℕ) → text a ≡ some n → rights.may_write a ≡ false =
                 λ a n is_code.
                   by_test (in_frame sp a)
                     (λ yes.
@@ -388,6 +390,7 @@ mod _ (p : Profile) (image : ℕ) (places : Places) (setting : Setting) where
               writable = λ a can. grind_qf only (private a can);
               executable = λ _ is_code. is_code;
             })
+            (no_table setting.image)
             e.reaches.runs
             λ cpu1 n1 same1 least1.
               let now1 : State machine = record start { cpu = cpu1; instructions = n1 } in
@@ -405,8 +408,7 @@ mod _ (p : Profile) (image : ℕ) (places : Places) (setting : Setting) where
                 cpu1.bytes can1
                 (fits,
                   (λ a can. grind_qf only (private a (frame_in_reach sp a can))),
-                  (λ a can. grind_qf only (private a (frame_in_reach sp a can))),
-                  avoids)
+                  (λ a can. grind_qf only (private a (frame_in_reach sp a can))))
                 (short, lies_left text cs (ws ++ epilogue) cpu1.registers.cia at_cs)
                 (refl, record {
                   pointer = omega (ap (λ (x : Core). x.gpr 31) same1 ∙ e.pointer, lim, high_sp);
@@ -449,6 +451,7 @@ mod _ (p : Profile) (image : ℕ) (places : Places) (setting : Setting) where
                       writable = λ a can. grind_qf only (private a (frame_in_reach sp a can));
                       executable = λ _ is_code. is_code;
                     })
+                    (no_table setting.image)
                     w.reaches.runs
                     λ cpu3 n3 same3 least3.
                       let now3 : State machine = record now2 { cpu = cpu3; instructions = n3 } in
@@ -490,6 +493,7 @@ mod _ (p : Profile) (image : ℕ) (places : Places) (setting : Setting) where
                           writable = λ a can. grind_qf only (private a can);
                           executable = λ _ is_code. is_code;
                         })
+                        (no_table setting.image)
                         l.reaches.runs
                         λ cpu4 n4 same4 least4.
                           let bytes4 : (a : ℕ) → in_reach sp a ≡ false → cpu4.bytes a ≡ start.cpu.bytes a =

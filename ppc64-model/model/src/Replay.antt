@@ -12,6 +12,7 @@ from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
+from std.Option use none
 
 -- The architecture's XER: SO OV CA, OV32 CA32, and the digits 15 to 8 and 6 to 0.
 abbrev pub isa_3_0 : Profile
@@ -34,7 +35,12 @@ state_of w g cr xer lr ctr = record {
 
 -- every address may be read, written and run
 abbrev pub open_rights : Rights
-open_rights = record { readable = λ a. true; writable = λ a. true; executable = λ a. true }
+open_rights = record {
+  text = λ a. none;
+  readable = λ a. true;
+  writable = λ a. true;
+  executable = λ a. true;
+}
 
 -- whether the registers below n agree, leaving out those whose digit is set in `skip`
 unfoldable pub same_gprs : ℕ → ℕ → (ℕ → ℕ) → List ℕ → Bool

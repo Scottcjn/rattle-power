@@ -12,12 +12,13 @@
 -- shows it of every state on the way, not only of the last.
 
 from PPC64.Core use Core, Profile, Rights
+from PPC64.Decode use decode
 from PPC64.Insn use Insn
 from PPC64.Machine use
     Outcome, allowed, and_then, done, fault, step, step_insn, step_word, steps, stuck, system_call
-from PPC64.Memory use Access, all_pass, reads, writes
+from PPC64.Memory use Access, all_pass, load, over, reads, writes
 from PPC64Proof.Loaded use Text
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleDenotation.Program use Program
 from RattleFunction.Cache use Cache
 use RattleFunction.Processor as Theirs
@@ -32,14 +33,17 @@ from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- What the model's processor may touch, given what Rattle allows one instruction: it may
--- run the image's code. An instruction with an atomic access is none of the model's.
+-- run the image's code. An instruction with an atomic access is none of the model's. There is
+-- no code table: the processor below fetches its instructions from memory.
 abbrev pub allowed_by : Image → Theirs.Rights → Rights
 allowed_by image (plain readable writable) = record {
+  text = λ _. none;
   readable = readable;
   writable = writable;
   executable = in_range image.code;
 }
 allowed_by image (atomic _) = record {
+  text = λ _. none;
   readable = λ _. false;
   writable = λ _. false;
   executable = λ _. false;
@@ -52,6 +56,24 @@ core_of cpu = record cpu.registers { bytes = cpu.bytes }
 -- The image's code, as a text.
 abbrev pub code_of : Image → Text
 code_of image address = cond (in_range image.code address) (image.bytes address) none
+
+-- a byte of the image's code is a byte of the image, in its code
+pub in_image : (inside : Bool) (byte : Option ℕ) (n : ℕ)
+    → cond inside byte none ≡ some n
+    → (inside ≡ true) × (byte ≡ some n)
+in_image true byte n e = (refl, e)
+in_image false byte n e = absurd (cc e)
+
+-- A code table that holds nothing but bytes of the image.
+abbrev pub OfImage : Image → Text → Type 0
+OfImage image table = (address n : ℕ) → table address ≡ some n → image.bytes address ≡ some n
+
+-- the empty table is one, and the image's code is one
+pub no_table : (image : Image) → OfImage image (λ _. none)
+no_table image address n e = absurd (cc e)
+
+pub code_table : (image : Image) → OfImage image (code_of image)
+code_table image address n e = (in_image (in_range image.code address) (image.bytes address) n e).1
 
 -- The instruction at the program counter is fetched from the image's code.
 pub record OnImage (image : Image) (cpu : Cpu Core) : Type 0 where
@@ -91,7 +113,8 @@ power p abi = record {
 
 -- ---- the model's step under more rights
 
--- Whatever the first allows, the second allows.
+-- Whatever the first allows, the second allows. (Nothing is said of their code tables; a step
+-- below asks separately that both fetch the same four bytes.)
 pub record Grows (small big : Rights) : Type 0 where
   pub readable : (address : ℕ) → small.readable address ≡ true → big.readable address ≡ true
   pub writable : (address : ℕ) → small.writable address ≡ true → big.writable address ≡ true
@@ -158,15 +181,23 @@ mod _ (p : Profile) (small big : Rights) (grows : Grows small big) where
   decoded_grows none s t e = e
   decoded_grows (some i) s t e = insn_grows i s t e
 
-  -- A step that is done under some rights is the same step under more.
-  pub step_grows : (s t : Core) → step p small s ≡ done t → step p big s ≡ done t
+  -- A step that is done under some rights is the same step under more, if the word at the
+  -- program counter is the same under both.
+  pub step_grows : (s t : Core)
+      → load 4 s.cia (over small.text s.bytes) ≡ load 4 s.cia (over big.text s.bytes)
+      → step p small s ≡ done t
+      → step p big s ≡ done t
   unfolding step step_word
-  step_grows s t e =
+  step_grows s t same e =
       let outer = passed _ _ (stuck s) t e (not_stuck s) in
       let inner = passed _ _ (fault s) t outer.1 (not_fault s) in
+      let word : elim (decode (load 4 s.cia (over big.text s.bytes)))
+              [ none ↦ stuck s | some i ↦ step_insn p big i s ]
+            ≡ done t =
+            subst (λ (w : ℕ). elim (decode w) [ none ↦ stuck s | some i ↦ step_insn p big i s ] ≡ done t)
+              same (decoded_grows _ s t inner.1) in
       grind (outer.0,
-        pass_grows small.executable big.executable 4 s.cia grows.executable inner.0,
-        decoded_grows _ s t inner.1)
+        pass_grows small.executable big.executable 4 s.cia grows.executable inner.0, word)
 
 -- a step that is done fetched four bytes that may be run
 pub fetched : (p : Profile) (rights : Rights) (s t : Core) (k : ℕ)
@@ -178,6 +209,22 @@ fetched p rights s t k e low =
     let outer = passed _ _ (stuck s) t e (not_stuck s) in
     let inner = passed _ _ (fault s) t outer.1 (not_fault s) in
     pass_each rights.executable 4 s.cia k inner.0 low
+
+-- two memories that agree on the bytes that are loaded give the same number
+pub same_fetch : (count a : ℕ) (b c : ℕ → ℕ)
+    → ((x : ℕ) → a ≤ x → x < a + count → b x ≡ c x)
+    → load count a b ≡ load count a c
+unfolding load
+same_fetch zero a b c same = refl
+same_fetch (suc count) a b c same =
+    grind (same a omega omega, same_fetch count (a + 1) b c (λ x low high. same x omega omega))
+
+-- a byte of the table that memory holds too
+pub laid : (found : Option ℕ) (byte : ℕ)
+    → ((n : ℕ) → found ≡ some n → byte ≡ n)
+    → elim found [ none ↦ byte | some n ↦ n ] ≡ byte
+laid none byte same = refl
+laid (some n) byte same = sym (same n refl)
 
 -- ---- from the model's steps to Rattle's `Reaches`
 
@@ -195,16 +242,27 @@ mod _ (p : Profile) (abi : Abi) (setting : Setting) (Goal : State (power p abi) 
 
   -- The model takes a step under rights within the state's, and the goal is reached from
   -- wherever that leaves the processor, with one more instruction counted.
+  --
+  -- The step may fetch from a code table, if the table holds nothing but the image's bytes.
+  -- The processor fetches from memory; that memory holds the image is what Rattle assumes of
+  -- every state from which an instruction runs (`IsWellFormed.has_image`), and here is where
+  -- it is used, at each step.
   pub one_step : (now : State machine) (small : Rights) (t : Core)
       → Grows small (rights_at now)
+      → OfImage setting.image small.text
       → step p small (core_of now.cpu) ≡ done t
       → ((cpu : Cpu Core)
           → core_of cpu ≡ t
           → Reaches machine setting Goal (record now { cpu = cpu; instructions = suc now.instructions }))
       → Reaches machine setting Goal now
   unfolding from_done
-  one_step now small t grows stepped rest = assumes λ valid.
-      let here = step_grows p small (rights_at now) grows (core_of now.cpu) t stepped in
+  one_step now small t grows tabled stepped rest = assumes λ valid.
+      let s : Core = core_of now.cpu in
+      let same_word : load 4 s.cia (over small.text s.bytes) ≡ load 4 s.cia s.bytes =
+            same_fetch 4 s.cia (over small.text s.bytes) s.bytes λ x low high.
+              laid (small.text x) (s.bytes x) λ n found.
+                valid.0.has_image x n (tabled x n found) in
+      let here = step_grows p small (rights_at now) grows s t same_word stepped in
       by_instruction
         (record {
           in_code = λ k low. fetched p (rights_at now) (core_of now.cpu) t k here low;
@@ -214,6 +272,7 @@ mod _ (p : Profile) (abi : Abi) (setting : Setting) (Goal : State (power p abi) 
 
   after : (n : ℕ) (now : State machine) (small : Rights) (t : Core) (o : Outcome)
       → Grows small (rights_at now)
+      → OfImage setting.image small.text
       → step p small (core_of now.cpu) ≡ o
       → and_then o (steps p small n) ≡ done t
       → ((cpu : Cpu Core) (m : Core)
@@ -222,17 +281,18 @@ mod _ (p : Profile) (abi : Abi) (setting : Setting) (Goal : State (power p abi) 
           → Reaches machine setting Goal (record now { cpu = cpu; instructions = suc now.instructions }))
       → Reaches machine setting Goal now
   unfolding and_then
-  after n now small t (done m) grows stepped runs rest =
-      one_step now small m grows stepped λ cpu same. rest cpu m same runs
-  after n now small t (system_call lev m) grows stepped runs rest = absurd (cc runs)
-  after n now small t (fault m) grows stepped runs rest = absurd (cc runs)
-  after n now small t (stuck m) grows stepped runs rest = absurd (cc runs)
+  after n now small t (done m) grows tabled stepped runs rest =
+      one_step now small m grows tabled stepped λ cpu same. rest cpu m same runs
+  after n now small t (system_call lev m) grows tabled stepped runs rest = absurd (cc runs)
+  after n now small t (fault m) grows tabled stepped runs rest = absurd (cc runs)
+  after n now small t (stuck m) grows tabled stepped runs rest = absurd (cc runs)
 
   -- The model takes n steps, all done, from the state's processor to t; the goal is reached
   -- from every state that differs only in a processor that is t and a count that is no less.
   pub many_steps : (n : ℕ) (now : State machine) (small : Rights) (s t : Core)
       → core_of now.cpu ≡ s
       → Grows small (rights_at now)
+      → OfImage setting.image small.text
       → steps p small n s ≡ done t
       → ((cpu : Cpu Core) (instructions : ℕ)
           → core_of cpu ≡ t
@@ -240,11 +300,11 @@ mod _ (p : Profile) (abi : Abi) (setting : Setting) (Goal : State (power p abi) 
           → Reaches machine setting Goal (record now { cpu = cpu; instructions = instructions }))
       → Reaches machine setting Goal now
   unfolding steps from_done
-  many_steps zero now small s t is_s grows runs rest =
+  many_steps zero now small s t is_s grows tabled runs rest =
       rest now.cpu now.instructions (is_s ∙ ap (from_done s) runs) omega
-  many_steps (suc n) now small s t is_s grows runs rest =
-      after n now small t (step p small (core_of now.cpu)) grows refl
+  many_steps (suc n) now small s t is_s grows tabled runs rest =
+      after n now small t (step p small (core_of now.cpu)) grows tabled refl
         (subst (λ x. and_then (step p small x) (steps p small n) ≡ done t) (sym is_s) runs)
         λ cpu m same more.
           many_steps n (record now { cpu = cpu; instructions = suc now.instructions }) small m t same
-            grows more λ last count is_t least. rest last count is_t (omega least)
+            grows tabled more λ last count is_t least. rest last count is_t (omega least)

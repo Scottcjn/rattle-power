@@ -1,242 +1,147 @@
 $ cd compiler && antt check --no-cache -j 4 --process-memory 12GiB .
-2026-12-19T09:44:37Z
+2026-12-19T16:49:03Z
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Path.antt: 63 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/HLevel.antt: 28 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Equiv.antt: 40 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Algebra.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Logic.antt: 43 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Logic/Dec.antt: 9 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Logic/Iff.antt: 8 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Logic/Or.antt: 7 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Nat.antt: 280 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Int.antt: 52 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Algebra/Int.antt: 1 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Algebra/Ring.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Univalence.antt: 25 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Binary.antt: 30 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Bool.antt: 49 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Bool/Negation.antt: 9 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Circle.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Circle/LoopSpace.antt: 21 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Circle/Winding.antt: 11 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Nat/Fin.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Fin.antt: 69 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Option.antt: 40 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Defs.antt: 19 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Basic.antt: 20 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Defs/MemD.antt: 13 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Membership.antt: 19 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Base.antt: 20 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Defs/Forall2.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Defs/IsChainCore.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Defs/LexD.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Defs/PermD.antt: 23 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Permutation.antt: 58 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Defs/Perm.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Defs/SublistD.antt: 15 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Defs/Sublist.antt: 17 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Lemmas.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Defs/IsChainMore.antt: 1 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Defs/IsChain.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Defs/Lex.antt: 3 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Defs/Pairwise.antt: 20 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Defs/SubpermCore.antt: 11 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Defs/Nodup.antt: 7 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/More.antt: 1 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Defs/SubpermMore.antt: 1 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List/Defs/Subperm.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/List.antt: 385 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Former.antt: 87 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/HProp.antt: 13 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/HLevel/Hierarchy.antt: 17 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/HubSpoke.antt: 9 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Identity.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Lib.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/M/Indexed/Chain.antt: 15 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/M/Indexed/Final.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/M/Indexed/Lambek.antt: 24 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/M/Indexed.antt: 26 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/M.antt: 20 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Mu.antt: 31 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Nat/Compare.antt: 3 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Nat/Identity.antt: 7 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Ordering.antt: 25 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Quot/Defs.antt: 8 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Quot/Defs/Setoid.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Quot/Defs/Quotient.antt: 20 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Quot.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Quot/Lemmas.antt: 25 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Quot/FinMap.antt: 72 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Quot/Int.antt: 52 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/SetTrunc.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Sip.antt: 18 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Sip/Binary.antt: 11 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Sorted.antt: 101 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Sum.antt: 27 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/Torus.antt: 16 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/W.antt: 1 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/WellFounded/Defs/Acc.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/WellFounded/Defs/WellFounded.antt: 1 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/WellFounded/Base.antt: 3 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/WellFounded/Defs/InvImage.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/WellFounded/Defs/Nat.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/WellFounded/Defs/Subrelation.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/WellFounded/Defs.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/WellFounded.antt: 13 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/WellFounded/PSigma.antt: 17 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/src/WellFounded/Prod.antt: 14 declaration(s) admitted, 0 rejected, 0 with holes
 ./antt-project.json: library `std`: 85 module(s), 2178 declaration(s) admitted, 0 not; native code enabled (nat: "native-extensions" in the project file): it answered in none of the checks by which this session admitted an item of this library or of what it reaches
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Compare.antt: 3 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Bool.antt: 14 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Bridge.antt: 30 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/DivMod.antt: 14 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Str.antt: 9 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Laws.antt: 8 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Nat.antt: 248 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Fin.antt: 8 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Decide.antt: 21 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Bits.antt: 139 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Examples.antt: 69 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Gcd.antt: 15 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Int/Defs.antt: 54 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Int/Parts.antt: 43 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Int/Ring.antt: 62 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Int/Universal.antt: 34 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Int/Bridge.antt: 18 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Int/Order.antt: 75 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Int/Div.antt: 47 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Int.antt: 1 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Int/Examples.antt: 21 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Lib.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/List.antt: 86 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Numerals.antt: 52 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/OmegaExamples.antt: 63 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Rat/Dec.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Rat/Frac.antt: 48 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Rat/Defs.antt: 38 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Rat/FieldLaws.antt: 47 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Rat/Order.antt: 21 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Rat/LowestTerms.antt: 14 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Rat/Num.antt: 60 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Rat/Floor.antt: 22 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Rat/Universal.antt: 21 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Rat.antt: 1 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/upstream/antt/lib/native/src/Rat/Examples.antt: 7 declaration(s) admitted, 0 rejected, 0 with holes
 ./antt-project.json: library `native`: 36 module(s), 1423 declaration(s) admitted, 0 not, with 51 module(s) of its dependencies (51 elaborated); native code enabled (nat: "native-extensions" in the project file): it answered in the checks of 1900 kernel item(s) of this library or of what it reaches
-./antt-project.json: library `PPC64`: 9 module(s), 130 declaration(s) admitted, 0 not, with 36 module(s) of its dependencies (36 elaborated); native code enabled (nat: "native-extensions" in the project file): it answered in the checks of 108 kernel item(s) of this library or of what it reaches
+./../model/src/Bits.antt:6:31: warning: 3 names that this file's `use` lines bring in are used by nothing in it: `false`, `true`, `◌||◌`: take them off those lines (`antt check ../model/src/Bits.antt` says where)
+./../model/src/Bits.antt: 25 declaration(s) admitted, 0 rejected, 0 with holes
+./../model/src/Core.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+./../model/src/Insn.antt: 8 declaration(s) admitted, 0 rejected, 0 with holes
+./../model/src/Decode.antt: 25 declaration(s) admitted, 0 rejected, 0 with holes
+./../model/src/Memory.antt: 8 declaration(s) admitted, 0 rejected, 0 with holes
+./../model/src/Exec.antt:21:38: warning: `not` is brought in here and nothing in this file uses it: take it off the `use` line
+./../model/src/Exec.antt: 36 declaration(s) admitted, 0 rejected, 0 with holes
+./../model/src/Lib.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+./../model/src/Machine.antt: 13 declaration(s) admitted, 0 rejected, 0 with holes
+./../model/src/Replay.antt:10:31: warning: `false` is brought in here and nothing in this file uses it: take it off the `use` line
+./../model/src/Replay.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+./antt-project.json: library `PPC64`: 9 module(s), 131 declaration(s) admitted, 0 not, with 36 module(s) of its dependencies (36 elaborated); native code enabled (nat: "native-extensions" in the project file): it answered in the checks of 108 kernel item(s) of this library or of what it reaches
 ./src/Encode.antt: 13 declaration(s) admitted, 0 rejected, 0 with holes
 ./src/Expr.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
 ./src/Compile.antt: 7 declaration(s) admitted, 0 rejected, 0 with holes
 ./src/Lib.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Valid.antt:10:25: warning: 2 names that this file's `use` lines bring in are used by nothing in it: `false`, `true`: take them off those lines (`antt check src/Valid.antt` says where)
 ./src/Valid.antt: 3 declaration(s) admitted, 0 rejected, 0 with holes
 ./antt-project.json: library `PPC64Compiler`: 5 module(s), 29 declaration(s) admitted, 0 not, with 38 module(s) of its dependencies (38 elaborated); native code enabled (nat: "native-extensions" in the project file): it answered in the checks of 67 kernel item(s) of this library or of what it reaches
-./antt-project.json: 4 libraries checked together: 135 module(s), 3760 declaration(s) admitted, 0 not, in 1.26 s
+./antt-project.json: 4 libraries checked together: 135 module(s), 3761 declaration(s) admitted, 0 not, in 1.74 s
 exit status: 0
-$ antt report .
-report exit status: 0
-{
-  "antt": {
-    "kernel_build": "src-1cdaee743c7e0d3e0b822a8d11d51727b2d718601d1ad90746df933e35073cc1.bid-7008e8d1f5828fcbc6b0bcaa96701e2616550490",
-    "version": "0.0.0"
-  },
-  "arena": {
-    "args": {
-      "entries": 1978,
-      "room": 536870912
-    },
-    "fields": {
-      "entries": 487,
-      "room": 536870912
-    },
-    "level_args": {
-      "entries": 52,
-      "room": 536870912
-    },
-    "nodes": {
-      "entries": 25436,
-      "room": 536870912
-    }
-  },
-  "cache_write_failure": null,
-  "caught": [],
-  "exit_status": 0,
-  "libraries": [
-    {
-      "files_that_are_no_modules": [],
-      "name": "std",
-      "not_checked": null,
-      "own_modules": [
-        "std.Path",
-        "std.HLevel",
-        "std.Equiv",
-        "std.Algebra",
-        "std.Logic",
-        "std.Logic.Dec",
-        "std.Logic.Iff",
-        "std.Logic.Or",
-        "std.Nat",
-        "std.Int",
-        "std.Algebra.Int",
-        "std.Algebra.Ring",
-        "std.Univalence",
-        "std.Binary",
-        "std.Bool",
-        "std.Bool.Negation",
-        "std.Circle",
-        "std.Circle.LoopSpace",
-        "std.Circle.Winding",
-        "std.Nat.Fin",
-        "std.Fin",
-        "std.Option",
-        "std.List.Defs",
-        "std.List.Basic",
-        "std.List.Defs.MemD",
-        "std.List.Membership",
-        "std.List.Base",
-        "std.List.Defs.Forall2",
-        "std.List.Defs.IsChainCore",
-        "std.List.Defs.LexD",
-        "std.List.Defs.PermD",
-        "std.List.Permutation",
-        "std.List.Defs.Perm",
-        "std.List.Defs.SublistD",
-        "std.List.Defs.Sublist",
-        "std.List.Lemmas",
-        "std.List.Defs.IsChainMore",
-        "std.List.Defs.IsChain",
-        "std.List.Defs.Lex",
-        "std.List.Defs.Pairwise",
-        "std.List.Defs.SubpermCore",
-        "std.List.Defs.Nodup",
-        "std.List.More",
-        "std.List.Defs.SubpermMore",
-        "std.List.Defs.Subperm",
-        "std.List",
-        "std.Former",
-        "std.HProp",
-        "std.HLevel.Hierarchy",
-        "std.HubSpoke",
-        "std.Identity",
-        "std",
-        "std.M.Indexed.Chain",
-        "std.M.Indexed.Final",
-        "std.M.Indexed.Lambek",
-        "std.M.Indexed",
-        "std.M",
-        "std.Mu",
-        "std.Nat.Compare",
-        "std.Nat.Identity",
-        "std.Ordering",
-        "std.Quot.Defs",
-        "std.Quot.Defs.Setoid",
-        "std.Quot.Defs.Quotient",
-        "std.Quot",
-        "std.Quot.Lemmas",
-        "std.Quot.FinMap",
-        "std.Quot.Int",
-        "std.SetTrunc",
-        "std.Sip",
-        "std.Sip.Binary",
-        "std.Sorted",
-        "std.Sum",
-        "std.Torus",
-        "std.W",
-        "std.WellFounded.Defs.Acc",
-        "std.WellFounded.Defs.WellFounded",
-        "std.WellFounded.Base",
-        "std.WellFounded.Defs.InvImage",
-        "std.WellFounded.Defs.Nat",
-        "std.WellFounded.Defs.Subrelation",
-        "std.WellFounded.Defs",
-        "std.WellFounded",
-        "std.WellFounded.PSigma",
-        "std.WellFounded.Prod"
-      ],
-      "reached_modules": [],
-      "src": "/path/to/build/rattle-ppc64-model/upstream/antt/lib/src",
-      "sums": {
-        "admitted": 2178,
-        "admitted_by_signature": 0,
-        "dependencies": {
-          "loaded": 0,
-          "modules": 0,
-          "not_admitted_in_full": 0,
-          "with_holes": 0
-        },
-        "installed_declarations": 0,
-        "installed_in_modules": 0,
-        "kernel_items_on_trust": 0,
-        "kernel_items_unopened": 6343,
-        "modules": 85,
-        "modules_at_a_limit": 0,
-        "modules_loaded": 85,
-        "modules_only_waiting": 0,
-        "modules_stopped_early": 0,
-        "modules_unopened": 85,
-        "modules_with_errors": 0,
-        "modules_with_holes": 0,
-        "modules_with_only_internal_errors": 0,
-        "not_admitted": 0
-      }
-    },
-    {
-      "files_that_are_no_modules": [],
-      "name": "native",
-      "not_checked": null,
-      "own_modules": [
-        "native.Compare",
-        "native.Bool",
-        "native.Bridge",
-        "native.DivMod",
-        "native.Str",
-        "native.Laws",
-        "native.Nat",
-        "native.Fin",
-        "native.Decide",
-        "native.Bits",
-        "native.Examples",
-        "native.Gcd",
-        "native.Int.Defs",
-        "native.Int.Parts",
-        "native.Int.Ring",
-        "native.Int.Universal",
-        "native.Int.Bridge",
-        "native.Int.Order",
-        "native.Int.Div",
-        "native.Int",
-        "native.Int.Examples",
-        "native",
-        "native.List",
-        "native.Numerals",
-        "native.OmegaExamples",
-        "native.Rat.Dec",
-        "native.Rat.Frac",
-        "native.Rat.Defs",
-        "native.Rat.FieldLaws",
-        "native.Rat.Order",
-        "native.Rat.LowestTerms",
-        "native.Rat.Num",
-        "native.Rat.Floor",
-        "native.Rat.Universal",
-        "native.Rat",
-        "native.Rat.Examples"
-      ],
-      "reached_modules": [
-        "std.Path",
-        "std.HLevel",
-        "std.Equiv",
-        "std.Algebra",
-        "std.Logic",
-        "std.Logic.Dec",
-        "std.Logic.Iff",
-        "std.Logic.Or",
-        "std.Nat",
-        "std.Int",
-        "std.Algebra.Int",
-        "std.Algebra.Ring",
-        "std.Univalence",
-        "std.Bool",
-        "std.Circle",
-        "std.Nat.Fin",
-        "std.Option",
-        "std.List.Defs",
-        "std.List.Basic",
-        "std.List.Defs.MemD",
-        "std.List.Membership",
-        "std.List.Base",
-        "std.List.Defs.Forall2",
-        "std.List.Defs.IsChainCore",
-        "std.List.Defs.LexD",
-        "std.List.Defs.PermD",
-        "std.List.Permutation",
-        "std.List.Defs.Perm",
-        "std.List.Defs.SublistD",
-        "std.List.Defs.Sublist",
-        "std.List.Lemmas",
-        "std.List.Defs.IsChainMore",
-        "std.List.Defs.IsChain",
-        "std.List.Defs.Lex",
-        "std.List.Defs.Pairwise",
-        "std.List.Defs.SubpermCore",
-        "std.List.Defs.Nodup",
-        "std.List.More",
-        "std.

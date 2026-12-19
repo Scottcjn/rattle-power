@@ -78,14 +78,19 @@ Checked: `../../results/patch-runsx86.txt`. Made by `../../tools/make_executes_p
    upstream with the four patches and an empty cache, 68 libraries, 2,755 modules, 51,459
    declarations admitted, 0 not.
 
-**`PowerOwed.antt`'s hypothesis `AvoidsCode` cannot be met, so its three theorems say nothing
-about any real program** (`../../README.md`, "Round 9", item 1).
+The `Power*.antt` files belong to the library `PPC64Rattle` but need the patched upstream: copy them
+into a copy of `rattle64/src`, add `pub mod …` lines to its `Lib.antt`, and mount the patched
+copy. All eight were checked together in round 10 (`../../results/power-on-patched.txt`):
 
-`PowerBridge.antt` and `PowerOpens.antt` are drafts: there is no record that AnTT checked them.
+| file | what it proves |
+|---|---|
+| `PowerChip`, `PowerSimple`, `PowerJoins` | the POWER chip; the framed backend and upstream's statements on it |
+| `PowerOwed` | `run_command_power`, `run_owed_power`, `simple_runs_power`; no `AvoidsCode` any more |
+| `PowerVacuous` | that `AvoidsCode`, their hypothesis until round 10, is false |
+| `PowerExample` | a closed example of `run_command_power`, no hypothesis left |
+| `PowerBridge`, `PowerOpens` | the state after the POWER opening in upstream's terms; the opening in upstream's `Reaches` |
 
-`PowerChip.antt`, `PowerSimple.antt`, `PowerJoins.antt`, `PowerOwed.antt` are files of the library
-`PPC64Rattle` that need the patched upstream: copy them into a copy of `rattle64/src`,
-add `pub mod …` lines to its `Lib.antt`, and mount the patched copy.
+Not here yet: `prologue_runs`, the return and `Implements` for POWER (`../../README.md`, "Round 10", 7).
 
 ## Round 6, kept unchanged: the record is `Executes`
 

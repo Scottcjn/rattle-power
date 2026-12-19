@@ -6,6 +6,7 @@
 from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌^◌
 from native.Bool use eqb
 from std.Bool use Bool, cond
+from std.Option use Option
 
 pub record Core : Type 0 where
   -- general registers 0 to 31; what the function says of other numbers means nothing
@@ -40,7 +41,12 @@ pub record Profile : Type 0 where
   pub quotient_undefined : ℕ → ℕ → ℕ
 
 -- What the address space allows at each address. A step that needs more ends in a fault.
+-- `text` is a code table: where it has a byte, the fetch of an instruction takes that byte and
+-- not the one in memory (loads and stores always go to memory). With the empty table
+-- (`text = λ _. none`) the fetch is from memory, which is what the hardware does. A table is
+-- a device for proofs about programs whose code is known to be in memory at every step.
 pub record Rights : Type 0 where
+  pub text : ℕ → Option ℕ
   pub readable : ℕ → Bool
   pub writable : ℕ → Bool
   pub executable : ℕ → Bool

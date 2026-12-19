@@ -1,0 +1,623 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- NON-VACUITY of `run_command_power` (PowerOwed.antt). A closed example, with no hypothesis: a
+-- program, a linked text that holds the framed POWER code of one command, an image, a seat, a call
+-- whose entry state and memory are well formed, and the state after a prologue, all given outright.
+--
+--   `example_call`     inhabits `Call (power_chip p) (power_follows p) example_seat`
+--   `example_runs`     applies `run_command_power` there: the function layer's `From`
+--   `example_reaches`  its conclusion in upstream's own `Reaches`: from the state after the
+--                      prologue the POWER processor reaches a state whose memory holds 42 at
+--                      the place that the command names
+--
+-- What it is not: the function's MIR body is a stand-in (`return` of nothing that matters here), and
+-- the state after the prologue is written down here, not reached by running a prologue. The
+-- example shows that the theorem's hypotheses can be met together, on an image with real code.
+--
+-- The program's target is upstream's `x86_64` (every seat asks for it, `is_for_x86`), which has a page
+-- size that a POWER system with 64 KiB pages does not have.
+--
+-- This file needs the patched upstream; it is checked on the scratch copy only.
+from PPC64.Core use Core as Registers, Profile
+from PPC64.Insn use Insn
+from PPC64Compiler.Encode use encode
+from PPC64Compiler.Valid use valid
+from PPC64Proof.Loaded use Lies, none_left, one_more
+from PPC64Proof.Runs use len
+from PPC64Rattle.Framed use framed_code
+from PPC64Rattle.PowerChip use power_chip, power_follows, role, view
+from PPC64Rattle.PowerOwed use run_command_power
+from PPC64Rattle.R64 use PlainCommand, registers
+from PPC64Rattle.Target use code_of
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Follows use HasCode, core_of
+from Rattle.assembler.specs.Instructions use Bits64
+from Rattle.assembler.specs.Lemmas.Bytes use load-stored, load_cong, load_unchanged, stored_writes
+from Rattle.assembler.specs.Lemmas.Running use From, Goal, from_state, world_of
+from Rattle.assembler.specs.Loaded use Linked, Text
+from Rattle.assembler.specs.Machine use load, stored
+from Rattle.assembler.specs.Running use the_processor
+from RattleDenotation.Operations use call
+from RattleDenotation.Program use Program, enter, no_foreign_code
+from RattleFunction.Agreement use IsWellFormed
+from RattleFunction.Frames use call_frame
+from RattleFunction.Function use CallSite, IsOwnEntry
+from RattleFunction.Operations use HasFaulted, IsOverflowing, IsPanicking, resumed
+from RattleFunction.Proofs.Frame use grows_reflexive
+from RattleFunction.Processor use Image, Processor, Setting
+from RattleFunction.Simulation use Reaches, State, arrives
+from RattleInstances.Program use no_instances
+from RattleLanguage.Bytes use Range, in_range, range
+from RattleLanguage.Options use bind, is_some
+from RattleLanguage.Syntax use Function, FunctionId, int, skip, u64
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete, Declarations, scalar
+from RattleMini.Frames use Plan
+from RattleMini.Item use Item, Places, function_item
+from RattleMini.Words use Command, below, number, store
+from RattleMiniProof.Host use Host, item_for, runner_of
+from RattleMiniProof.Invariant use
+    Activation, AgreeOutside, HasRegisters, IsLaidOut, Scope, rights_in, the_frame
+from RattleMiniProof.Machine.Meaning use CanCompute, CanRun, after, value
+from RattleNeutral.Seat use Call, Seat, activation_on, host_on
+from RattleMachine.Thread use at_node
+from RattleTrees.Proofs.Tree use root-node
+from native.Bool use eqb, ltb
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], map, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some
+from std.Path use ap, refl, subst⁻¹, ◌∙◌, ◌≡◌
+
+-- ---- The program: one function, with no parameters and no variables
+
+abbrev pub example_id : FunctionId
+example_id = 7
+
+abbrev pub example_f : Function
+example_f = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [];
+  result = int u64;
+  variables = [];
+  body = skip;
+}
+
+abbrev pub example_declarations : Declarations
+example_declarations = record {
+  target = x86_64;
+  limits = record { max_type_depth = 64 };
+  types = λ _. none;
+  impls = λ _. none;
+  any_trait = 0;
+  thread_locals = λ _. none;
+}
+
+abbrev pub example_program : Program
+example_program = record {
+  declarations = example_declarations;
+  functions = λ id. cond (eqb id example_id) (some example_f) none;
+  statics = [];
+  system_calls = λ _. none;
+  foreign = no_foreign_code;
+}
+
+-- ---- The linked text: the command's framed POWER code, 4096 bytes into the executable
+
+abbrev pub example_base : ℕ
+example_base = 4194304
+
+abbrev pub example_start : ℕ
+example_start = 4096
+
+abbrev pub function_place : FunctionId → List Concrete → Option ℕ
+function_place id [] = cond (eqb id example_id) (some example_start) none
+function_place id (_ ∷ _) = none
+
+abbrev pub example_places : Places
+example_places (function_item callee) = function_place callee.id callee.generic_args
+example_places _ = none
+
+-- store the doubleword 42 in the first of the frame's spare words
+abbrev pub example_command : Command
+example_command = store Bits64 (below 24) (number 42)
+
+pub example_words : List ℕ
+example_words = map encode (framed_code example_places example_command)
+
+abbrev pub example_range : Range
+example_range = range (example_base + example_start) 52
+
+abbrev pub byte_of : (word i : ℕ) → ℕ
+byte_of w i = w / 256 ^ i % 256
+
+pub example_text : Text
+example_text address =
+    cond (in_range example_range address)
+      (bind (get_elem? example_words ((address - (example_base + example_start)) / 4))
+        λ w. some (byte_of w ((address - (example_base + example_start)) % 4)))
+      none
+
+pub example_linked : Linked
+example_linked = record {
+  text = example_text;
+  address = λ _. example_base;
+  start = example_base;
+  end = example_base + 65536;
+  has_symbol = λ _. omega;
+  in_user_space = omega;
+}
+
+abbrev pub example_image : Image
+example_image = record {
+  bytes = example_text;
+  code = example_range;
+  entry = λ routine.
+      bind (item_for routine)
+        λ item. bind (example_places item) λ offset. some (example_base + offset);
+  static_address = λ _. 0;
+  thread_local_offset = λ _ _ _. none;
+  cache_words = range 0 0;
+  table_space = range 0 0;
+  instance = no_instances;
+}
+
+abbrev pub example_setting : Setting
+example_setting = record {
+  program = example_program;
+  image = example_image;
+  stack = range 1073741824 8388608;
+  thread_pointer = 1090519040;
+}
+
+-- ---- The code lies there: computed
+
+is_byte : Option ℕ → ℕ → Bool
+is_byte (some m) n = eqb m n
+is_byte none n = false
+
+byte_is : (found : Option ℕ) (n : ℕ) → is_byte found n ≡ true → found ≡ some n
+unfolding is_byte
+byte_is (some m) n e = grind e
+byte_is none n e = absurd (grind e)
+
+lies_at : Text → (from : ℕ) → List Insn → Bool
+lies_at text from [] = true
+lies_at text from (i ∷ is) =
+    valid i
+    && (eqb (from % 4) 0
+        && (ltb (from + 4) (2 ^ 64)
+            && (is_byte (text from) (encode i % 256)
+                && (is_byte (text (from + 1)) (encode i / 2 ^ 8 % 256)
+                    && (is_byte (text (from + 2)) (encode i / 2 ^ 16 % 256)
+                        && (is_byte (text (from + 3)) (encode i / 2 ^ 24 % 256)
+                            && lies_at text (from + 4) is))))))
+
+split : (a b : Bool) → a && b ≡ true → (a ≡ true) × (b ≡ true)
+split true b e = (refl, e)
+split false b e = absurd (cc e)
+
+lies_found : (text : Text) (from : ℕ) (is : List Insn) → lies_at text from is ≡ true → Lies text from is
+unfolding lies_at valid
+lies_found text from [] e = none_left from
+lies_found text from (i ∷ is) e =
+    let e1 = split (valid i) _ e in
+    let e2 = split (eqb (from % 4) 0) _ e1.1 in
+    let e3 = split (ltb (from + 4) (2 ^ 64)) _ e2.1 in
+    let e4 = split (is_byte (text from) _) _ e3.1 in
+    let e5 = split (is_byte (text (from + 1)) _) _ e4.1 in
+    let e6 = split (is_byte (text (from + 2)) _) _ e5.1 in
+    let e7 = split (is_byte (text (from + 3)) _) _ e6.1 in
+    one_more i is from
+      (record {
+        fields_fit = e1.0;
+        aligned = grind e2.0;
+        ends = refl;
+        is_low = grind e3.0;
+        byte_0 = byte_is _ _ e4.0;
+        byte_1 = byte_is _ _ e5.0;
+        byte_2 = byte_is _ _ e6.0;
+        byte_3 = byte_is _ _ e7.0;
+      })
+      (lies_found text (from + 4) is e7.1)
+
+-- what the backend's code computes by
+pub unfolding Compiling = (PPC64Rattle.R64.command_code, PPC64Rattle.R64.word_code,
+    PPC64Rattle.Bridge.size_of, PPC64Compiler.Compile.load_constant,
+    PPC64Compiler.Encode.d_form, PPC64Compiler.Encode.x_form, PPC64Compiler.Encode.md_form, PPC64Compiler.Encode.arith_xo, PPC64Compiler.Encode.logic_xo, PPC64Compiler.Encode.unary_xo, PPC64Compiler.Encode.imm_opcode, PPC64Compiler.Encode.rotate_xo, PPC64Compiler.Encode.spr_number, PPC64Compiler.Encode.load_opcode, PPC64Compiler.Encode.store_opcode, encode, valid, len,
+    PPC64.Decode.one_operand, PPC64.Decode.has_oe)
+
+example_lies_computed :
+    lies_at (code_of example_image) (example_base + example_start)
+      (framed_code example_places example_command)
+    ≡ true
+unfolding lies_at is_byte example_text example_words Compiling
+example_lies_computed = refl
+
+pub example_lies :
+    Lies (code_of example_image) (example_base + example_start)
+      (framed_code example_places example_command)
+example_lies = lies_found _ _ _ example_lies_computed
+
+-- ---- The seat
+
+has_code : HasCode example_image example_linked
+unfolding example_linked example_text
+has_code address n found = go (in_range example_range address) refl found
+  where
+    go : (inside : Bool)
+        → in_range example_range address ≡ inside
+        → cond inside
+            (bind
+              (get_elem? example_words ((address - (example_base + example_start)) / 4))
+              λ w. some (byte_of w ((address - (example_base + example_start)) % 4)))
+            none
+          ≡ some n
+        → (example_text address ≡ some n) × (in_range example_range address ≡ true)
+    go true is e = (rw is e, is)
+    go false is e = absurd (grind e)
+
+places_fit :
+    (item : Item) (offset : ℕ) → example_places item ≡ some offset → offset ≤ example_start
+places_fit (function_item callee) offset found = go callee.id callee.generic_args found
+  where
+    go : (id : FunctionId) (all : List Concrete)
+        → function_place id all ≡ some offset
+        → offset ≤ example_start
+    go id [] e = grind e
+    go id (_ ∷ _) e = absurd (grind e)
+places_fit _ offset found = absurd (grind found)
+
+pub example_seat : Seat example_linked
+unfolding example_linked
+example_seat = record {
+  places = example_places;
+  setting = example_setting;
+  has_code = has_code;
+  is_for_x86 = refl;
+  is_not_null = omega;
+  places_fit = λ item offset found. omega (places_fit item offset found);
+  has_no_instances = λ _. refl;
+  entry = λ routine item address is_item is_at. rw (is_item, is_at.1, is_at.2) refl;
+  static_address = λ id address is_at. absurd (grind is_at.1);
+  local_offset = λ id address it is_at _. absurd (grind is_at.1);
+  has_tables = record {
+    descriptor = λ _ _ is_at. absurd (grind is_at.1);
+    method = λ _ _ _ _ _ is_at _. absurd (grind is_at.1);
+    part = λ _ _ _ _ is_at _. absurd (grind is_at.1);
+    has_all = λ _ _ _ _ is_at _. absurd (grind is_at.1);
+    layout = λ _ _ _ is_at _. absurd (grind is_at.1);
+    differ = λ _ _ _ is_at _. absurd (grind is_at.1);
+  };
+}
+
+-- ---- The call: registers and memory at the function's entry
+
+-- the stack pointer (register 25) as the function starts: the return address is there
+abbrev pub example_top : ℕ
+example_top = 1082130408
+
+-- memory: the text, and zero elsewhere
+pub example_bytes : ℕ → ℕ
+example_bytes address = elim (example_text address) [ some n ↦ n | none ↦ 0 ]
+
+-- registers: all zero but the thread pointer (13), the stack pointer (25) and the limit (29)
+pub gpr_with : (stack frame : ℕ) → ℕ → ℕ
+gpr_with stack frame i =
+    cond (eqb i 13) 1090519040
+      (cond (eqb i 25) stack (cond (eqb i 29) 1073745936 (cond (eqb i 31) frame 0)))
+
+abbrev pub registers_with : (stack frame : ℕ) (bytes : ℕ → ℕ) → Registers
+registers_with stack frame bytes = record {
+  gpr = gpr_with stack frame;
+  cr = 0;
+  xer = 0;
+  lr = 0;
+  ctr = 0;
+  cia = example_base + example_start;
+  bytes = bytes;
+}
+
+abbrev pub example_site : CallSite
+example_site = record {
+  callee = record { id = example_id; generic_args = [] };
+  arguments = [];
+  result_type = scalar (int u64);
+  way = 1;
+  callers = [];
+}
+
+abbrev pub example_plan : Plan
+example_plan = record { home = λ _. none; homes_end = 64; limit = 64; size = 64 }
+
+is_small : (inside : Bool) (found : Option ℕ) (i : ℕ)
+    → elim (cond inside (bind found λ w. some (byte_of w i)) none) [ some n ↦ n | none ↦ 0 ] < 256
+is_small true (some w) i = omega
+is_small true none i = omega
+is_small false found i = omega
+
+example_bytes_are : (address : ℕ) → example_bytes address < 256
+unfolding example_bytes example_text
+example_bytes_are address = is_small _ _ _
+
+-- a byte of the text lies in the code's range
+text_inside : (address : ℕ)
+    → is_some (example_text address) ≡ true
+    → in_range example_range address ≡ true
+unfolding example_text
+text_inside address found = go (in_range example_range address) _ found
+  where
+    go : (inside : Bool) (rest : Option ℕ) → is_some (cond inside rest none) ≡ true → inside ≡ true
+    go true rest e = refl
+    go false rest e = absurd (cc e)
+
+example_is_valid : IsWellFormed example_setting [] example_bytes
+unfolding example_bytes
+example_is_valid = record {
+  has_bytes = example_bytes_are;
+  has_image = λ address n found. rw found refl;
+  is_mapped = λ address is_used. grind (is_used, text_inside address);
+  image_is_apart = λ address outside. grind (outside, text_inside address);
+  cache_is_apart = λ address never. absurd (grind never);
+  has_statics = λ id block item never _. absurd (none-ne-some block never);
+  are_disjoint = λ id other address both. absurd (grind both);
+  owns_stack = λ id block address never _ _. absurd (none-ne-some block never);
+}
+
+returns : load 8 example_top example_bytes < 2 ^ 47
+unfolding load example_bytes example_text
+returns = omega
+
+zero_there : load 8 1082130400 example_bytes ≡ 0
+unfolding load example_bytes example_text
+zero_there = refl
+
+zero_below : load 8 1082130384 example_bytes ≡ 0
+unfolding load example_bytes example_text
+zero_below = refl
+
+zero_in_spare : load 8 1082130376 example_bytes ≡ 0
+unfolding load example_bytes example_text
+zero_in_spare = refl
+
+mod _ (p : Profile) where
+  abbrev pub example_host : Host example_linked
+  example_host = host_on (power_chip p) (power_follows p) example_seat
+
+  abbrev pub example_processor : Processor
+  example_processor = the_processor (runner_of example_host)
+
+  pub example_entry_state : State example_processor
+  example_entry_state = record {
+    thread =
+        resumed
+          (enter example_program (call example_site.callee example_site.arguments example_site.result_type))
+          [];
+    memory = [];
+    frames = [ call_frame ];
+    touched = [];
+    steps = 0;
+    cpu = record {
+      registers = registers_with example_top 0 example_bytes;
+      bytes = example_bytes;
+    };
+    tables = tt;
+    instructions = 0;
+  }
+
+  pub example_is_entry : IsOwnEntry example_processor example_setting example_site example_entry_state
+  unfolding example_entry_state example_seat example_linked gpr_with view role
+  example_is_entry = record {
+    has_entered = refl;
+    is_call = record {
+      is_at = refl;
+      in_sync = λ id block address never _. absurd (none-ne-some block never);
+      passes = record {
+        has_arguments = tt;
+        has_descriptor = λ _ some_args. absurd (omega some_args);
+        has_result_place = record {
+          is_above = omega;
+          each = λ address never. absurd (grind never);
+        };
+        can_return = returns;
+        is_aligned = refl;
+        has_thread_pointer = refl;
+        has_limit = refl;
+        is_above_limit = omega;
+      };
+      stack_is_free = λ id block never. absurd (none-ne-some block never);
+    };
+    has_frame = refl;
+  }
+
+  -- The call: upstream's activation in the host on the POWER chip.
+  pub example_call : Call (power_chip p) (power_follows p) example_seat
+  unfolding example_entry_state example_seat example_linked gpr_with view role
+  example_call = record {
+    f = example_f;
+    context = record { declarations = example_declarations; environment = [] };
+    plan = example_plan;
+    site = example_site;
+    start = example_entry_state;
+    is_entry = example_is_entry;
+    is_valid = example_is_valid;
+    by_words = refl;
+    has_function = refl;
+    has_context = refl;
+    same_declarations = refl;
+    has_started = refl;
+    has_result = refl;
+    is_planned = record {
+      has_home = λ local ty never. absurd (none-ne-some ty never);
+      is_home = λ local it never. absurd (none-ne-some it never);
+      are_apart = λ a b first second _ never _. absurd (none-ne-some first never);
+      is_ordered = (omega, omega, omega, omega, refl);
+    };
+    has_room = omega;
+  }
+
+  -- ---- The state after a prologue, and the command
+
+  -- the frame pointer is 8 below the stack pointer at entry, the stack pointer 64 below that
+  abbrev pub example_frame : ℕ
+  example_frame = 1082130400
+
+  -- memory once the image's address is in its slot of the frame
+  pub opened_bytes : ℕ → ℕ
+  opened_bytes = stored 8 (example_frame - 8) example_base example_bytes
+
+  pub example_opened : State example_processor
+  example_opened = record example_entry_state {
+    cpu = record {
+      registers = registers_with (example_frame - 64) example_frame opened_bytes;
+      bytes = opened_bytes;
+    };
+  }
+
+  abbrev this : Activation example_linked
+  this = activation_on (power_chip p) (power_follows p) example_call
+
+  example_scope : Scope this
+  unfolding example_call
+  example_scope = record {
+    top = 64;
+    blocks = λ _. none;
+    frames = [ call_frame ];
+    has_top = (omega, omega);
+    has_blocks = λ id part never. absurd (none-ne-some part never);
+  }
+
+  -- what a load finds elsewhere than in the slot
+  elsewhere : (a : ℕ) → (a + 8 ≤ example_frame - 8) ⊎ (example_frame ≤ a)
+      → load 8 a opened_bytes ≡ load 8 a example_bytes
+  unfolding opened_bytes
+  elsewhere a apart =
+      load_unchanged 8 a (stored_writes 8 (example_frame - 8) example_base example_bytes) omega
+
+  example_is_laid_out : IsLaidOut this example_scope [] opened_bytes
+  unfolding example_call example_entry_state example_scope gpr_with view role example_linked example_seat opened_bytes
+  example_is_laid_out = record {
+    in_frame = record {
+      agree = λ id block address never _. absurd (none-ne-some block never);
+      grows = grows_reflexive;
+      blocks = λ id. refl;
+      are_new = λ id block never. absurd (none-ne-some block never);
+      keeps_callers = λ address above _.
+          (stored_writes 8 (example_frame - 8) example_base example_bytes).keeps address (inr (omega above));
+    };
+    has_return_address = elsewhere (example_frame + 8) (inr omega);
+    saves_rbp = elsewhere example_frame (inr omega) ∙ zero_there;
+    has_image = load-stored 8 (example_frame - 8) example_base example_bytes ∙ omega;
+    has_result_address = elsewhere (example_frame - 16) (inl omega) ∙ zero_below;
+  }
+
+  -- the goal: memory holds 42 in the first spare word of the frame
+  abbrev pub example_goal : Goal (runner_of example_host)
+  example_goal = record {
+    Holds = λ now. load 8 (example_frame - 24) now.cpu.bytes ≡ 42;
+    steps = 0;
+    instructions = 0;
+  }
+
+  example_can_run :
+      CanRun (the_frame this) (rights_in this (record { memory = []; touched = [] })) opened_bytes example_command
+  unfolding example_call example_entry_state gpr_with view role example_linked example_seat example_command CanRun CanCompute value
+  example_can_run = grind
+
+  example_after : (bytes : ℕ → ℕ)
+      → AgreeOutside this bytes (after (the_frame this) example_command opened_bytes)
+      → load 8 (example_frame - 24) bytes ≡ 42
+  unfolding example_call example_entry_state gpr_with view role example_linked example_seat example_command after value
+  example_after bytes agrees =
+      load_cong 8 (example_frame - 24) (example_frame - 24)
+        (stored 8 (example_frame - 24) 42 opened_bytes) bytes
+        (λ i is_inside. ap (λ (b : ℕ). b % 256) (agrees (example_frame - 24 + i) (grind is_inside)))
+      ∙ load-stored 8 (example_frame - 24) 42 opened_bytes ∙ omega
+
+  example_has_registers : HasRegisters this (core_of (power_chip p) example_opened.cpu)
+  unfolding example_call example_entry_state gpr_with view role example_linked example_seat example_opened
+  example_has_registers = record { rsp = refl; rbp = refl; others = refl }
+
+  example_is_plain : PlainCommand example_command × (registers example_command ≤ 10)
+  unfolding PlainCommand PPC64Rattle.R64.Plain registers PPC64Rattle.R64.height PPC64Rattle.R64.binary_height
+  example_is_plain = ((tt, tt), omega)
+
+  example_is_short : len (framed_code example_places example_command) < 2 ^ 22
+  unfolding Compiling
+  example_is_short = omega
+
+  -- THEOREM, with no hypothesis: `run_command_power` applies here.
+  pub example_runs :
+      From example_goal (world_of (runner_of example_host) example_opened)
+        (example_base + example_start)
+        (core_of (power_chip p) example_opened.cpu)
+  unfolding example_seat example_opened opened_bytes example_entry_state
+  example_runs =
+      run_command_power p {seat = example_seat} {call = example_call} {goal = example_goal}
+        {frames = [ call_frame ]} {thread = example_entry_state.thread}
+        {h = record { memory = []; touched = [] }} {scope = example_scope}
+        example_command example_is_laid_out example_is_plain (example_is_short, example_lies)
+        example_has_registers example_is_laid_out.has_image example_can_run
+        λ t _ agrees. record { reaches = λ _ _ _ _ _. arrives (example_after t.bytes agrees) }
+
+  -- THEOREM, with no hypothesis, in upstream's own `Reaches`.
+  pub example_reaches :
+      Reaches example_processor example_setting
+        (λ now. load 8 (example_frame - 24) now.cpu.bytes ≡ 42)
+        example_opened
+  unfolding example_opened example_seat
+  example_reaches = from_state example_goal example_opened (omega, omega) example_runs
+
+  -- ---- That the conclusion says something. `Reaches` may assume at each step that the state is
+  -- valid, and it holds of a thread that has faulted, panicked or run out of stack. So: the first
+  -- state is valid, its thread has done none of these, and its memory does not hold 42 there yet.
+
+  stored_is_small : (count address word : ℕ) (bytes : ℕ → ℕ)
+      → ((a : ℕ) → bytes a < 256)
+      → (a : ℕ) → stored count address word bytes a < 256
+  unfolding stored
+  stored_is_small zero address word bytes small a = small a
+  stored_is_small (suc count) address word bytes small a =
+      grind (stored_is_small count (address + 1) (word / 256) bytes small a)
+
+  -- the stack and the text are apart
+  in_text_is_kept : (address n : ℕ) → example_text address ≡ some n → opened_bytes address ≡ n
+  unfolding opened_bytes
+  in_text_is_kept address n found =
+      let inside = text_inside address (rw found refl) in
+      let is_low : address < 5000000 = grind inside in
+      (stored_writes 8 (example_frame - 8) example_base example_bytes).keeps address (inl (omega is_low))
+      ∙ example_is_valid.has_image address n found
+
+  pub example_starts_valid : IsWellFormed example_setting example_opened.memory example_opened.cpu.bytes
+  unfolding example_opened example_entry_state opened_bytes
+  example_starts_valid = record {
+    has_bytes = stored_is_small 8 (example_frame - 8) example_base example_bytes example_bytes_are;
+    has_image = in_text_is_kept;
+    is_mapped = example_is_valid.is_mapped;
+    image_is_apart = example_is_valid.image_is_apart;
+    cache_is_apart = example_is_valid.cache_is_apart;
+    has_statics = example_is_valid.has_statics;
+    are_disjoint = example_is_valid.are_disjoint;
+    owns_stack = example_is_valid.owns_stack;
+  }
+
+  pub example_starts_otherwise : load 8 (example_frame - 24) example_opened.cpu.bytes ≡ 0
+  unfolding example_opened
+  example_starts_otherwise = elsewhere (example_frame - 24) (inl omega) ∙ zero_in_spare
+
+  pub example_has_not_failed :
+      (HasFaulted example_opened.thread → ⊥)
+      × (IsPanicking example_opened.thread → ⊥)
+      × (IsOverflowing example_opened.thread → ⊥)
+  unfolding example_opened example_entry_state
+  example_has_not_failed =
+      subst⁻¹
+        (λ n.
+          (HasFaulted (at_node n []) → ⊥)
+          × (IsPanicking (at_node n []) → ⊥)
+          × (IsOverflowing (at_node n []) → ⊥))
+        (root-node _) (λ it. it, λ it. it, λ it. it)
