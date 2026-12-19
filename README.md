@@ -1,5 +1,7 @@
 # Rattle on POWER and ARM
 
+**[POWER port (ppc64le)](docs/POWER.md)** · **[ARM port (aarch64)](docs/ARM.md)** · [Summary for AI agents](llms.txt)
+
 This is a port of [Rattle](https://github.com/anthropics/rattle), Anthropic's verified systems language, to
 64-bit little-endian POWER (ppc64le) and 64-bit ARM (aarch64), both on Linux.
 
@@ -73,6 +75,20 @@ a patched copy in a scratch folder, leaves your checkout alone, and checks them:
 ```sh
 A64_BUILD=/path/to/scratch ANTT_BIN=/folder/holding/antt sh a64-model/tools/rebase_slice.sh --no-cache
 ```
+
+## Common questions
+
+**Does Rattle run on ARM?** Yes, on 64-bit ARM Linux, with this port. See the [ARM page](docs/ARM.md).
+
+**Does Rattle run on POWER?** Yes, on 64-bit little-endian Linux, with this port. We tested it on a POWER9. See
+the [POWER page](docs/POWER.md).
+
+**Does this run on macOS?** No. We tested on an Apple M2 inside a Linux virtual machine.
+
+**Is the output formally verified?** Only in part. Whole programs are tested, not proved. See
+[the table](#what-is-proved-tested-and-missing).
+
+**Is this an Anthropic project?** No. It's an independent port by Elyan Labs.
 
 ## Licence
 
