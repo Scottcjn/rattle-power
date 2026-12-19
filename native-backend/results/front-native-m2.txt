@@ -1,0 +1,12 @@
+# The front end (upstream's `listing`, 79 crates) built for aarch64 by this backend, run in the M2 guest, 2026-12-19.
+# Same tar and same arguments as the x86-64 tool (scripts/front-pack.sh, front-run.sh). sha256 of each output.
+# listing.a64 bd2daac49bfcfbb93567d87663246e5ff74b4d3b55e2cb7393c2f9085100d607   x86-64 listing 1c5714e13caa4e88e6cae187101cb46315c320aa3e7169b24d68e2c0fc49bd36
+input  step       threads  bytes     status  aarch64                  x86-64          output (sha256, both)
+hello  mir        4        16447666  0       95.2 s, 359232 KB        1.4 s           SAME f14f5140693ec75b53b59ea016e6498e12775d8b120695a3d0fd29228f31d887
+hello  mir        1        16447666  0       204.5 s                  not timed       SAME f14f5140693ec75b53b59ea016e6498e12775d8b120695a3d0fd29228f31d887
+bank   mir        4        16478906  0       95.3 s, 356132 KB        1.3 s           SAME f0b576dd84811041bb6adaa2622809452a1360d27c9f092131e84968bb20850d
+self   mir        4        71272768  0       485.5 s, 843660 KB       11.8 s          SAME cf7443e7c60298c14a4d0049bd975f77c4a6876d10631f1620c4171d9aa200bd
+bad    mir        4        0         1       94.0 s, 330500 KB        1.4 s           SAME error text 10c7778ea04e64ebd6a4a948e8f7e83cd803d8bdc05e2272dceae2ec8c17526b
+hello  terms all  -        94153392  -       64 s                     not timed       SAME 55a6a04b9e050b801e799a32399b41cfbf4ac21cf3ae05c30d58984f11e5382b
+# self = the source of the tool itself. bad = a program with a type error and an unknown name.
+# The x86-64 runs shared the laptop with other work; the self and threads=1 runs overlapped for part of their time.

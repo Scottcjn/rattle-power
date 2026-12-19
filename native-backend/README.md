@@ -301,25 +301,34 @@ benchmark. `floats` prints every NaN as `nan`, because the bits of a NaN may dif
 `bank`'s one is also left out by upstream's own small backend for x86-64 (**ran**: the same
 function, `callee 13897609943367572646` with the same arguments), and `bank` never calls it on
 the way to its expected output. Two of `listing_tool`'s four use floats (one of them with a 128-bit
-integer); what the other two are was not found out.
+integer) and the other two are `mul_add`, for `f64` and `f32`.
 
-**The front end as an ARM program**: built (118 MB, 42 minutes at 4 jobs), **not run yet**. See
-`notes/SELF-HOSTING.md`, "The experiment".
+**The front end runs natively on ARM** (**ran**, M2 guest; `results/front-native-m2.txt`).
+`listing_tool` is upstream's whole front end, 79 crates, compiled by this backend to a 118 MB aarch64
+executable. Given the same input as the x86-64 tool, its output is the same byte for byte: the
+MIR of two programs (16 MB each), the MIR of its own source (71 MB), the AnTT terms of one
+program (94 MB), and the messages and status for a program with two errors. It is slow: 95 s
+where the x86-64 tool took 1.4 s, and 8 minutes against 12 s for its own source. Two causes are
+mixed there and were not separated: this backend's one-pass code, and another processor. It
+is the front end only: it makes MIR, not ARM code. See `notes/SELF-HOSTING.md`.
 
 **What is proved in round 3: nothing new.** Upstream's theorem is about x86-64 only. For
 ppc64le and aarch64 no statement covers a whole native program, nor a function, a call, the
 runtime, threads, the file tables or a float instruction. What there is, is what the next two
 sections say: theorems of the sibling projects about single commands on the lab's own models of
-the processors, and `Sound.antt`. The full front end was run as an unproved build too. These
+the processors, and `Sound.antt`. The front end was an unproved build too, on x86-64 and on ARM, and equal output on four
+inputs is a test, not a proof. These
 programs are as trustworthy as the tests above, and a test of a thread program is weak evidence
-about its races. The counts in the next two sections are of round 2's sources and were not
+about its races. The byte counts in the next section are of round 2's sources and were not
 taken again.
 
 **Known limits.** 234 of the 302 system-call names in the libraries have no routine; no `mul_add`
-and no floats of 128-bit integers; nothing tested on other machines, page sizes or kernels; 15
-of the 26 `first_programs` executables were built (02:50 to 03:35 local time) before the last
-change to `src/Floats.antt` and `Machine.antt` (04:06) and were not rebuilt. They have no stubs,
-so they don't need what that change added (**inferred**).
+and no floats of 128-bit integers; nothing tested on other machines, page sizes or kernels.
+
+**Older executables.** 15 of the 26 `first_programs` executables were built before the last change
+to `src/Floats.antt` and `Machine.antt`. Three of them (`rpn`, `bowling_night`, `game_of_life`) were
+rebuilt from the final sources for both targets: all six are byte for byte the old ones, and they
+ran again with the same results on both machines (**ran**). For the other 12 it is **inferred**.
 
 ## Where each byte comes from
 
@@ -384,8 +393,16 @@ values. With snapshot 3 it does, and the two targets are level.
 
 ## What AnTT checked
 
-(Round 2's sources. Round 3's are read by AnTT in each build, but a `--no-cache` check of them is
-not recorded here.)
+Round 3's sources, 2026-12-19 (`results/round3-nocache-check.txt`), with the same command and
+`--no-cache`, exit status 0, nothing rejected and no hole:
+
+```
+p64/RattleNative: 20 module(s), 460 declaration(s) admitted, 0 not   (16:45:48Z)
+a64/RattleNative: 20 module(s), 452 declaration(s) admitted, 0 not   (16:46:11Z)
+```
+
+The modules that these projects use, the siblings' included, were elaborated again in the same
+runs (405 and 385). What follows is the record of round 2.
 
 The siblings (snapshot 3) were checked in path-rewritten copies, and the two `RattleNative`
 projects after the last source change, all with `--no-cache`, exit status 0, on 2026-12-19 (UTC),

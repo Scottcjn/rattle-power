@@ -1,0 +1,6 @@
+2026-12-19, `antt check -j 2 --no-cache --process-memory 9GiB --step-limit 400000000000 --memory-limit 256GiB src`,
+in <build area>/native/{p64,a64}/RattleNative, whose sources were compared with src/ and targets/ first (equal).
+p64 16:45:48Z to 16:46:11Z rc=0  20 module(s), 460 declaration(s) admitted, 0 not, with 405 module(s) of its dependencies (405 elaborated)
+a64 16:46:11Z to 16:46:17Z rc=0  20 module(s), 452 declaration(s) admitted, 0 not, with 385 module(s) of its dependencies (385 elaborated)
+Nothing came from the cache and no file was reported with a rejection or a hole. Native code (nat, char, string) was enabled and is trusted.
+Logs: <build area>/rebuild/check-{p64,a64}.log

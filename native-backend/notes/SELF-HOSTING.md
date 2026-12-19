@@ -148,30 +148,36 @@ library's source, and its MIR is compared with what the x86-64 tool writes.
 
 **Built** (**ran** on the laptop, 2026-12-19, 10:53 to 11:35 UTC): 41 min 59 s at 4 jobs, 42 survey
 rounds with at most 6,037 items, 425 pieces of code, largest process 1.67 GB; the executable is
-118,489,088 bytes with 4 functions not compiled (two use floats; the other two were not
-identified). So a program the size of the compiler goes through this backend in well under the
+118,489,088 bytes with 4 functions not compiled (two use floats, two are `mul_add`). So a program the size of the compiler goes through this backend in well under the
 60 to 120 min estimated above for stage 1.
 
-**Not run.** The executable and the sources are on the laptop's USB disk, which disconnected at
-15:54:11 UTC on 2026-12-19, before the executable was copied to the guest. So it is
-**unknown** whether the front end works as an ARM program. When the disk is back (and checked:
-the kernel reported lost writes), in the build area `$L`:
+**Runs, with the same output as the x86-64 tool** (**ran** in the M2 guest, 2026-12-19;
+`results/front-native-m2.txt` has the hashes). `scripts/front-pack.sh` gives both tools the same
+tar and the same arguments; the x86-64 tool gives the same bytes on repeated runs and with 1 and
+4 threads, so equality means something.
 
-```
-mkdir -p $L/front-native
-scripts/front-pack.sh $L/front-native hello=$U/rattle/tests/dialect/early_return/src/main.rt
-cp $L/native/a64/full-listing_tool.a64 $L/front-native/listing.a64     # 118,489,088 bytes
-# copy listing.a64, hello.tar, hello.words and scripts/front-run.sh to the guest, then there:
-./front-run.sh hello        # writes hello.native.mir; compare with hello.x86.mir, byte for byte
-```
+| input | aarch64, 4 threads | x86-64, laptop | output |
+|---|---|---|---|
+| `hello` (`tests/dialect/early_return`) | 95.2 s, 359 MB | 1.4 s, 257 MB | 16.4 MB of MIR, the same; also the same with 1 thread (204.5 s) |
+| `bank` | 95.3 s, 356 MB | 1.3 s, 263 MB | 16.5 MB of MIR, the same |
+| the tool's own source, 79 crates | 485.5 s, 844 MB | 11.8 s, 744 MB | 71.3 MB of MIR, the same |
+| a program with a type error and an unknown name | 94.0 s | 1.4 s | the same messages, status 1 |
+| `terms all` on `hello`'s MIR | 64 s | not timed | 94.2 MB of AnTT terms, the same |
 
-`front-pack.sh` gives both tools the same tar and the same arguments. Both scripts are only
-parsed (`bash -n`), not run. First check that the x86-64 tool gives the same bytes twice and with
-1 and 4 threads, or a difference means nothing.
+So the native tool is 40 to 70 times slower than the x86-64 one here. How much is this
+backend's code and how much the processor was not measured; with one thread nearly all of the
+time is in the program itself, not in Linux (200.9 s user, 0.1 s system).
 
-What each level still needs, as of this state:
+What each level still needs:
 
-- **Level A** (the compiler runs there): the run above; then the same build with
-  `compiler/cli/bootstrap` as the program in place of `listing`, which was not started.
-- **Level B** (programs are built there): a front end that passes the run above, and the three
-  points of step 3. On aarch64 AnTT itself is no longer missing.
+- **Level A** (the compiler runs there): the front end does. What remains is the same build with
+  `compiler/cli/bootstrap` as the program in place of `listing`, 76 crates of which 75 are in this
+  build already. From the 42 minutes above, about the same again (**inferred**). Not started. The
+  code that it writes would still be x86-64.
+- **Level B** (programs are built there): on aarch64 the front end and AnTT both exist natively
+  now, and the steps between them (`terms`, then `quote.awk`) have their first half shown above.
+  Remaining: the three points of step 3 (sources and scripts placed in the guest, a cache made
+  there, room), then one program built in the guest and compared with the cross-built one, byte
+  for byte. Nobody has run this backend's terms with the aarch64 `antt` yet. On ppc64le: both a
+  ppc64le build of the front end (not made) and an AnTT there.
+- **Level C**: as in step 4.

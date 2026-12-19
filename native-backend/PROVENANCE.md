@@ -110,4 +110,5 @@ rejected and so `command_runs` was not checked. It was replaced by the second on
 (README, "What AnTT checked").
 
 Added later on 2026-12-19, all lab work: `scripts/front-pack.sh`, `scripts/front-run.sh`,
-`results/round3-nine-run.sh`, `results/round3-nine-m2.txt`, `results/round3-nine-talos.txt`.
+`results/round3-nine-run.sh`, `results/round3-nine-m2.txt`, `results/round3-nine-talos.txt`. Also
+`results/front-native-m2.txt` and `results/round3-nocache-check.txt`.

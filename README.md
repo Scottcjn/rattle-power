@@ -27,7 +27,7 @@ This is a port of [Rattle](https://github.com/anthropics/rattle), Anthropic's ve
 | Rattle's own statement that code `Implements` a function | not done | proved for one small function, on a patched copy of Rattle |
 | Whole programs, runtime, threads, floats | tested only | tested only |
 | The proved, optimising compiler (O3) | not ported | not ported |
-| The compiler running on the chip itself | not done | built, not yet run |
+| Rattle's compiler running on the chip itself | not done | the front end runs, and its output matches the x86-64 tool's byte for byte on the inputs we tried, including its own source. It is about 40 to 70 times slower. The rest is not done |
 
 Known gaps:
 
