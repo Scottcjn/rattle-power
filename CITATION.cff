@@ -1,13 +1,13 @@
 cff-version: 1.2.0
 message: If you use this work, please cite it.
-title: Rattle on POWER and ARM
+title: Rattle on POWER, ARM, MIPS and macOS
 abstract: >-
-  An independent port of Anthropic's Rattle to ppc64le and aarch64 Linux, with processor models,
-  command compilers proved in AnTT and a native backend. Whole programs are tested, not proved.
+  An independent port of Anthropic's Rattle to ppc64le, aarch64 and mips64el Linux and to macOS on
+  Apple silicon, with processor models and command compilers proved in AnTT for POWER and ARM, and a native backend. Whole programs are tested, not proved.
 type: software
 authors:
   - name: Elyan Labs
 repository-code: https://github.com/Scottcjn/rattle-power
 license: GPL-3.0-or-later
-keywords: [Rattle, AnTT, formal verification, ppc64le, POWER9, aarch64, ARM64, compiler]
+keywords: [Rattle, AnTT, formal verification, ppc64le, POWER9, aarch64, ARM64, MIPS64, macOS, Apple silicon, compiler]
 date-released: "2026-12-19"

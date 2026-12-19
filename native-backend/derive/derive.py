@@ -54,6 +54,7 @@ derive("Program.antt", out,
      "sections (for the list of pointers and the thread locals), and not from upstream's x86-64",
      "listings."],
     [("from RattleMini.Control use", "from RattleNative.Control use", 1),
+     ("from RattleMini.Data use", "from RattleNative.Data use", 1),
      ("use RattleMini.Linker\n", "use RattleNative.Linker\n", 1),
      ("from RattleMini.Linker.Directory use Hints, places\n",
       "from Rattle.link.types use ThreadLocals\nfrom RattleNative.Linker.Directory use Hints, Sizes, places, start_of\n", 1),
@@ -85,7 +86,7 @@ derive("Linker/Directory.antt", out,
 derive("Linker/Header.antt", out,
     ["Changes: imports from RattleNative; the machine and the flags come from",
      "RattleNative.Machine; the three loaded segments are aligned to 65536 and the headers fill",
-     "65536 bytes."],
+     "65536 bytes; numbers are in the target's byte order (Order)."],
     [("from RattleMini.Linker.Directory use", "from RattleNative.Linker.Directory use", 1),
      ("from RattleLemmas.Widths use w16, w32, w64\n",
       "from RattleLemmas.Widths use w16, w32, w64\nfrom RattleNative.Machine use elf_flags, elf_machine\n", 1),
@@ -94,11 +95,25 @@ derive("Linker/Header.antt", out,
      ("(text - 0) (text - 0) 4096,", "(text - 0) (text - 0) 65536,", 1),
      ("(variables - text) (variables - text) 4096,", "(variables - text) (variables - text) 65536,", 1),
      ("(zeros - variables) (end - variables) 4096,", "(zeros - variables) (end - variables) 65536,", 1),
-     ("replicate (4096 - 1280 - 26) 0", "replicate (65536 - 1280 - 26) 0", 1)])
+     ("replicate (4096 - 1280 - 26) 0", "replicate (65536 - 1280 - 26) 0", 1),
+     ("from RattleLemmas.Digits use to_le_bytes\n", "from RattleNative.Order use elf_order, to_bytes\n", 1),
+     ("to_le_bytes", "to_bytes", 11),
+     ("69, 76, 70, 2, 1, 1,", "69, 76, 70, 2, elf_order, 1,", 1)])
 
 derive("Linker/Slots.antt", out,
-    ["Changes: imports from RattleNative. Nothing else."],
-    [("from RattleMini.Linker.Directory use", "from RattleNative.Linker.Directory use", 1)])
+    ["Changes: imports from RattleNative; numbers are in the target's byte order (Order)."],
+    [("from RattleMini.Linker.Directory use", "from RattleNative.Linker.Directory use", 1),
+     ("from RattleLemmas.Digits use to_le_bytes\n", "from RattleNative.Order use to_bytes\n", 1),
+     ("to_le_bytes", "to_bytes", 1)])
+
+derive("Data.antt", out,
+    ["Changes: whole numbers are in the target's byte order (Order). Nothing else."],
+    [("from RattleMini.Layouts use", "from RattleNative.Order use ordered\nfrom RattleMini.Layouts use", 1),
+     ("abbrev pub digits : (count n : ℕ) → List ℕ\n"
+      "digits zero _ = []\ndigits (suc count) n = (n % 256) ∷ digits count (n / 256)\n",
+      "abbrev pub lowest_first : (count n : ℕ) → List ℕ\n"
+      "lowest_first zero _ = []\nlowest_first (suc count) n = (n % 256) ∷ lowest_first count (n / 256)\n\n"
+      "abbrev pub digits : (count n : ℕ) → List ℕ\ndigits count n = ordered (lowest_first count n)\n", 1)])
 
 derive("Linker/Quick.antt", out,
     ["Changes: imports from RattleNative. Nothing else."],
@@ -108,6 +123,7 @@ derive("Linker/Quick.antt", out,
 derive("Survey.antt", out,
     ["Changes: imports from RattleNative; the runtime is surveyed with this backend's arguments."],
     [("from RattleMini.Control use", "from RattleNative.Control use", 1),
+     ("from RattleMini.Data use", "from RattleNative.Data use", 1),
      ("from RattleMini.Linker.Directory use", "from RattleNative.Linker.Directory use", 1),
      ("from RattleMini.Linker.Slots use", "from RattleNative.Linker.Slots use", 1),
      ("from RattleMini.Program use", "from RattleNative.Program use", 1),

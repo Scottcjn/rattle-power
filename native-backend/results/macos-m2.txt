@@ -1,0 +1,85 @@
+Native macOS 15.6 on an Apple M2 (Darwin 24.6.0 arm64), not a virtual machine; 2026-12-19, about 18:02 UTC.
+Runner: macos-run.sh. name status(expected) stdout stderr-bytes runs-that-differed/runs
+
+bank 0(0) same 0 0/1
+bowling_night 132(132) same 69 0/1
+dungeon_crawl 132(132) same 83 0/1
+fraction_arithmetic 0(0) same 0 0/1
+game_of_life 0(0) same 0 0/1
+generic_search_tree 0(0) same 0 0/1
+grades 0(0) same 0 0/1
+grocery_receipt 132(132) same 71 0/1
+hello 0(0) same 0 0/1
+library_loans 0(0) same 0 0/1
+life 0(0) same 0 0/1
+lunar_lander 0(0) same 0 0/1
+matrix_product 132(132) same 70 0/1
+maze 0(0) same 0 0/1
+maze_solver 0(0) same 0 0/1
+meter_ring_buffer 132(132) same 87 0/1
+prime_explorer 0(0) same 0 0/1
+rpn 0(0) same 0 0/1
+search_tree 0(0) same 0 0/1
+sequences 0(0) same 0 0/1
+settings_parser 0(0) same 0 0/1
+shape_report 0(0) same 0 0/1
+shapes 0(0) same 0 0/1
+tic_tac_toe 0(0) same 0 0/1
+todo 0(0) same 0 0/1
+weekly_timesheet 132(132) same 117 0/1
+word_frequency 0(0) same 0 0/1
+15.6
+Darwin 24.6.0 arm64
+churn 0(0) same 0 0/1
+floats 0(0) same 0 0/1
+generic_threads 42(42) same 0 0/20
+locals 42(42) same 0 0/20
+pages 0(0) same 0 0/1
+shared_statics 42(42) same 0 0/20
+threads 42(42) same 0 0/20
+15.6
+Darwin 24.6.0 arm64
+
+Controls, same statuses and messages as on Linux aarch64:
+deep 133 (stack limit), atomics 0, hello_line 3, panic_unwrap 132, rpn and word_frequency into a broken pipe 132 and with stdout closed 0
+rpn with one byte more in the expected output: DIFF 1/1 (the runner can fail)
+
+sha256 of the unsigned files:
+002b08da5f99d1a5705b9a0f9546a4bffa3a7b8ff98d205f5fd579d11fd5f5ce  full-bank.m64
+151fa27f7b69427a3fab3fd02d14035c597c1cff055cdd77eff06929c38e3bc3  full-bowling_night.m64
+c4f8e06966d864978b214b7b54d490629ff6a57a249bf33a03cc829ae5f1209d  full-churn.m64
+31b5a8cbe7c60cd4ee080e87628e6c3108513481ad3f1a5e94bdd468dca4898b  full-dungeon_crawl.m64
+193b401488a9658a2ee1c702d66a31afbb9fe075fa3934eaed8d5da05c33bfcb  full-floats.m64
+15dfba0f3f0da37e1ec9cdafaab62005118141484393d1cdb0dc12e39c279bf0  full-fraction_arithmetic.m64
+225d39ca90dd8f62a3c17a32bf15645737f05a4665bd88254067d1b794ddf823  full-game_of_life.m64
+8c9b01c992c802999f511df354d69d168a1320ec6fe0146fa1828b1bae3c013d  full-generic_search_tree.m64
+5b59183deb8d272a1b86380ab8a6ab44d991ae6d4210794a56582ef2264acd08  full-generic_threads.m64
+3ccc4c98e60a148b4efaedbc3ec62a5feb61e8f73eb71d1d1e12e462c47e24f5  full-grades.m64
+8f04d7f7f35a7abd9b53ee533efbab4679c3a6383e24fa546b9e382b6dcd9e55  full-grocery_receipt.m64
+6b99203133f31ebe8455608977706d87f33b6fd7036379bebd966aa5d6d496fb  full-hello.m64
+b1c0b9f4a7136355dca58cfe6d8b4742f931fb06e92becdc74ea964de0b3ebf4  full-library_loans.m64
+0177140871368054c3ade6b0e21ea03eb7ab2fa490f7972051ff24ac45810e0e  full-life.m64
+7479ca78e191bd2cf708c5dd618cd28b9e46e210c4fc8f3addedd19c267b3326  full-locals.m64
+98ea08e69f6ee9c5efe5a5d368ff6b61800231d9c3922546882c42f2d7b9d858  full-lunar_lander.m64
+06b7d76a5966c158ddd9091d9c177f3bb3e299c8056b1611173a05aeb854d43f  full-matrix_product.m64
+2d002e58b1ff695d641aa543a458583ac5d16193d9d657cb639aec28cbbc11cc  full-maze.m64
+ef495ac3166cc5892ec77891c7a1ce5cc25c63448af6abc202ff0141b15d1b53  full-maze_solver.m64
+c146ed64298c2617ea95d5ebca272cc7e48d5018f24226dcba3516121545e67f  full-meter_ring_buffer.m64
+493c9f3b53243822e5f37ba7c83c76226479252798d7ab9d8860dec8b461a94a  full-pages.m64
+31631cd78dc6f272dfe0c47d5745bb1a04c6d93b4a07fd56a85dfb9274e5d78a  full-prime_explorer.m64
+b8bd909dbbde5f7d95d64a9b91db432141afddf773c74a04a84a3fe40daef76a  full-rpn.m64
+41bb8bfebe236701f62cbe6358c1ff06a0486ea848f98eb1278726c0fec5143f  full-search_tree.m64
+9a83c7ddd1fbbdd95652ac708611a04e566149bc125881bab6b2520502faab25  full-sequences.m64
+f5c189858e2078df1821420a80bb23df40e7ba3f89e7ba430582978b3d9d0638  full-settings_parser.m64
+51edbd6d2b90cec65284185004ec08a7bb3cad5e10977f216ac9ae93117d976c  full-shape_report.m64
+4c2db3e6a1476655b043685cf576459ecab00e34452f6133c6e0aae60129f75f  full-shapes.m64
+9ffa4aebd750ba9595c7382e4fdabd0e83434f250ba3da972e95a7848da9e5fd  full-shared_statics.m64
+a853011ff7b65ebdd8a40c1b04ff397d4f46ce379d1117119a2ba32df387a744  full-threads.m64
+9e01454fe3b75b2ea8aad15cb6c362eb9d18906aa65a8a4fc173599e36667312  full-tic_tac_toe.m64
+48cab164b4b61f1f2f24eb75a09f67667b55497a5a5ae31be381201e426d4023  full-todo.m64
+49138cac5bd31075eddb7a175705b30653a24472dcb0b4152643388dec9f5632  full-weekly_timesheet.m64
+a2641c13d05ee049ab1eba441299a6c8c907039d7ef2053e73ac46251ebd30f1  full-word_frequency.m64
+
+The Linux targets, rpn built again after the macOS work: the same bytes as before
+471dd3d4796449aca005640c6f0c7a0217155332b7c927aa457fd49da38a1562  p64/full-rpn.p64
+c8c98218e90e0621191bffaa30ecb7883eb956033c86d48261e80a8784fa3e70  a64/full-rpn.a64

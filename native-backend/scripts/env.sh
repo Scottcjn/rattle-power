@@ -8,7 +8,7 @@ U=$L/upstream
 export PATH=$L/gnubin:$L/bin:/usr/bin:/bin
 export TMPDIR=$L/tmp
 export ANTT=$L/bin/antt
-# One cache for each target: antt names a cached module by library and module, and the two targets
+# One cache for each target: antt names a cached module by library and module, and the targets
 # have different text for RattleNative.Machine.
 cache_for() { export ANTT_CACHE_DIR=$L/antt-cache-$1; }
 export LC_ALL=C

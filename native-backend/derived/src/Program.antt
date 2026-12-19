@@ -22,7 +22,7 @@ from RattleLanguage.Value use Callee
 from RattleMini.Chunks use contents_of
 from RattleMini.Code use Code, bytes_of, is_valid
 from RattleNative.Control use compiled, or_stub
-from RattleMini.Data use descriptor_datum, local_contents, static_datum, table_datum
+from RattleNative.Data use descriptor_datum, local_contents, static_datum, table_datum
 from RattleMini.Item use
     Item, Places, descriptor_item, function_item, local_item, static_item, table_item
 use RattleNative.Linker

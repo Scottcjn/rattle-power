@@ -1,0 +1,110 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- macOS: the first page, which has the Mach-O header and its load commands, and the trailer, which
+-- tells dyld what to import. notes/MACOS.md describes the file. The numbers are those of
+-- <mach-o/loader.h>. tests/macos/macho.py writes the same bytes by itself, for comparison.
+--
+-- The image lies at 4 GiB, and everything is at 4 GiB plus its offset there. In the file the
+-- trailer follows the variables; in memory it is past the page for the imports.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Prim.Native.String use String
+from Rattle.link.types use Bss, Data, Text
+from RattleLemmas.Digits use to_le_bytes
+from RattleLemmas.Lists use flat_map
+from RattleLemmas.Text use codes
+from RattleLemmas.Widths use w32, w64
+from RattleNative.Linker.Directory use Sizes, end_of_image, start_of
+from RattleNative.Numbers use imports
+from native.Bool use ltb
+from native.List use length, replicate
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub base : ℕ
+base = 2 ^ 32
+
+abbrev pub words32 : List ℕ → List ℕ
+words32 = flat_map (to_le_bytes w32)
+
+abbrev pub words64 : List ℕ → List ℕ
+words64 = flat_map (to_le_bytes w64)
+
+-- A name, with zeros up to `room` bytes.
+abbrev pub name_in : (room : ℕ) → String → List ℕ
+name_in room name = codes name ++ replicate (room - length (codes name)) 0
+
+-- ---- The trailer
+
+pub uleb : (fuel n : ℕ) → List ℕ
+uleb zero _ = []
+uleb (suc fuel) n =
+    elim (ltb n 128) [ true ↦ [ n ] | false ↦ (n % 128 + 128) ∷ uleb fuel (n / 128) ]
+
+-- The symbol's name, and a bind, which also goes on to the next slot.
+pub binds : List String → List ℕ
+binds [] = []
+binds (first ∷ rest) = 0x40 ∷ (codes first ++ (0 ∷ (0x90 ∷ binds rest)))
+
+-- The first library; a pointer; the segment 2, and the place in it. Then each import.
+abbrev pub opcodes : (place : ℕ) → List ℕ
+opcodes place = [ 0x11, 0x51, 0x72 ] ++ (uleb 10 place ++ (binds imports ++ [ 0 ]))
+
+abbrev pub whole_words : List ℕ → List ℕ
+whole_words bytes = bytes ++ replicate ((8 - length bytes % 8) % 8) 0
+
+unfoldable pub trailer_bytes : Sizes → List ℕ
+trailer_bytes sizes = whole_words (opcodes (end_of_image sizes - start_of sizes Data))
+
+-- ---- The load commands
+
+abbrev pub segment :
+    String → (address memory_size start file_size protection sections : ℕ) → List ℕ
+segment name address memory_size start file_size protection sections =
+    words32 [ 0x19, 72 + 80 * sections ]
+    ++ (name_in 16 name
+      ++ (words64 [ address, memory_size, start, file_size ]
+        ++ words32 [ protection, protection, sections, 0 ]))
+
+abbrev pub code_section : (text variables : ℕ) → List ℕ
+code_section text variables =
+    name_in 16 "__text"
+    ++ (name_in 16 "__TEXT"
+      ++ (words64 [ base + text, variables - text ]
+        ++ words32 [ text, 4, 0, 0, 0x8000_0400, 0, 0, 0 ]))
+
+-- `end` is past the page for the imports. The UUID is made of the sizes.
+abbrev pub commands : (text variables zeros end entry trailer : ℕ) → List (List ℕ)
+commands text variables zeros end entry trailer = [
+  segment "__PAGEZERO" 0 base 0 0 0 0,
+  segment "__TEXT" base variables 0 variables 5 1 ++ code_section text variables,
+  segment "__DATA" (base + variables) (end - variables) variables (zeros - variables) 3 0,
+  segment "__LINKEDIT" (base + end) 65536 zeros trailer 1 0,
+  words32 [ 0x8000_0022, 48, 0, 0, zeros, trailer, 0, 0, 0, 0, 0, 0 ],  -- LC_DYLD_INFO_ONLY
+  words32 [ 2, 24, zeros + trailer, 0, zeros + trailer, 0 ],  -- LC_SYMTAB, empty
+  words32 [ 0xb, 80 ] ++ replicate 72 0,  -- LC_DYSYMTAB, empty
+  words32 [ 0xe, 32, 12 ] ++ name_in 20 "/usr/lib/dyld",  -- LC_LOAD_DYLINKER
+  words32 [ 0x1b, 24, text, variables, zeros, entry ],  -- LC_UUID
+  words32 [ 0x32, 24, 1, 0xe_0400, 0xf_0500, 0 ],  -- LC_BUILD_VERSION: macOS, 14.4 and later
+  words32 [ 0x8000_0028, 24 ] ++ words64 [ entry, 0 ],  -- LC_MAIN
+  words32 [ 0xc, 56, 24, 2, 0x1_0000, 0x1_0000 ]  -- LC_LOAD_DYLIB
+  ++ name_in 32 "/usr/lib/libSystem.B.dylib"
+]
+
+-- An executable for arm64 that names every symbol's library (no undefined symbols, two levels of
+-- names) and may lie anywhere.
+abbrev pub headers : (commands : List (List ℕ)) → List ℕ
+headers all =
+    let body = flat_map (λ it. it) all in
+    words32 [ 0xfeed_facf, 0x100_000c, 0, 2, length all, length body, 0x20_0085, 0 ] ++ body
+
+abbrev pub fills_page : List ℕ → List ℕ
+fills_page bytes = bytes ++ replicate (65536 - length bytes) 0
+
+unfoldable pub header_page : Sizes → (entry : ℕ) → List ℕ
+header_page sizes entry =
+    fills_page
+      (headers
+        (commands (start_of sizes Text) (start_of sizes Data) (start_of sizes Bss)
+          (end_of_image sizes + 65536) entry (length (trailer_bytes sizes))))

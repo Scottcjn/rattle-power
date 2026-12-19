@@ -3,7 +3,7 @@
 --
 -- Modified by Elyan Labs, 2026-12-18: derived by derive/derive.py from
 -- rattle/bootstrap/backend/src/Linker/Slots.antt of Rattle (commit 3237c1496bb7566637d2bacf51c67d8c984d4e56).
--- Changes: imports from RattleNative. Nothing else.
+-- Changes: imports from RattleNative; numbers are in the target's byte order (Order).
 
 -- One item after another, each in a slot with room to align it.
 
@@ -19,7 +19,7 @@ from Rattle.object.types use
     Code, Constant, Variable, contents-Pointer as Pointer, relocation-Relocation as Relocation,
     symbol-Symbol as Symbol
 from RattleLanguage.Options use all, bind
-from RattleLemmas.Digits use to_le_bytes
+from RattleNative.Order use to_bytes
 from RattleLemmas.Lists use flat_map
 from RattleLemmas.Widths use w64
 from RattleMini.Item use Item, routine_item, static_item
@@ -84,7 +84,7 @@ mod _ (hints : Hints) where
   pointers_in it =
       flat_map
         (λ (pointer : Pointer).
-          flat_map (to_le_bytes w64) [ offset_of hints (symbol_of it) + pointer.offset, 8,
+          flat_map (to_bytes w64) [ offset_of hints (symbol_of it) + pointer.offset, 8,
             offset_of hints pointer.target + pointer.addend ])
         (pointers_of it.contents)
 

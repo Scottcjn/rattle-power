@@ -1,0 +1,116 @@
+Every program of the native backend on each target, 2026-12-19. All from one set of sources and one MIR per program.
+run-set.sh ran them, and four-targets.py made this table. ok: the expected status and standard output in every run (20 runs
+for the four with threads). The last column compares the standard errors. A dash: not run there.
+
+p64-power9: Linux 7.3.4+deb13-powerpc64le-64k ppc64le; POWER9 (Talos II). Its shell's line `Illegal instruction` is left out of the standard error
+p64-qemu: under emulation: qemu-ppc64le version 10.1.0 (Debian 1:10.1.0+ds-5ubuntu2.7); Linux 6.17.0-6-generic x86_64
+a64: Linux 7.0.0-44-generic aarch64
+mips64: under emulation: qemu-mips64el version 10.1.0 (Debian 1:10.1.0+ds-5ubuntu2.7); Linux 6.17.0-6-generic x86_64
+mips64-r4000: under emulation: qemu-mips64el version 10.1.0 (Debian 1:10.1.0+ds-5ubuntu2.7); Linux 6.17.0-6-generic x86_64
+m64: macOS 15.6; Darwin 24.6.0 arm64
+
+program               status  p64-power9    p64-qemu      a64           mips64        mips64-r4000  m64           stderr
+atomics               0       -             ok            ok            ok            ok            ok            none
+bank                  0       ok            ok            ok            ok            ok            ok            none
+bowling_night         132     ok            ok            ok            ok            ok            ok            same
+calls                 0       ok            ok            ok            ok            ok            ok            none
+casts                 142     -             ok            ok            ok            ok            ok            none
+churn                 0       ok            ok            ok            ok            ok            ok            none
+const4                4       -             ok            ok            ok            ok            ok            none
+deep                  133     -             ok            ok            ok            ok            ok            none
+divz                  133     -             ok            ok            ok            ok            ok            none
+dungeon_crawl         132     ok            ok            ok            ok            ok            ok            same
+files                 0       ok            ok            ok            ok            ok            ok            none
+files_more            0       ok            ok            ok            ok            ok            ok            none
+floats                0       ok            ok            ok            ok            ok            ok            none
+fraction_arithmetic   0       ok            ok            ok            ok            ok            ok            none
+game_of_life          0       ok            ok            ok            ok            ok            ok            none
+generic_search_tree   0       ok            ok            ok            ok            ok            ok            none
+generic_threads       42      ok            ok            ok            ok            ok            ok            none
+grades                0       ok            ok            ok            ok            ok            ok            none
+grocery_receipt       132     ok            ok            ok            ok            ok            ok            same
+hello                 0       ok            ok            ok            ok            ok            ok            none
+hello_line            3       -             ok            ok            ok            ok            ok            same
+kinds                 0       ok            ok            ok            ok            ok            ok            none
+library_loans         0       ok            ok            ok            ok            ok            ok            none
+life                  0       ok            ok            ok            ok            ok            ok            none
+locals                42      ok            ok            ok            ok            ok            ok            none
+lunar_lander          0       ok            ok            ok            ok            ok            ok            none
+matrix_product        132     ok            ok            ok            ok            ok            ok            same
+maze                  0       ok            ok            ok            ok            ok            ok            none
+maze_solver           0       ok            ok            ok            ok            ok            ok            none
+meter_ring_buffer     132     ok            ok            ok            ok            ok            ok            same
+neg                   2       -             ok            ok            ok            ok            ok            none
+pages                 0       ok            ok            ok            ok            ok            ok            none
+panic_unwrap          132     -             ok            ok            ok            ok            ok            same
+prime_explorer        0       ok            ok            ok            ok            ok            ok            none
+rpn                   0       ok            ok            ok            ok            ok            ok            none
+search_tree           0       ok            ok            ok            ok            ok            ok            none
+sequences             0       ok            ok            ok            ok            ok            ok            none
+settings_parser       0       ok            ok            ok            ok            ok            ok            none
+shape_report          0       ok            ok            ok            ok            ok            ok            none
+shapes                0       ok            ok            ok            ok            ok            ok            none
+shared_statics        42      ok            ok            ok            ok            ok            ok            none
+suite                 0       -             ok            ok            ok            ok            ok            none
+threads               42      ok            ok            ok            ok            ok            ok            none
+tic_tac_toe           0       ok            ok            ok            ok            ok            ok            none
+todo                  0       ok            ok            ok            ok            ok            ok            none
+weekly_timesheet      132     ok            ok            ok            ok            ok            ok            same
+word_frequency        0       ok            ok            ok            ok            ok            ok            none
+
+p64-power9: 38 of 38 as expected
+p64-qemu: 47 of 47 as expected
+a64: 47 of 47 as expected
+mips64: 47 of 47 as expected
+mips64-r4000: 47 of 47 as expected
+m64: 47 of 47 as expected
+
+Start of each executable's sha256, as the backend wrote it (m64: before it's signed):
+program               p64               a64               mips64            m64
+atomics               9004490cf27435e5  aa043273fb2c09d2  cc7523dba91d13c0  d1807a5015e2b54f
+bank                  e4d2c9f6f9c27c96  68674dd944931034  0f43c6cce92c6430  e36f861ba77d976c
+bowling_night         cfd86be4386bf17c  0f73de87ecefc068  d2bf04a00880f2d4  1221f9914d169b97
+calls                 195fe04faeda19c3  08d19e5d31ce6c93  d388094c8dad704d  39b95884b4800f06
+casts                 8aa25543ff9f903b  77881fad43e0d55e  f07ce2383ee2b155  1fce097e8699e030
+churn                 8aa4988425bd5fbe  a1d575f8deacee9c  80c8106355a42bb7  a8adf08cb0ccf6de
+const4                ca367c0d3c2564ed  40055cd946d5fc6e  1ee646a2bb49423c  0d7beda795d4dfca
+deep                  f78b653c1a3a4064  abb853071c5b681e  d4f9ae720afa1473  03624aca1b357122
+divz                  7b546dc4ca95b915  8cb2749250d756a8  0546723ec63a04ab  95b9d08413640c6d
+dungeon_crawl         af629032f4ba31ed  e83558e2d7492dd8  0f0fdfda414a60c4  3798d215aefeaaf2
+files                 f3af0b52809f19c6  083ae9448a0816d7  efa7f9aa4fe91289  0c91ba7d55db9bd9
+files_more            2e7ef64091506ec2  e86c69e6bb35b6a5  28e68e9383aa62d3  6e1d74165d58375b
+floats                6d5948e9b8147c13  a368a2955e8b7e33  6958453d98df04f0  0a548fee3bbfad4d
+fraction_arithmetic   dc211aaaffc8f0c6  174ad436374f8250  1ad4e50c890ccba4  a0b7515ce7ca9eae
+game_of_life          ee384214568683e3  710a72e71074e4e4  cc3dc519f0a5474f  733454d292428480
+generic_search_tree   08180eb378367a63  3a9eaec7ff6bbcde  0031b74fee6ff52f  585b2fec6866debc
+generic_threads       b72b3f30d9a43c1f  d76ac68931c0dff2  b8733eebc6328bdb  307c6b2f159e4463
+grades                345cc45283f3c008  5671afcefb7d08f4  27986f84ec76e039  3be8780e0ed135b0
+grocery_receipt       17bae4981d523f00  2f2f0cf10b4ec108  31825aae9ba2ce28  4cc04fae4b14fa6b
+hello                 c3b3b4b912642fb3  c3a5d806c16fa962  8c26a03fbea5b0b2  0e83d8e603f5e63a
+hello_line            a402ff8d4a896e66  cf809a3aa431ef10  d4998bb741f4db91  0f5a35255ccdae01
+kinds                 294285a0bd6a53fb  9815fe0731dde839  4d5b80cca3cd251a  f35d2cf42a8ed666
+library_loans         c51ef9bf3772a276  f83b815e205b68a8  481135ed49eecfb8  7c2d297f7e7dc68e
+life                  e48a06aa58a84d60  44e8ebf962e4e4f4  41bd56eb907d6041  f42a2eec52f30794
+locals                7986b4231211a7be  f0e0dafbe67567ba  09871c7a654e5b24  53a9c40ce08bd4d3
+lunar_lander          f911bab7534709c8  2fd4804e3182bde5  76c360de8e71bfac  dbd6e9117af1a13a
+matrix_product        59be788c4e8e6a22  9dbb00657ca1c706  a06418be7db017e5  de7013f1508ce830
+maze                  de5ba23a601cb7ae  33f9f5566b73f8f6  d01e1cb4adc62b16  1cd1ca6808682785
+maze_solver           06f8620d8027d2eb  c212227fbe352ffa  d5e5a09eea702282  31d597844aa04a4c
+meter_ring_buffer     1b24fbc661f6c0e6  304edffd93268359  94d3fe3c5d2b08f9  67677bf47f46365f
+neg                   6319af9d9cfa702a  0d2922b35353d60f  f7c339d41ff3a57c  4f5553c02604a487
+pages                 1967a54b8bc593a3  e76ffc96306294a8  7b488b6b6162476c  40a3dc35f39eca99
+panic_unwrap          8b45f26874c728f0  7132e5794e7881e7  09ac3206ea97ad71  6c0126af51683c2f
+prime_explorer        a8206fd1b53a954e  7a5763f125e164d2  b27b904976c44ede  01524914104dcf30
+rpn                   06ba13769cf2272e  6d8a281cef76d1d0  56641e357dad7875  56ba023499d318b9
+search_tree           16ef3b889171b363  b59b177e7e435973  a3ac2bd412c68ee4  1fc5ef31a074303b
+sequences             261cd04ef62da0fe  1628a265662b74db  8d6158b4af693039  415790c84c77db44
+settings_parser       1d9319a2f175b774  519c856095f9a95d  8095266c33513f0f  98a0aaeb17c5f408
+shape_report          2a1fc1555ea8e244  b464581b61e2c159  87854ca86abbebf7  d6beeb1c57aca2b1
+shapes                c8ad54323889c4a5  209337d31e0d575d  166da81a19f3431c  c4f072dfa42c310f
+shared_statics        83784dda6f725cc7  6aed4668ba9a982e  052632f9457573ba  76acec84b8815c77
+suite                 01ca67ebc45e08e8  4f5a4ee2a5de675b  8be6cfd2be1ca579  e1c622be55f73c01
+threads               ff85ecf9e8349c93  a6e683f2c701e4a8  546b4da32b9fc502  033567ffd85efdd4
+tic_tac_toe           42ad3302ca767906  d92bb7539dcfe320  4d665e1531ecf96c  8bd512424cbbd931
+todo                  e59a21fa48eeaa54  56e3f34993a64ee0  94b474f3278c665a  42075a8f98aeec49
+weekly_timesheet      a11bf7f629644781  ff987418501244ac  87b16fae18ff35a9  7e08a395670a6c9f
+word_frequency        a212b827caa12f96  c7f332cf26dca947  2b33fa29fc8e345b  f90db3d3e88f7665

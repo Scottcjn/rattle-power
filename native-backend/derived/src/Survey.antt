@@ -24,7 +24,7 @@ from RattleLanguage.Value use Callee
 from RattleMini.Chunks use Datum, contents_of, needs_in, total
 from RattleMini.Code use Code, is_valid, mentions_before, size_of
 from RattleNative.Control use compiled
-from RattleMini.Data use descriptor_datum, local_contents, static_datum, table_datum
+from RattleNative.Data use descriptor_datum, local_contents, static_datum, table_datum
 from RattleMini.Item use
     Item, descriptor_item, function_item, local_item, routine_item, static_item, table_item
 from RattleNative.Linker.Directory use Entry, hash

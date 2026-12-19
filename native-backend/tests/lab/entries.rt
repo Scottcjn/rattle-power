@@ -1,0 +1,44 @@
+// Copyright 2026 Elyan Labs
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Prints the number, kind and name of each entry of the directories that its arguments name, and
+//! of each kind's count, to compare with what C's `readdir` gives on the same machine
+//! (tests/macos/entries.c). Then what the open flags that macOS lacks give.
+
+#![dialect(Rust)]
+
+use std::fs;
+use std::io;
+use std::os::linux;
+use std::os::unix::fs::{DirEntryExt, FileTypeExt};
+
+fn main() -> io::Result<()> {
+    for path in std::env::args().skip(1) {
+        println!("{path}");
+        for entry in fs::read_dir(path.as_str())? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let letter = if kind.is_file() {
+                "file"
+            } else if kind.is_dir() {
+                "directory"
+            } else if kind.is_symlink() {
+                "link"
+            } else if kind.is_char_device() {
+                "character"
+            } else if kind.is_block_device() {
+                "block"
+            } else if kind.is_fifo() {
+                "pipe"
+            } else if kind.is_socket() {
+                "socket"
+            } else {
+                "unknown"
+            };
+            println!("{} {letter} {}", entry.ino(), entry.file_name().to_string_lossy());
+        }
+    }
+    let dot = [46, 0];
+    eprintln!("O_DIRECT {}", linux::open(&dot, 0o40000, 0));
+    eprintln!("O_PATH {}", linux::open(&dot, 0o10000000, 0));
+    Ok(())
+}

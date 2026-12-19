@@ -1,11 +1,13 @@
 # Rattle on POWER (ppc64le Linux)
 
-[Home](../README.md) · **POWER** · [ARM](ARM.md)
+[Home](../README.md) · **POWER** · [ARM Linux](ARM.md) · [macOS](MACOS.md) · [MIPS](MIPS.md)
 
 Rattle programs compile to native 64-bit little-endian POWER code and run on Linux. We tested them on a real
 POWER9, a Raptor Talos II running Debian with 64 KiB pages.
 
-- **Tested:** all 35 programs we tried gave the expected output, including all 26 of Rattle's `first_programs`.
+- **Tested:** all 38 programs we ran on the POWER9 gave the expected output, including all 26 of Rattle's
+  `first_programs`. Nine more small tests passed there in an earlier build. Today's build of those nine has only run
+  under emulation (QEMU), where all 47 passed.
 - **Proved in AnTT:** the compiler for Rattle's low-level command language, against Rattle's own definitions.
 - **Compared with hardware:** our model of the POWER instructions, against a real POWER9.
 - **Not proved:** whole programs, the runtime, threads and floating point.

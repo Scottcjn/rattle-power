@@ -40,6 +40,9 @@ from std.Option use Option, none, some
 
 -- ---- The file
 
+abbrev pub big_endian : Bool
+big_endian = false
+
 abbrev pub elf_machine : ℕ
 elf_machine = 21  -- EM_PPC64
 
@@ -88,6 +91,10 @@ insns (first ∷ rest) = given (valid first) (piece 4 (encode first)) ++ insns r
 -- Always five instructions.
 abbrev pub constant : (r n : ℕ) → Code
 constant r n = insns (load_constant r n)
+
+-- For a number that the survey doesn't know yet, which must not change the code's size.
+abbrev pub late_constant : (r n : ℕ) → Code
+late_constant = constant
 
 abbrev pub move : (to from : ℕ) → Code
 move to from = insns [ copy to from ]
@@ -254,9 +261,14 @@ atomic_compare w old address expected new =
 abbrev pub fence : Code
 fence = words [ sync ]
 
--- Which of a system call's two numbers this target has.
-abbrev pub pick : (p64 a64 : ℕ) → ℕ
-pick p64 a64 = p64
+-- Which of the three targets' numbers this target has.
+abbrev pub pick : (p64 a64 mips64 : ℕ) → ℕ
+pick p64 _ _ = p64
+
+-- What stands after the system calls that a program makes itself. Linux's numbers for the errors
+-- are x86-64's here, so nothing.
+abbrev pub answer : Code
+answer = nothing
 
 -- A system call: the number goes in r0, the arguments are in r3 to r8 already, and the answer
 -- comes in r3. Linux sets CR0's summary-overflow bit on a failure and gives the error as a

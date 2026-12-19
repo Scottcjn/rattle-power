@@ -2,13 +2,13 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 --
 -- The system calls that the runtime has a routine for, by upstream's name for each, with Linux's
--- number for it on 64-bit POWER and on AArch64. (On x86-64 upstream's own table has the number.)
+-- number for it on 64-bit POWER, AArch64 and 64-bit MIPS. (On x86-64 upstream's own table has the number.)
 --
--- Most calls here have arguments that mean the same on the three targets: numbers, buffers,
+-- Most calls here have arguments that mean the same on every target: numbers, buffers,
 -- `struct iovec`, `struct timespec`, `struct rlimit64`, `struct linux_dirent64`, `struct statx`
 -- and `struct utsname` are laid out alike. Three do not, and `Runtime` gives each its own
--- routine, from the tables in `Abi`: `openat` (four flags are other bits) and `fstat` and
--- `newfstatat` (AArch64's `struct stat` is laid out differently).
+-- routine, from the tables in `Abi`: `openat` (some flags are other bits) and `fstat` and
+-- `newfstatat` (`struct stat` is laid out differently on AArch64 and MIPS).
 --
 -- `olds` are x86-64's older calls that take a path and no directory, which the libraries still
 -- use (`mkdir`, `symlink`, `lstat`, ...). AArch64 has none of them, so on both targets each
@@ -31,26 +31,31 @@ pub record Row : Type 0 where
   pub name : String
   pub p64 : ℕ
   pub a64 : ℕ
+  pub mips64 : ℕ
 
-abbrev row : String → ℕ → ℕ → Row
-row name p64 a64 = record { name = name; p64 = p64; a64 = a64 }
+abbrev row : String → ℕ → ℕ → ℕ → Row
+row name p64 a64 mips64 = record { name = name; p64 = p64; a64 = a64; mips64 = mips64 }
 
 pub rows : List Row
 rows = [
-  row "read" 3 63, row "write" 4 64, row "close" 6 57, row "lseek" 19 62,
-  row "pread64" 179 67, row "pwrite64" 180 68, row "readv" 145 65, row "writev" 146 66,
-  row "exit_group" 234 94, row "getpid" 20 172, row "gettid" 207 178, row "getppid" 64 173,
-  row "getuid" 24 174, row "geteuid" 49 175, row "getgid" 47 176, row "getegid" 50 177,
-  row "clock_gettime" 246 113, row "clock_getres" 247 114, row "nanosleep" 162 101,
-  row "clock_nanosleep" 248 115, row "getrandom" 359 278, row "dup" 41 23, row "dup3" 316 24,
-  row "pipe2" 317 59, row "fsync" 118 82, row "fdatasync" 148 83, row "ftruncate" 93 46,
-  row "getcwd" 182 17, row "chdir" 12 49, row "fchdir" 133 50, row "uname" 122 160,
-  row "umask" 60 166, row "sync" 36 81, row "getdents64" 202 61, row "mkdirat" 287 34,
-  row "unlinkat" 292 35, row "symlinkat" 295 36, row "readlinkat" 296 78, row "linkat" 294 37,
-  row "renameat2" 357 276, row "fchmod" 94 52, row "prlimit64" 325 261,
-  row "openat" 286 56, row "fstat" 108 80, row "newfstatat" 291 79, row "statx" 383 291,
-  row "preadv" 320 69, row "pwritev" 321 70, row "preadv2" 380 286, row "pwritev2" 381 287,
-  row "faccessat" 298 48, row "fchmodat" 297 53, row "fchownat" 289 54
+  row "read" 3 63 5000, row "write" 4 64 5001, row "close" 6 57 5003, row "lseek" 19 62 5008,
+  row "pread64" 179 67 5016, row "pwrite64" 180 68 5017, row "readv" 145 65 5018,
+  row "writev" 146 66 5019, row "exit_group" 234 94 5205, row "getpid" 20 172 5038,
+  row "gettid" 207 178 5178, row "getppid" 64 173 5108, row "getuid" 24 174 5100,
+  row "geteuid" 49 175 5105, row "getgid" 47 176 5102, row "getegid" 50 177 5106,
+  row "clock_gettime" 246 113 5222, row "clock_getres" 247 114 5223, row "nanosleep" 162 101 5034,
+  row "clock_nanosleep" 248 115 5224, row "getrandom" 359 278 5313, row "dup" 41 23 5031,
+  row "dup3" 316 24 5286, row "pipe2" 317 59 5287, row "fsync" 118 82 5072,
+  row "fdatasync" 148 83 5073, row "ftruncate" 93 46 5075, row "getcwd" 182 17 5077,
+  row "chdir" 12 49 5078, row "fchdir" 133 50 5079, row "uname" 122 160 5061,
+  row "umask" 60 166 5093, row "sync" 36 81 5157, row "getdents64" 202 61 5308,
+  row "mkdirat" 287 34 5248, row "unlinkat" 292 35 5253, row "symlinkat" 295 36 5256,
+  row "readlinkat" 296 78 5257, row "linkat" 294 37 5255, row "renameat2" 357 276 5311,
+  row "fchmod" 94 52 5089, row "prlimit64" 325 261 5297, row "openat" 286 56 5247,
+  row "fstat" 108 80 5005, row "newfstatat" 291 79 5252, row "statx" 383 291 5326,
+  row "preadv" 320 69 5289, row "pwritev" 321 70 5290, row "preadv2" 380 286 5321,
+  row "pwritev2" 381 287 5322, row "faccessat" 298 48 5259, row "fchmodat" 297 53 5258,
+  row "fchownat" 289 54 5250, row "fchown" 95 55 5091
 ]
 
 -- Where an argument of the newer call comes from.

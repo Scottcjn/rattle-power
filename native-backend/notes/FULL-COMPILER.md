@@ -48,17 +48,17 @@ What that buys over the stage-0 route of rounds 1 and 2:
 
 `source_of` in upstream's `bootstrap/proof` has `x86_64` written into its statement (**read**:
 `Index.antt` lines 14 and 75 to 94). This backend's derived copies take the target as a
-parameter (patch 0003), so the quoted MIR is the same for the three targets: the same
-`Whole.antt` is given to the p64 and a64 builds. **ran**.
+parameter (patch 0003), so the quoted MIR is the same for every target: the same
+`Whole.antt` is given to the p64, a64, mips64 and m64 builds. **ran**.
 
 ## Results on real hardware (round 3)
 
-See README.md, "Round 3", for the table of all 26 `tests/first_programs` and the other tests.
+See README.md, "Results: the four targets" and "Round 3", for the table of all 26 `tests/first_programs` and the other tests.
 
 ## What the MIR assumes about the target
 
 The MIR that `listing mir` writes is made for x86-64: layouts, `usize` of 64 bits, little
-endian, and the library's choice of system calls and constants. For these two targets:
+endian, and the library's choice of system calls and constants. For POWER and ARM (`MIPS64.md` and `MACOS.md` say what differs there):
 
 - **Layouts and endianness** are the same (LP64, little endian). **inferred** from the tests
   passing; no proof compares them.
@@ -67,9 +67,9 @@ endian, and the library's choice of system calls and constants. For these two ta
   which AArch64 doesn't have, so `Numbers.olds` rewrites 14 of them to the newer calls. **ran**
   for `mkdir`, `symlink`, `lstat` (tests/lab/files_more.rt, both machines); the other 11 are
   **inferred** from the same code path.
-- **Constants and structs** in the libraries are x86-64's: see `src/Abi.antt` and patch 0005.
-- **Not handled**: 234 of the 302 call names in the libraries' MIR have no routine here (68
-  have: 53 rows of `Numbers.rows`, the 14 older calls, and `report`). A
+- **Constants and structs** in the libraries are x86-64's: see `src/Abi.antt` and patch 0005, and for macOS `targets/m64/`.
+- **Not handled**: 233 of the 302 call names in the libraries' MIR have no routine here (69
+  have: 54 rows of `Numbers.rows`, the 14 older calls, and `report`). A
   program that reaches one stops with status 133 at that call (the build lists it as "not
   compiled"). `ioctl` numbers and several socket options differ on POWER (tests/abi/all.txt).
 
@@ -120,7 +120,7 @@ are counts of what exists for x86-64, not estimates of effort; how much of the g
 written against the instruction set and how much against an abstract machine I did not
 measure (**unknown**).
 
-The language itself would need the two targets (patch 0001), and the libraries the constants
+The language itself would need the new targets (patch 0001 has POWER and ARM), and the libraries the constants
 (patch 0005) and the system-call table split by target.
 
 ## Which proofs there are, and aren't

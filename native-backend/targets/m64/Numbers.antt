@@ -1,0 +1,190 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- macOS: which functions of libSystem the program imports, and which of Linux's system calls the
+-- runtime has a routine for, by upstream's name for each. (`setup-macos.sh` copies the Linux
+-- targets' table to this project as `LinuxNumbers`. Only `LinuxRuntime` uses it there.)
+--
+-- The calls listed take numbers and buffers, `struct iovec` or `struct timespec`, which mean the
+-- same on both systems, but for the arguments that a row's changes name: the directory, the flags.
+-- `specials` have their own routines, in `Runtime`: their structs or their answers differ. The
+-- older calls that take a path and no directory become newer ones, by the Linux targets' table
+-- `olds`. Left out: sockets, signals, processes, `ioctl`, `fcntl`, `utimensat`, pipes.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Prim.Native.String use String
+from Rattle.base.specs.Item use item_id
+from RattleLemmas.Text use codes
+from RattleNative.LinuxNumbers use find_old, olds
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+
+-- What a C function answers: a whole register, or a number of 32 bits with or without a sign.
+pub data Answer : Type 0 where
+  whole signed unsigned : Answer
+
+-- A bit of a flag word: which it is on Linux, and which here.
+pub record Bit : Type 0 where
+  pub linux : ℕ
+  pub macos : ℕ
+
+abbrev bit : ℕ → ℕ → Bit
+bit linux macos = record { linux = linux; macos = macos }
+
+-- What happens to an argument, by its index, before the function is called. `directory` turns
+-- Linux's AT_FDCWD into macOS's. `flags` moves the bits; of the others, those in `ignored` are dropped,
+-- and any that is left makes the call fail with EINVAL. `zeroed` puts a 0 there.
+pub data Change : Type 0 where
+  directory : (index : ℕ) → Change
+  flags : (index : ℕ) → List Bit → (ignored : ℕ) → Change
+  zeroed : (index : ℕ) → Change
+
+--                  x86-64's    macOS's
+--   O_WRONLY       1           1
+--   O_RDWR         2           2
+--   O_CREAT        0x40        0x200
+--   O_EXCL         0x80        0x800
+--   O_NOCTTY       0x100       0x2_0000
+--   O_TRUNC        0x200       0x400
+--   O_APPEND       0x400       0x8
+--   O_NONBLOCK     0x800       0x4
+--   O_DSYNC        0x1000      0x40_0000
+--   O_ASYNC        0x2000      0x40
+--   O_DIRECTORY    0x1_0000    0x10_0000
+--   O_NOFOLLOW     0x2_0000    0x100
+--   O_CLOEXEC      0x8_0000    0x100_0000
+--   O_SYNC's own   0x10_0000   0x80
+-- O_LARGEFILE (0x8000) and O_NOATIME (0x4_0000) are dropped. O_DIRECT, O_PATH and O_TMPFILE are
+-- nothing that macOS's `open` has, and fail.
+pub open_bits : List Bit
+open_bits = [
+  bit 0 0, bit 1 1, bit 6 9, bit 7 11, bit 8 17, bit 9 10, bit 10 3, bit 11 2, bit 12 22, bit 13 6,
+  bit 16 20, bit 17 8, bit 19 24, bit 20 7
+]
+
+abbrev pub open_ignored : ℕ
+open_ignored = 0x4_8000
+
+-- AT_SYMLINK_NOFOLLOW 0x100 to 0x20, AT_REMOVEDIR 0x200 to 0x80, AT_SYMLINK_FOLLOW 0x400 to 0x40.
+pub at_bits : List Bit
+at_bits = [ bit 8 5, bit 9 7, bit 10 6 ]
+
+-- AT_NO_AUTOMOUNT, AT_EMPTY_PATH (which the routines for `stat` see to) and how fresh `statx` is.
+abbrev pub at_ignored : ℕ
+at_ignored = 0x7800
+
+abbrev at_flags : (index : ℕ) → Change
+at_flags index = flags index at_bits 0
+
+-- RENAME_NOREPLACE 1 to RENAME_EXCL 4, RENAME_EXCHANGE 2 to RENAME_SWAP 2.
+abbrev rename_flags : (index : ℕ) → Change
+rename_flags index = flags index [ bit 0 2, bit 1 1 ] 0
+
+pub record Row : Type 0 where
+  pub name : String
+  pub function : String
+  pub answer : Answer
+  pub changes : List Change
+
+abbrev row : String → String → Answer → Row
+row name function answer = record { name = name; function = function; answer = answer; changes = [] }
+
+abbrev changed : String → String → Answer → List Change → Row
+changed name function answer changes =
+    record { name = name; function = function; answer = answer; changes = changes }
+
+pub rows : List Row
+rows = [
+  row "read" "_read" whole, row "write" "_write" whole, row "close" "_close" signed,
+  row "lseek" "_lseek" whole, row "pread64" "_pread" whole, row "pwrite64" "_pwrite" whole,
+  row "readv" "_readv" whole, row "writev" "_writev" whole, row "exit_group" "__exit" signed,
+  row "getpid" "_getpid" signed, row "getppid" "_getppid" signed, row "getuid" "_getuid" unsigned,
+  row "geteuid" "_geteuid" unsigned, row "getgid" "_getgid" unsigned,
+  row "getegid" "_getegid" unsigned, row "nanosleep" "_nanosleep" signed, row "dup" "_dup" signed,
+  row "fsync" "_fsync" signed, row "ftruncate" "_ftruncate" signed, row "fchmod" "_fchmod" signed,
+  row "umask" "_umask" unsigned, row "chdir" "_chdir" signed, row "fchdir" "_fchdir" signed,
+  row "fdatasync" "_fsync" signed, row "fchown" "_fchown" signed,
+  changed "mkdirat" "_mkdirat" signed [ directory 0 ],
+  changed "unlinkat" "_unlinkat" signed [ directory 0, at_flags 2 ],
+  changed "symlinkat" "_symlinkat" signed [ directory 1 ],
+  changed "readlinkat" "_readlinkat" whole [ directory 0 ],
+  changed "linkat" "_linkat" signed [ directory 0, directory 2, at_flags 4 ],
+  changed "renameat2" "_renameatx_np" signed [ directory 0, directory 2, rename_flags 4 ],
+  changed "faccessat" "_faccessat" signed [ directory 0, zeroed 3 ],
+  changed "fchmodat" "_fchmodat" signed [ directory 0, zeroed 3 ],
+  changed "fchownat" "_fchownat" signed [ directory 0, at_flags 4 ]
+]
+
+-- What the runtime's own routines use.
+pub others : List String
+others = [
+  "___error", "_mmap", "_munmap", "_signal", "_sched_yield", "_pthread_create", "_pthread_detach",
+  "_clock_gettime", "_arc4random_buf", "_os_sync_wait_on_address",
+  "_os_sync_wait_on_address_with_timeout", "_os_sync_wake_by_address_any",
+  "_os_sync_wake_by_address_all", "_openat", "_fstat", "_fstatat", "_getcwd", "_strlen",
+  "_getattrlistbulk"
+]
+
+pub after : List Row → List String
+after [] = others
+after (first ∷ rest) = first.function ∷ after rest
+
+-- Every imported function, in the order of the slots that dyld fills.
+pub imports : List String
+imports = after rows
+
+abbrev pub same_text : String → String → Bool
+same_text a b = eqb (item_id [ codes a ]) (item_id [ codes b ])
+
+pub position : String → List String → ℕ
+position _ [] = 0
+position name (first ∷ rest) =
+    elim (same_text first name) [ true ↦ 0 | false ↦ suc (position name rest) ]
+
+-- A function's slot; for one that isn't imported, the count of slots.
+abbrev pub slot : String → ℕ
+slot name = position name imports
+
+abbrev pub slots : ℕ
+slots = length imports
+
+abbrev pub id_for : String → ℕ
+id_for name = item_id [ codes name ]
+
+-- The id that a program names a call's routine by.
+abbrev pub id_of : Row → ℕ
+id_of it = id_for it.name
+
+pub find : (id : ℕ) → List Row → List Row
+find _ [] = []
+find id (first ∷ rest) = elim (eqb (id_of first) id) [ true ↦ [ first ] | false ↦ find id rest ]
+
+-- The calls with routines of their own.
+pub specials : List String
+specials = [
+  "clock_gettime", "getrandom", "openat", "fstat", "newfstatat", "statx", "getcwd", "getdents64"
+]
+
+pub is_among : (id : ℕ) → List String → Bool
+is_among _ [] = false
+is_among id (first ∷ rest) = eqb (id_for first) id || is_among id rest
+
+-- Two routines that are no calls of Linux's: "report", which programs name, and the one that turns
+-- a C function's answer into Linux's, which only the runtime does.
+abbrev pub report_id : ℕ
+report_id = id_for "report"
+
+abbrev pub answer_id : ℕ
+answer_id = id_for "macos_answer"
+
+pub has_call : (id : ℕ) → Bool
+has_call id =
+    elim (eqb id report_id || (eqb id answer_id || is_among id specials)) [
+      | true ↦ true
+      | false ↦ elim (find id rows) [
+          | _ ∷ _ ↦ true
+          | [] ↦ elim (find_old id olds) [ [] ↦ false | _ ∷ _ ↦ true ]
+        ]
+    ]

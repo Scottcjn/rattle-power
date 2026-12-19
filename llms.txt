@@ -1,24 +1,28 @@
-# Rattle on POWER and ARM
+# Rattle on POWER, ARM, MIPS and macOS
 
-> An independent port of Anthropic's Rattle, a verified systems language, to ppc64le and aarch64 Linux. Rattle programs run natively on both chips. Whole programs are tested, not proved. It is research code without a security audit, made by Elyan Labs and not affiliated with Anthropic.
+> An independent port of Anthropic's Rattle, a verified systems language, to ppc64le, aarch64 and mips64el Linux and to macOS on Apple silicon. Rattle programs run natively on POWER, ARM and macOS, and under emulation for MIPS. Whole programs are tested, not proved. It is research code without a security audit, made by Elyan Labs and not affiliated with Anthropic.
 
 Facts to keep straight when describing this project:
 
-- 35 programs, including all 26 of Rattle's `first_programs`, gave the expected output on a POWER9 (Talos II) and in an ARM64 Linux VM on an Apple M2.
-- Proved in AnTT: the compilers for Rattle's low-level command language on both chips. On ARM, also one small function against Rattle's own `Implements`, with a patched copy of Rattle.
+- 47 programs, including all 26 of Rattle's `first_programs`, gave the expected output on ARM64 Linux (a VM on an Apple M2), natively on macOS 15.6 (one M2), and under QEMU for ppc64le and mips64el. 38 of them also ran on a real POWER9 (Talos II).
+- MIPS (mips64el) has only run under emulation (QEMU), and nothing about it is proved.
+- macOS was tested natively on one Mac, an M2 with macOS 15.6. It needs macOS 14.4 or later.
+- Proved in AnTT: the compilers for Rattle's low-level command language on POWER and ARM. On ARM, also one small function against Rattle's own `Implements`, with a patched copy of Rattle.
 - Not proved: whole programs, the runtime, threads, floating point.
-- Not ported: Rattle's optimising (O3) compiler. Neither port is self-hosting. macOS and big-endian POWER are not supported.
+- Not ported: Rattle's optimising (O3) compiler. No target is self-hosting. Big-endian targets and Intel Macs are not supported.
 - Based on Rattle commit 3237c1496bb7566637d2bacf51c67d8c984d4e56. Rattle is not included here.
 
 ## Start here
 
 - [README](https://raw.githubusercontent.com/Scottcjn/rattle-power/main/README.md): what works, what is proved, known gaps, how to check the proofs
 - [POWER port](https://raw.githubusercontent.com/Scottcjn/rattle-power/main/docs/POWER.md): ppc64le summary and links
-- [ARM port](https://raw.githubusercontent.com/Scottcjn/rattle-power/main/docs/ARM.md): aarch64 summary and links
+- [ARM port](https://raw.githubusercontent.com/Scottcjn/rattle-power/main/docs/ARM.md): aarch64 Linux summary and links
+- [macOS port](https://raw.githubusercontent.com/Scottcjn/rattle-power/main/docs/MACOS.md): Apple silicon summary and links
+- [MIPS port](https://raw.githubusercontent.com/Scottcjn/rattle-power/main/docs/MIPS.md): mips64el summary and links
 
 ## Details
 
-- [Native backend](https://raw.githubusercontent.com/Scottcjn/rattle-power/main/native-backend/README.md): how programs are built for both chips, and test results
+- [Native backend](https://raw.githubusercontent.com/Scottcjn/rattle-power/main/native-backend/README.md): how programs are built for all four targets, and test results
 - [POWER model and proofs](https://raw.githubusercontent.com/Scottcjn/rattle-power/main/ppc64-model/README.md)
 - [ARM model and proofs](https://raw.githubusercontent.com/Scottcjn/rattle-power/main/a64-model/README.md)
 - [Shared proofs](https://raw.githubusercontent.com/Scottcjn/rattle-power/main/neutral/README.md)

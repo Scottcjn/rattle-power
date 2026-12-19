@@ -1,0 +1,10 @@
+churn 0(0) same 0 80.6 0/1
+files 0(0) same 0 14.8 0/1
+files_more 0(0) same 0 0.6 0/1
+floats 0(0) same 0 1.7 0/1
+generic_threads 42(42) same 0 2.8 0/20
+locals 42(42) same 0 4.5 0/20
+pages 0(0) same 0 406.4 0/1
+shared_statics 42(42) same 0 2.7 0/20
+threads 42(42) same 0 2.6 0/20
+emulated: qemu-mips64el version 10.1.0 (Debian 1:10.1.0+ds-5ubuntu2.7) -cpu R4000 on Linux 6.17.0-6-generic x86_64

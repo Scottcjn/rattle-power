@@ -1,0 +1,302 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- MIPS III instructions as 32-bit numbers: only those that the backend uses, and none that a later
+-- level of the architecture added. No model here has them and no theorem is about them:
+-- tests/mips/encoder.py compares every form with LLVM's assembler, held to `mips3`.
+--
+-- An operand that its field can't hold makes the number 2^32 or more, which `insns` refuses.
+-- A branch counts instructions from the one after itself, its delay slot.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌
+from native.Bool use leb, ltb
+from std.Bool use false, true
+
+-- ---- Fields
+
+abbrev pub in_field : (limit n : ℕ) → ℕ
+in_field limit n = elim (ltb n limit) [ true ↦ n | false ↦ 2 ^ 40 ]
+
+abbrev pub reg : ℕ → ℕ
+reg n = in_field 32 n
+
+abbrev pub imm : ℕ → ℕ
+imm n = in_field 65536 n
+
+-- A signed immediate of -n, for n up to 32768.
+abbrev pub minus : ℕ → ℕ
+minus n = elim (leb n 32768) [ true ↦ (65536 - n) % 65536 | false ↦ 2 ^ 40 ]
+
+-- A signed immediate of n, for n up to 32767.
+abbrev pub plus : ℕ → ℕ
+plus n = in_field 32768 n
+
+abbrev pub special : (function rs rt rd amount : ℕ) → ℕ
+special function rs rt rd amount =
+    reg rs * 2097152 + reg rt * 65536 + reg rd * 2048 + reg amount * 64 + function
+
+abbrev pub immediate : (opcode rs rt n : ℕ) → ℕ
+immediate opcode rs rt n = opcode * 67108864 + reg rs * 2097152 + reg rt * 65536 + imm n
+
+-- ---- Whole numbers
+
+abbrev pub nop : ℕ
+nop = 0
+
+abbrev pub daddu : (rd rs rt : ℕ) → ℕ
+daddu rd rs rt = special 0x2D rs rt rd 0
+
+abbrev pub dsubu : (rd rs rt : ℕ) → ℕ
+dsubu rd rs rt = special 0x2F rs rt rd 0
+
+abbrev pub and : (rd rs rt : ℕ) → ℕ
+and rd rs rt = special 0x24 rs rt rd 0
+
+abbrev pub or : (rd rs rt : ℕ) → ℕ
+or rd rs rt = special 0x25 rs rt rd 0
+
+abbrev pub xor : (rd rs rt : ℕ) → ℕ
+xor rd rs rt = special 0x26 rs rt rd 0
+
+abbrev pub nor : (rd rs rt : ℕ) → ℕ
+nor rd rs rt = special 0x27 rs rt rd 0
+
+abbrev pub slt : (rd rs rt : ℕ) → ℕ
+slt rd rs rt = special 0x2A rs rt rd 0
+
+abbrev pub sltu : (rd rs rt : ℕ) → ℕ
+sltu rd rs rt = special 0x2B rs rt rd 0
+
+-- Shifts by a register: the value is rt and the amount rs.
+abbrev pub sllv : (rd rt rs : ℕ) → ℕ
+sllv rd rt rs = special 0x04 rs rt rd 0
+
+abbrev pub srlv : (rd rt rs : ℕ) → ℕ
+srlv rd rt rs = special 0x06 rs rt rd 0
+
+abbrev pub dsllv : (rd rt rs : ℕ) → ℕ
+dsllv rd rt rs = special 0x14 rs rt rd 0
+
+abbrev pub dsrlv : (rd rt rs : ℕ) → ℕ
+dsrlv rd rt rs = special 0x16 rs rt rd 0
+
+abbrev pub dsrav : (rd rt rs : ℕ) → ℕ
+dsrav rd rt rs = special 0x17 rs rt rd 0
+
+-- Shifts by a number below 32; those that end in 32 add 32 to it. `sll` keeps 32 bits, with the
+-- sign above them.
+abbrev pub sll : (rd rt amount : ℕ) → ℕ
+sll rd rt amount = special 0x00 0 rt rd amount
+
+abbrev pub dsll : (rd rt amount : ℕ) → ℕ
+dsll rd rt amount = special 0x38 0 rt rd amount
+
+abbrev pub dsrl : (rd rt amount : ℕ) → ℕ
+dsrl rd rt amount = special 0x3A 0 rt rd amount
+
+abbrev pub dsll32 : (rd rt amount : ℕ) → ℕ
+dsll32 rd rt amount = special 0x3C 0 rt rd amount
+
+abbrev pub dsrl32 : (rd rt amount : ℕ) → ℕ
+dsrl32 rd rt amount = special 0x3E 0 rt rd amount
+
+abbrev pub dsra32 : (rd rt amount : ℕ) → ℕ
+dsra32 rd rt amount = special 0x3F 0 rt rd amount
+
+-- The answers go to HI and LO.
+abbrev pub dmultu : (rs rt : ℕ) → ℕ
+dmultu rs rt = special 0x1D rs rt 0 0
+
+abbrev pub ddivu : (rs rt : ℕ) → ℕ
+ddivu rs rt = special 0x1F rs rt 0 0
+
+abbrev pub mfhi : (rd : ℕ) → ℕ
+mfhi rd = special 0x10 0 0 rd 0
+
+abbrev pub mflo : (rd : ℕ) → ℕ
+mflo rd = special 0x12 0 0 rd 0
+
+-- The immediate of these two has a sign: see `plus` and `minus`.
+abbrev pub daddiu : (rt rs n : ℕ) → ℕ
+daddiu rt rs n = immediate 0x19 rs rt n
+
+abbrev pub sltiu : (rt rs n : ℕ) → ℕ
+sltiu rt rs n = immediate 0x0B rs rt n
+
+abbrev pub andi : (rt rs n : ℕ) → ℕ
+andi rt rs n = immediate 0x0C rs rt n
+
+abbrev pub ori : (rt rs n : ℕ) → ℕ
+ori rt rs n = immediate 0x0D rs rt n
+
+abbrev pub xori : (rt rs n : ℕ) → ℕ
+xori rt rs n = immediate 0x0E rs rt n
+
+-- The upper half of 32 bits, with the sign above them.
+abbrev pub lui : (rt n : ℕ) → ℕ
+lui rt n = immediate 0x0F 0 rt n
+
+-- ---- Memory. The offset has a sign.
+
+abbrev pub lbu : (rt offset base : ℕ) → ℕ
+lbu rt offset base = immediate 0x24 base rt offset
+
+abbrev pub lhu : (rt offset base : ℕ) → ℕ
+lhu rt offset base = immediate 0x25 base rt offset
+
+abbrev pub lw : (rt offset base : ℕ) → ℕ
+lw rt offset base = immediate 0x23 base rt offset
+
+abbrev pub lwl : (rt offset base : ℕ) → ℕ
+lwl rt offset base = immediate 0x22 base rt offset
+
+abbrev pub lwr : (rt offset base : ℕ) → ℕ
+lwr rt offset base = immediate 0x26 base rt offset
+
+abbrev pub ld : (rt offset base : ℕ) → ℕ
+ld rt offset base = immediate 0x37 base rt offset
+
+abbrev pub ldl : (rt offset base : ℕ) → ℕ
+ldl rt offset base = immediate 0x1A base rt offset
+
+abbrev pub ldr : (rt offset base : ℕ) → ℕ
+ldr rt offset base = immediate 0x1B base rt offset
+
+abbrev pub sb : (rt offset base : ℕ) → ℕ
+sb rt offset base = immediate 0x28 base rt offset
+
+abbrev pub swl : (rt offset base : ℕ) → ℕ
+swl rt offset base = immediate 0x2A base rt offset
+
+abbrev pub swr : (rt offset base : ℕ) → ℕ
+swr rt offset base = immediate 0x2E base rt offset
+
+abbrev pub sd : (rt offset base : ℕ) → ℕ
+sd rt offset base = immediate 0x3F base rt offset
+
+abbrev pub sdl : (rt offset base : ℕ) → ℕ
+sdl rt offset base = immediate 0x2C base rt offset
+
+abbrev pub sdr : (rt offset base : ℕ) → ℕ
+sdr rt offset base = immediate 0x2D base rt offset
+
+abbrev pub ll : (rt offset base : ℕ) → ℕ
+ll rt offset base = immediate 0x30 base rt offset
+
+abbrev pub lld : (rt offset base : ℕ) → ℕ
+lld rt offset base = immediate 0x34 base rt offset
+
+abbrev pub sc : (rt offset base : ℕ) → ℕ
+sc rt offset base = immediate 0x38 base rt offset
+
+abbrev pub scd : (rt offset base : ℕ) → ℕ
+scd rt offset base = immediate 0x3C base rt offset
+
+abbrev pub sync : ℕ
+sync = 0x0F
+
+-- ---- Control
+
+abbrev pub beq : (rs rt offset : ℕ) → ℕ
+beq rs rt offset = immediate 0x04 rs rt offset
+
+abbrev pub bne : (rs rt offset : ℕ) → ℕ
+bne rs rt offset = immediate 0x05 rs rt offset
+
+abbrev pub bgez : (rs offset : ℕ) → ℕ
+bgez rs offset = immediate 0x01 rs 1 offset
+
+-- Register 31 takes the address of the instruction after the delay slot.
+abbrev pub bal : (offset : ℕ) → ℕ
+bal offset = immediate 0x01 0 17 offset
+
+abbrev pub jr : (rs : ℕ) → ℕ
+jr rs = special 0x08 rs 0 0 0
+
+abbrev pub jalr : (rd rs : ℕ) → ℕ
+jalr rd rs = special 0x09 rs 0 rd 0
+
+abbrev pub syscall : ℕ
+syscall = 0x0C
+
+abbrev pub break : ℕ
+break = 0x0D
+
+-- ---- Floating point. The formats: 16 is a single, 17 a double, 21 a whole number of 64 bits.
+
+abbrev pub float : (format ft fs fd function : ℕ) → ℕ
+float format ft fs fd function =
+    0x44000000 + format * 2097152 + reg ft * 65536 + reg fs * 2048 + reg fd * 64 + function
+
+abbrev pub single : ℕ
+single = 16
+
+abbrev pub double : ℕ
+double = 17
+
+abbrev pub long : ℕ
+long = 21
+
+-- Between register files: rt is a general register.
+abbrev pub mfc1 : (rt fs : ℕ) → ℕ
+mfc1 rt fs = float 0 rt fs 0 0
+
+abbrev pub dmfc1 : (rt fs : ℕ) → ℕ
+dmfc1 rt fs = float 1 rt fs 0 0
+
+abbrev pub mtc1 : (rt fs : ℕ) → ℕ
+mtc1 rt fs = float 4 rt fs 0 0
+
+abbrev pub dmtc1 : (rt fs : ℕ) → ℕ
+dmtc1 rt fs = float 5 rt fs 0 0
+
+abbrev pub fadd : (format fd fs ft : ℕ) → ℕ
+fadd format fd fs ft = float format ft fs fd 0x00
+
+abbrev pub fsub : (format fd fs ft : ℕ) → ℕ
+fsub format fd fs ft = float format ft fs fd 0x01
+
+abbrev pub fmul : (format fd fs ft : ℕ) → ℕ
+fmul format fd fs ft = float format ft fs fd 0x02
+
+abbrev pub fdiv : (format fd fs ft : ℕ) → ℕ
+fdiv format fd fs ft = float format ft fs fd 0x03
+
+abbrev pub fsqrt : (format fd fs : ℕ) → ℕ
+fsqrt format fd fs = float format 0 fs fd 0x04
+
+-- To a whole number of 64 bits: to the nearest with ties to even, toward zero, up, down.
+abbrev pub round_l : (format fd fs : ℕ) → ℕ
+round_l format fd fs = float format 0 fs fd 0x08
+
+abbrev pub trunc_l : (format fd fs : ℕ) → ℕ
+trunc_l format fd fs = float format 0 fs fd 0x09
+
+abbrev pub ceil_l : (format fd fs : ℕ) → ℕ
+ceil_l format fd fs = float format 0 fs fd 0x0A
+
+abbrev pub floor_l : (format fd fs : ℕ) → ℕ
+floor_l format fd fs = float format 0 fs fd 0x0B
+
+-- The format is that of the operand.
+abbrev pub cvt_s : (format fd fs : ℕ) → ℕ
+cvt_s format fd fs = float format 0 fs fd 0x20
+
+abbrev pub cvt_d : (format fd fs : ℕ) → ℕ
+cvt_d format fd fs = float format 0 fs fd 0x21
+
+-- These set the one condition flag that MIPS III has. All are false if either is a NaN.
+abbrev pub c_eq : (format fs ft : ℕ) → ℕ
+c_eq format fs ft = float format ft fs 0 0x32
+
+abbrev pub c_olt : (format fs ft : ℕ) → ℕ
+c_olt format fs ft = float format ft fs 0 0x34
+
+abbrev pub c_ole : (format fs ft : ℕ) → ℕ
+c_ole format fs ft = float format ft fs 0 0x36
+
+abbrev pub bc1f : (offset : ℕ) → ℕ
+bc1f offset = 0x45000000 + imm offset
+
+abbrev pub bc1t : (offset : ℕ) → ℕ
+bc1t offset = 0x45010000 + imm offset

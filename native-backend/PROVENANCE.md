@@ -7,22 +7,27 @@ is an `rsync` of it without `.git`, `rattle/build` and images. (Upstream's own `
 scripts, run by upstream's `stage0.sh`, wrote `rattle/build/{mounts,x86-model,call-table}` inside
 that copy.)
 
-Nothing here was taken from the Power ISA or Arm specification texts, or from QEMU, Linux,
-binutils, Sail, CompCert, LLVM or GCC. Instruction encodings come from the lab's own sibling
+There are four targets: `p64` (ppc64le Linux), `a64` (aarch64 Linux), `mips64` (little-endian MIPS Linux) and `m64` (macOS on
+Apple silicon). Sections A to D are about the parts that they share and about POWER and ARM; what was added for MIPS is at
+the end of A, and macOS's files are in E.
+
+Nothing here was taken from the Power ISA, Arm or MIPS specification texts, from QEMU, Linux, binutils, Sail,
+CompCert, LLVM or GCC, or from another port of Rattle. Instruction encodings come from the lab's own sibling
 projects (below); the few written here (`targets/a64/Machine.antt`: load/store with offset,
 STR/LDR at SP, BLR/BR/RET, BRK, UDF, ADR, B, CBZ, SVC, and for atomics LDAR, LDAXR, STLXR, CBNZ,
 ADD, EOR, DMB; `targets/p64/Machine.antt`: the trap word, `bns`, `neg`, and for atomics `sync`,
 `lbarx`/`lharx`/`lwarx`/`ldarx`, `stbcx.`/`sthcx.`/`stwcx.`/`stdcx.`, `add`, `cmpd`, `bne`) were
 written from memory of the public instruction formats and checked only by running them.
 
-Linux's system-call numbers for the two targets (`src/Numbers.antt` and the numbers in
-`src/Runtime.antt`) are facts read from the header files installed on the laptop
-(`/usr/include/asm-generic/unistd.h` for aarch64, and the `powerpc64le-linux-gnu` cross
-headers' `asm/unistd_64.h`); no text of those files is copied. The numbers 6 (`AT_PAGESZ`), 3
+Linux's system-call numbers (`src/Numbers.antt` and the numbers in
+`src/Runtime.antt`) are facts read from installed header files
+(`/usr/include/asm-generic/unistd.h` for aarch64, the `powerpc64le-linux-gnu` cross
+headers' `asm/unistd_64.h`, and for MIPS the crate `linux-raw-sys`, which is made from the kernel's headers); no text of those
+files is copied. `tests/abi/calls.py` compares the whole table with them. The numbers 6 (`AT_PAGESZ`), 3
 (`RLIMIT_STACK`), 13 (`SIGPIPE`), the `mmap` and `futex` flag values and the error number 22 are
 from memory, the same as upstream's x86-64 listing uses.
 
-## A. Original lab work (no licence header yet; the lab adds its own later)
+## A. Original lab work (GPL-3.0-or-later)
 
 | file | notes |
 |---|---|
@@ -49,6 +54,19 @@ proof siblings' convention restates facts read in `a64-model/README.md`; no text
 lines of upstream's files; the new file in it, `library/std/src/fs/target.rt`, is lab text and
 carries no header yet, which upstream's tree would need before it could be offered).
 
+Added when MIPS and macOS were merged (2026-12-19), all new lab work, GPL-3.0-or-later: `tests/abi/calls.py` (it reads upstream's table
+of calls and Linux's headers when it runs, and contains neither), `results/run-set.sh`, `results/four-targets.py`,
+`results/four-targets.txt`, `results/entries.txt`, `results/merge-identity.txt`, `results/system-calls.txt`, `results/nocache-check.txt`.
+
+Added for 64-bit MIPS (2026-12-19), all new lab work, GPL-3.0-or-later: `targets/mips64/*.antt`,
+`src/Order.antt`, `tests/mips/*`, `results/qemu-mips64el-run.sh`, `notes/MIPS64.md`. The instruction
+encodings were written from memory of the public formats and then compared with LLVM 20's assembler, held to
+MIPS III (`tests/mips/encoder.sh`); no text of a manual, of LLVM, of GCC or of another port of Rattle was used.
+The n64 system-call numbers, error numbers, open and `mmap` flags, and the layouts of `struct stat`,
+`struct sigaction` and the signal set are facts of Linux's interface, compared with the crates
+`linux-raw-sys` 0.12.1 (generated from the kernel's user headers) and `libc` 0.2.191; no text of
+either is copied. The findings on byte order in the note are readings of upstream, with file references.
+
 ## B. Derived from upstream's Apache-2.0 text (upstream's notice kept, change notice added)
 
 | file | derived from | how |
@@ -58,11 +76,13 @@ carries no header yet, which upstream's tree would need before it could be offer
 | `src/Floats.antt` | `rattle/bootstrap/backend/src/Statements/Floats.antt` | by hand, round 3: the interface (`float_code`), the cases and their order kept; the instructions are `Machine`'s words, which the GNU assembler made from mnemonics that I wrote (facts of the instruction sets; no text of a specification or of another project copied); added beyond upstream's cases: integer to float, float to integer, square root, rounding to a whole number. Upstream's notice kept, change note added |
 | `src/Atomics.antt` | `rattle/bootstrap/backend/src/Statements/Atomics.antt` | by hand: the names, types and shape of `atomic_width`, `at_pointer`, `load_code`, `update_code`, `exchange_code`, `fetch_code`; every instruction new |
 | `derived/src/Control.antt` | `…/backend/src/Control.antt` | `derive.py`: import lines only |
+| `derived/src/Data.antt` | `…/backend/src/Data.antt` | `derive.py`: imports; the digits of a number in the target's byte order |
 | `derived/src/Program.antt` | `…/backend/src/Program.antt` | `derive.py`: imports; the runtime takes the places and the pointer list's size |
 | `derived/src/Linker.antt` | `…/backend/src/Linker.antt` | `derive.py`: imports; `8 * 4096` → `8 * 65536` |
 | `derived/src/Linker/Directory.antt` | `…/backend/src/Linker/Directory.antt` | `derive.py`: 4096 → 65536 (7 places) |
-| `derived/src/Linker/Header.antt` | `…/backend/src/Linker/Header.antt` | `derive.py`: imports; `e_machine`, `e_flags`; alignment and header size 65536 |
-| `derived/src/Linker/Slots.antt`, `derived/src/Linker/Quick.antt` | same names upstream | `derive.py`: import lines only |
+| `derived/src/Linker/Header.antt` | `…/backend/src/Linker/Header.antt` | `derive.py`: imports; `e_machine`, `e_flags`; alignment and header size 65536; numbers in the target's byte order |
+| `derived/src/Linker/Slots.antt` | same name upstream | `derive.py`: import lines; numbers in the target's byte order |
+| `derived/src/Linker/Quick.antt` | same name upstream | `derive.py`: import lines only |
 | `derived/src/Survey.antt` | `…/backend/src/Survey.antt` | `derive.py`: imports; the call of `runtime_definitions` |
 | `derived/scripts/assemble-native.sh` | `rattle/bootstrap/assemble.sh` | `derive.py`: pages 65536; the two theorem checks removed; `modules.sh` found through `UPSTREAM_BOOTSTRAP` |
 | `tests/machine_integers.rt` | `rattle/reference/tests/programs/operators/machine.rt` | by hand: the floating-point answers removed; notice kept, change notice added |
@@ -112,3 +132,25 @@ rejected and so `command_runs` was not checked. It was replaced by the second on
 Added later on 2026-12-19, all lab work: `scripts/front-pack.sh`, `scripts/front-run.sh`,
 `results/round3-nine-run.sh`, `results/round3-nine-m2.txt`, `results/round3-nine-talos.txt`. Also
 `results/front-native-m2.txt` and `results/round3-nocache-check.txt`.
+
+## E. The macOS target (added 2026-12-19)
+
+| file | origin |
+|---|---|
+| `targets/m64/Runtime.antt` | derived in part from upstream's `bootstrap/backend/src/Runtime.antt`, as `src/Runtime.antt` is; carries upstream's notice and ours. The rest is lab work |
+| `targets/m64/Numbers.antt`, `targets/m64/Linker/Header.antt`, `derive/m64.py`, `scripts/setup-macos.sh`, `results/macos-run.sh`, `tests/macos/*`, `notes/MACOS.md` | lab work |
+
+Other public ports of Rattle to macOS exist. None of their code was read, copied or adapted.
+
+Facts were taken from these headers of Apple's macOS 15.5 SDK (Command Line Tools, `ld` 1167.5). Only numbers,
+names and documented behaviour were used, and no text of the headers is in this folder:
+`mach-o/loader.h` (load commands, flags, bind opcodes), `sys/errno.h`, `sys/mman.h`, `_time.h`, `os/clock.h`,
+`os/os_sync_wait_on_address.h`, `sys/fcntl.h`, `sys/stat.h`, `sys/attr.h` (what `getattrlistbulk` takes and gives),
+`sys/vnode.h` (the kinds of files), `sys/stdio.h` (`renameatx_np`), `sys/unistd.h`, `sys/dirent.h`. The layout was also compared with a
+program that Apple's `clang` and `ld` linked (`otool -l`). Linux's error numbers are from
+`asm-generic/errno.h` and `errno-base.h`.
+
+What Apple's tools do here: `codesign` signs the finished file on the Mac. `clang` was used for
+`tests/macos/facts.c`, `facts-files.c` and `entries.c`, to check eight instruction encodings, and to assemble the 36 words of `entries_code` in
+`targets/m64/Runtime.antt` from the lab's own `tests/macos/entries.s`. No Apple tool makes any other byte of an
+executable of this target.

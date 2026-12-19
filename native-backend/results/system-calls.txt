@@ -1,0 +1,51 @@
+54 rows, each with 3 numbers: all as in the headers
+
+301 names that a program may call; std makes 91 of them itself
+with a routine: 68 on the Linux targets, 56 on macOS
+
+std calls these, and no Linux target has a routine: 48
+  accept4 bind connect copy_file_range fcntl_dupfd_cloexec flock getpeername getsockname 
+  getsockopt_broadcast getsockopt_error getsockopt_ip_multicast_loop getsockopt_ip_multicast_ttl 
+  getsockopt_ip_ttl getsockopt_ipv6_multicast_loop getsockopt_nodelay getsockopt_rcvtimeo 
+  getsockopt_sndtimeo getxattrat ioctl_fionbio ioctl_tcgets listen poll recvfrom recvfrom_no_address 
+  recvmsg rt_sigprocmask_block sched_getaffinity sendmsg sendto setsockopt_broadcast 
+  setsockopt_ip_add_membership setsockopt_ip_drop_membership setsockopt_ip_multicast_loop 
+  setsockopt_ip_multicast_ttl setsockopt_ip_ttl setsockopt_ipv6_add_membership 
+  setsockopt_ipv6_drop_membership setsockopt_ipv6_multicast_loop setsockopt_nodelay setsockopt_rcvtimeo 
+  setsockopt_reuseaddr setsockopt_sndtimeo setxattrat shutdown signalfd4 socket socketpair utimensat 
+
+std calls these, and only macOS has no routine: 5
+  pipe2 preadv preadv2 pwritev pwritev2 
+
+std doesn't, and no Linux target has a routine: 185
+  accept accept4_no_address adjtimex cachestat capget capset chroot clock_adjtime clock_settime 
+  close_range_cloexec dup2 epoll_create epoll_create1 epoll_ctl_add epoll_ctl_del epoll_ctl_mod 
+  epoll_pwait epoll_pwait2 epoll_wait eventfd eventfd2 faccessat2 fadvise64 fallocate fchmodat2 
+  fcntl_add_seals fcntl_dupfd fcntl_get_seals fcntl_getfd fcntl_getfl fcntl_getlk fcntl_getpipe_sz 
+  fcntl_ofd_getlk fcntl_ofd_setlk fcntl_ofd_setlkw fcntl_setfd fcntl_setlk fcntl_setlkw fcntl_setpipe_sz 
+  fgetxattr file_getattr file_setattr flistxattr fremovexattr fsetxattr fstatfs futimesat getcpu getdents 
+  getgroups getpgid getpgrp getpriority getresgid getresuid getrusage getsid 
+  getsockopt_ipv6_multicast_hops getsockopt_ipv6_unicast_hops getsockopt_ipv6_v6only getsockopt_keepalive 
+  getsockopt_keepcnt getsockopt_keepidle getsockopt_keepintvl getsockopt_linger getsockopt_peercred 
+  getsockopt_quickack getsockopt_rcvbuf getsockopt_reuseaddr getsockopt_reuseport getsockopt_rto_max_ms 
+  getsockopt_rto_min_us getsockopt_sndbuf getsockopt_tcp_info getsockopt_type getsockopt_user_timeout 
+  gettimeofday getxattr inotify_add_watch inotify_init inotify_init1 inotify_rm_watch ioctl_ficlone 
+  ioctl_fionread ioctl_tiocgwinsz ioctl_tiocoutq ioprio_get kcmp_file keyctl_get_keyring_id keyctl_read 
+  landlock_add_rule_net_port landlock_add_rule_path_beneath landlock_create_ruleset 
+  landlock_restrict_self lgetxattr listmount listxattr listxattrat llistxattr lremovexattr lsetxattr 
+  lsm_get_self_attr lsm_list_modules memfd_create mknod mknodat mq_getsetattr mq_open mq_timedreceive 
+  mq_timedsend mq_unlink msgctl_rmid msgctl_stat msgget msgrcv msgsnd name_to_handle_at openat2 
+  pidfd_open pipe ppoll prctl_get_dumpable prctl_get_name prctl_get_no_new_privs prctl_set_dumpable 
+  prctl_set_name prctl_set_no_new_privs pselect6 quotactl_fd_get_user quotactl_get_user readahead 
+  removexattr removexattrat renameat sched_get_priority_max sched_get_priority_min sched_getattr 
+  sched_getparam sched_getscheduler sched_rr_get_interval select semctl_getval semctl_rmid semctl_setval 
+  semctl_stat semop semtimedop sendfile setdomainname sethostname setpriority setsid 
+  setsockopt_ipv6_multicast_hops setsockopt_ipv6_unicast_hops setsockopt_ipv6_v6only setsockopt_keepalive 
+  setsockopt_keepcnt setsockopt_keepidle setsockopt_keepintvl setsockopt_linger setsockopt_quickack 
+  setsockopt_rcvbuf setsockopt_reuseport setsockopt_rto_max_ms setsockopt_rto_min_us setsockopt_sndbuf 
+  setsockopt_user_timeout settimeofday setxattr splice statfs statmount sync_file_range syncfs 
+  syslog_read_all syslog_size_buffer tee time timerfd_create timerfd_gettime timerfd_settime times 
+  truncate utime utimes 
+
+std doesn't, and only macOS has no routine: 7
+  clock_getres clock_nanosleep dup3 gettid prlimit64 sync uname 

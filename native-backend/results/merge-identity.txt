@@ -1,0 +1,25 @@
+Executables built from the merge of the macOS and the MIPS targets, against those from before it, 2026-12-19.
+The old ones: p64, a64 and m64 from the macOS target's sources, mips64 from the MIPS target's. The same MIR, and the same
+AnTT. `cmp` said "identical" for each pair; the number is the start of its sha256.
+
+a64     files          identical  9272ec69277690b4
+a64     floats         identical  b7f7ff877fa28cfb
+a64     kinds          identical  973f1b8fb55e523c
+a64     rpn            identical  c8c98218e90e0621
+a64     threads        identical  cbd27ee9d6e283bf
+m64     dungeon_crawl  identical  3798d215aefeaaf2
+m64     files          identical  0c91ba7d55db9bd9
+m64     hello_line     identical  0f5a35255ccdae01
+m64     kinds          identical  f35d2cf42a8ed666
+m64     threads        identical  033567ffd85efdd4
+mips64  files          identical  32e8f80935f7fb09
+mips64  floats         identical  2ce41d66f9032328
+mips64  rpn            identical  77cb09a34906ea74
+mips64  threads        identical  b94d5223d7b3e9f7
+p64     files          identical  1badbbd2bef78970
+p64     floats         identical  884780d46b88e846
+p64     rpn            identical  471dd3d4796449ac
+p64     threads        identical  244c6651a206ae52
+
+18 of 18. Built too, and not comparable: rpn and floats for m64, whose only older files have the macOS runtime from before
+files by path. They ran with the expected output (four-targets.txt).

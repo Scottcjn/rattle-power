@@ -33,6 +33,9 @@ from std.Option use Option, none, some
 
 -- ---- The file
 
+abbrev pub big_endian : Bool
+big_endian = false
+
 abbrev pub elf_machine : ℕ
 elf_machine = 183  -- EM_AARCH64
 
@@ -81,6 +84,10 @@ constant r n =
       (words
         [ enc_movz r (n % 65536) 0, enc_movk r (n / 65536 % 65536) 1,
           enc_movk r (n / 4294967296 % 65536) 2, enc_movk r (n / 281474976710656 % 65536) 3 ])
+
+-- For a number that the survey doesn't know yet, which must not change the code's size.
+abbrev pub late_constant : (r n : ℕ) → Code
+late_constant = constant
 
 abbrev pub move : (to from : ℕ) → Code
 move to from = given (ltb to 31 && ltb from 31) (words [ enc_mov to from ])
@@ -238,9 +245,14 @@ atomic_compare w old address expected new =
 abbrev pub fence : Code
 fence = words [ 0xD5033BBF ]
 
--- Which of a system call's two numbers this target has.
-abbrev pub pick : (p64 a64 : ℕ) → ℕ
-pick p64 a64 = a64
+-- Which of the three targets' numbers this target has.
+abbrev pub pick : (p64 a64 mips64 : ℕ) → ℕ
+pick _ a64 _ = a64
+
+-- What stands after the system calls that a program makes itself. Linux's numbers for the errors
+-- are x86-64's here, so nothing.
+abbrev pub answer : Code
+answer = nothing
 
 -- A system call: the number goes in X8, the arguments are in X0 to X5 already, and the answer
 -- comes in X0, negative on a failure as on x86-64. MOVZ and SVC.

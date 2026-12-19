@@ -1,0 +1,885 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+--
+-- Modified by Elyan Labs, 2026-12-19: derived in part, as src/Runtime.antt is, from
+-- rattle/bootstrap/backend/src/Runtime.antt of Rattle (commit
+-- 3237c1496bb7566637d2bacf51c67d8c984d4e56). Taken from it: `table_space` and the name and role
+-- of `reserve` and `runtime_definitions`. Everything else here is new.
+
+-- macOS on arm64: the routines that a program has besides its own functions. All of it is new and
+-- unproved. A routine calls functions of libSystem and never the kernel. What doesn't depend on the
+-- system comes from the Linux targets' runtime, which this project has as `LinuxRuntime`.
+--
+-- A routine is called like a function of this backend: arguments in X0 to X5, the answer in X0. A C
+-- function takes and gives them in the same registers, keeps X19 to X29 and SP, and may write all
+-- the others but X18, which nothing here touches. It runs on the program's stack, below the
+-- limit that compiled functions test, so the reserve there is 64 KiB.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Prim.Native.String use String
+from Rattle.assembler.specs.Instructions use Bits16, Bits32, Bits64, Bits8, Width
+from Rattle.object.specs.Object use Definition
+from Rattle.object.types use
+    IgnoreAction, MapPages, Overflow, Panic, RemapPages, Settings, Spawn, Start, SystemCall,
+    UnmapPages, Wait, Wake, contents-Contents as Kinds, symbol-Runtime as Runtime, symbol-Symbol as Symbol
+from Rattle.runtime.specs.Object use routine_for
+from RattleLanguage.Options use all, bind, only_if
+from Rattle.base.specs.Item use item_id
+from RattleLinux.SystemCalls use Entry, allowed
+from RattleMini.Code use Code, given, is_valid, nothing, size_of, ◌++◌
+from RattleMini.Item use Places, routine_item
+from RattleMini.Words use
+    Word, add, address_of, and, is_below, is_equal, number, shift_left, shift_right,
+    store, subtract, zero_extend, ◌⨾◌
+from RattleNative.Base use words
+from RattleNative.Calls use go_to
+use RattleNative.LinuxRuntime as Linux
+from RattleNative.LinuxRuntime use
+    answer, are_distinct, arg, bounds_symbol, defined, definition, entry, free, lowest,
+    narrowed, or_if_zero, own_frame, page_slot, plus, set, var, zero_if_error
+use RattleNative.Machine as M
+from RattleNative.Numbers use
+    Answer, Bit, Change, Row, answer_id, at_bits, at_ignored, directory, find, flags, has_call,
+    id_for, open_bits, open_ignored, report_id, rows, signed, slot, slots, unsigned, whole, zeroed
+from RattleNative.LinuxNumbers use find_old, olds
+from RattleNative.Risc use a, b, command_code, into, item_address, reg
+from native.Bool use eqb, ltb
+from std.Bool use false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option
+
+abbrev pub reserve : ℕ
+reserve = 65552
+
+abbrev pub table_space : ℕ
+table_space = 4096
+
+-- The pages of macOS on arm64 have 2 ^ 14 bytes.
+abbrev pub page_bits : ℕ
+page_bits = 14
+
+abbrev pub page_size : ℕ
+page_size = 2 ^ page_bits
+
+-- `struct iovec`s aside, what macOS's `mmap` needs: read and write; private, and no file.
+abbrev pub map_protection : ℕ
+map_protection = 3
+
+abbrev pub map_flags : ℕ
+map_flags = 0x1002
+
+-- ---- Calling a C function
+
+-- A frame record as C has it, so that a debugger can walk the stack: STP X29, X30, [SP, -16]! and
+-- MOV X29, SP.
+abbrev pub enter : Code
+enter = words [ 0xA9BF_7BFD, 0x9100_03FD ]
+
+-- LDP X29, X30, [SP], 16. The stack pointer is where `enter` left it.
+abbrev pub leave : Code
+leave = words [ 0xA8C1_7BFD ]
+
+-- MOV SP, X29, and `leave`.
+abbrev pub leave_frame : Code
+leave_frame = words [ 0x9100_03BF ] ++ leave
+
+abbrev pub extend : Answer → Code
+extend whole = nothing
+extend signed = words [ 0x9340_7C00 ]  -- SXTW X0, W0
+extend unsigned = M.unary_op (zero_extend Bits32) (arg 0)
+
+-- The register, a size or an address, down to a whole page.
+abbrev pub down : (r : ℕ) → Code
+down r =
+    M.constant (r + 1) page_bits
+    ++ M.binary_op shift_right r
+    ++ M.constant (r + 1) page_bits
+    ++ M.binary_op shift_left r
+
+abbrev pub up : (r : ℕ) → Code
+up r = M.constant (r + 1) (page_size - 1) ++ M.binary_op add r ++ down r
+
+-- ---- Bits and fields
+
+-- UBFX: some of X`from`'s bits, at the bottom of X`to`.
+abbrev pub bits_of : (to from lowest count : ℕ) → Code
+bits_of to from lowest count =
+    given (ltb to 31 && (ltb from 31 && ltb (lowest + count) 65))
+      (words [ 0xD340_0000 + lowest * 65536 + (lowest + count - 1) * 1024 + from * 32 + to ])
+
+-- ORR X`to`, X`to`, X`from`, LSL `by`.
+abbrev pub put_bits : (to from by : ℕ) → Code
+put_bits to from by =
+    given (ltb to 31 && (ltb from 31 && ltb by 64))
+      (words [ 0xAA00_0000 + from * 65536 + by * 1024 + to * 32 + to ])
+
+-- Where `moves` leaves macOS's flags. It also writes X11 and X12. No argument is in these.
+abbrev pub flag_result : ℕ
+flag_result = 15
+
+pub each_bit : (from : ℕ) → List Bit → Code
+each_bit _ [] = nothing
+each_bit from (it ∷ rest) = bits_of 11 from it.linux 1 ++ put_bits flag_result 11 it.macos ++ each_bit from rest
+
+pub mask_of : List Bit → ℕ
+mask_of [] = 0
+mask_of (it ∷ rest) = 2 ^ it.linux + mask_of rest
+
+-- `refuse` runs, and has to return, if a bit is set that is neither in the table nor ignored.
+pub moves : (from : ℕ) → List Bit → (ignored : ℕ) → (refuse : Code) → Code
+moves from table ignored refuse =
+    M.move 11 from
+    ++ M.constant 12 (2 ^ 32 - 1 - (mask_of table + ignored))
+    ++ M.binary_op and 11
+    ++ M.branch_if_zero 11 (size_of refuse)
+    ++ refuse
+    ++ M.constant flag_result 0
+    ++ each_bit from table
+
+-- Linux's AT_FDCWD is -100, and macOS's is -2. Both are 32 bits wide.
+pub directory_code : (index : ℕ) → Code
+directory_code index =
+    let fix = M.constant (arg index) (2 ^ 32 - 2) in
+    M.move 11 (arg index)
+    ++ M.unary_op (zero_extend Bits32) 11
+    ++ M.constant 12 (2 ^ 32 - 100)
+    ++ M.binary_op is_equal 11
+    ++ M.branch_if_zero 11 (size_of fix)
+    ++ fix
+
+-- A field: where it is in macOS's `struct stat`, and where the program reads it.
+pub record Part : Type 0 where
+  pub from : ℕ
+  pub from_width : Width
+  pub to : ℕ
+  pub to_width : Width
+
+abbrev part : ℕ → Width → ℕ → Width → Part
+part from from_width to to_width =
+    record { from = from; from_width = from_width; to = to; to_width = to_width }
+
+-- To x86-64's `struct stat`, as upstream's library reads it.
+pub status_parts : List Part
+status_parts = [
+  part 8 Bits64 8 Bits64,  -- the file's number
+  part 6 Bits16 16 Bits64,  -- links
+  part 4 Bits16 24 Bits32,  -- mode
+  part 16 Bits32 28 Bits32, part 20 Bits32 32 Bits32,  -- user, group
+  part 96 Bits64 48 Bits64, part 112 Bits32 56 Bits64, part 104 Bits64 64 Bits64,  -- size, block size, blocks
+  part 32 Bits64 72 Bits64, part 40 Bits64 80 Bits64,  -- accessed
+  part 48 Bits64 88 Bits64, part 56 Bits64 96 Bits64,  -- modified
+  part 64 Bits64 104 Bits64, part 72 Bits64 112 Bits64  -- changed
+]
+
+-- To `struct statx`.
+pub extended_parts : List Part
+extended_parts = [
+  part 112 Bits32 4 Bits32,  -- block size
+  part 6 Bits16 16 Bits32, part 16 Bits32 20 Bits32, part 20 Bits32 24 Bits32,  -- links, user, group
+  part 4 Bits16 28 Bits16, part 8 Bits64 32 Bits64,  -- mode, number
+  part 96 Bits64 40 Bits64, part 104 Bits64 48 Bits64,  -- size, blocks
+  part 32 Bits64 64 Bits64, part 40 Bits32 72 Bits32,  -- accessed
+  part 80 Bits64 80 Bits64, part 88 Bits32 88 Bits32,  -- created
+  part 64 Bits64 96 Bits64, part 72 Bits32 104 Bits32,  -- changed
+  part 48 Bits64 112 Bits64, part 56 Bits32 120 Bits32  -- modified
+]
+
+pub copies : List Part → Code
+copies [] = nothing
+copies (it ∷ rest) =
+    M.load_at it.from_width free (arg 5) it.from
+    ++ M.store_at it.to_width free (arg 4) it.to
+    ++ copies rest
+
+-- macOS's device number has 8 bits for the driver (the major number) above 24 for the device (the minor number).
+-- Linux's 64-bit one has the minor's low 8 bits, then 12 of the major, then the minor's others.
+pub device : (from to : ℕ) → Code
+device from to =
+    M.load_at Bits32 11 (arg 5) from
+    ++ bits_of 12 11 24 8
+    ++ bits_of 13 11 0 8
+    ++ bits_of 14 11 8 16
+    ++ put_bits 13 12 8
+    ++ put_bits 13 14 20
+    ++ M.store_at Bits64 13 (arg 4) to
+
+pub split_device : (from to : ℕ) → Code
+split_device from to =
+    M.load_at Bits32 11 (arg 5) from
+    ++ bits_of 12 11 24 8
+    ++ bits_of 13 11 0 24
+    ++ M.store_at Bits32 12 (arg 4) to
+    ++ M.store_at Bits32 13 (arg 4) (to + 4)
+
+pub status_fields : Code
+status_fields = copies status_parts ++ device 0 0 ++ device 24 40
+
+-- 0xfff says that all of `stat`'s fields and the time of creation are there.
+pub extended_fields : Code
+extended_fields =
+    M.constant free 0xfff
+    ++ M.store_at Bits32 free (arg 4) 0
+    ++ copies extended_parts
+    ++ split_device 24 128
+    ++ split_device 0 136
+
+-- X0 has the count of entries, more than 0, and X3 the address of what `getattrlistbulk` wrote; X0
+-- becomes the size of Linux's entries, which replace them. An entry of macOS's: its size (4
+-- bytes), what came (20), the name's place counted from here and its size (4 and 4), the kind (4),
+-- the file's number (8), the name. One of Linux's: the number (8), a position (8, here 0), its
+-- size (2), the kind (1), the name and its 0, up to a multiple of 8. The words were made by
+-- Apple's assembler from the mnemonics beside them.
+pub entries_code : Code
+entries_code = words [
+  0x9340_7C00,  -- sxtw x0, w0
+  0xAA03_03E1,  -- mov x1, x3: what is read
+  0xAA03_03E2,  -- mov x2, x3: what is written
+  0xB940_0024,  -- 1: ldr w4, [x1]
+  0x8B04_0024,  -- add x4, x1, x4: the next one
+  0x9100_6025,  -- add x5, x1, 24
+  0xB980_00A6,  -- ldrsw x6, [x5]
+  0x8B06_00A5,  -- add x5, x5, x6: the name
+  0xB940_2026,  -- ldr w6, [x1, 32]
+  0xF842_4027,  -- ldur x7, [x1, 36]
+  0x7100_1CDF,  -- cmp w6, 7
+  0x1A9F_90C6,  -- csel w6, w6, wzr, ls
+  0x531D_70C6,  -- lsl w6, w6, 3
+  -- For none, file, directory, block, character, link, socket, pipe: 0, 8, 4, 6, 2, 10, 12, 1.
+  0xD281_0009, 0xF2A0_C089, 0xF2C1_4049, 0xF2E0_2189,  -- x9 = 0x010c0a0206040800
+  0x9AC6_2529,  -- lsr x9, x9, x6
+  0xF900_0047,  -- str x7, [x2]
+  0xF900_045F,  -- str xzr, [x2, 8]
+  0x3900_4849,  -- strb w9, [x2, 18]
+  0x9100_4C4A,  -- add x10, x2, 19
+  0x3840_14AB,  -- 2: ldrb w11, [x5], 1
+  0x3800_154B,  -- strb w11, [x10], 1
+  0x35FF_FFCB,  -- cbnz w11, 2b
+  0xCB02_014C,  -- 3: sub x12, x10, x2
+  0x9240_098B,  -- and x11, x12, 7
+  0xB400_006B,  -- cbz x11, 4f
+  0x3800_155F,  -- strb wzr, [x10], 1
+  0x17FF_FFFC,  -- b 3b
+  0x7900_204C,  -- 4: strh w12, [x2, 16]
+  0xAA0A_03E2,  -- mov x2, x10
+  0xAA04_03E1,  -- mov x1, x4
+  0xD100_0400,  -- sub x0, x0, 1
+  0xB5FF_FC20,  -- cbnz x0, 1b
+  0xCB03_0040  -- sub x0, x2, x3
+]
+
+-- `table` is the offset of the page where dyld puts the functions' addresses.
+mod _ (table : ℕ) where
+  -- It writes X16, X17, X30 and what the function does.
+  pub library : String → Code
+  library name =
+      given (ltb (slot name) slots)
+        (M.image_address 16 (table + 8 * slot name) ++ M.load_at Bits64 16 16 0 ++ M.call_through 16)
+
+  -- A panic's message: (address, size), to the standard error.
+  pub report_code : Code
+  report_code =
+      enter
+      ++ M.move (arg 2) (arg 1)
+      ++ M.move (arg 1) (arg 0)
+      ++ M.constant (arg 0) 2
+      ++ library "_write"
+      ++ leave
+      ++ M.return
+
+  -- (size) → the address of new pages, or 0.
+  pub map_code : Code
+  map_code =
+      enter
+      ++ M.move (arg 1) (arg 0)
+      ++ or_if_zero (arg 1) 1
+      ++ M.constant (arg 0) 0
+      ++ M.constant (arg 2) map_protection
+      ++ M.constant (arg 3) map_flags
+      ++ M.constant (arg 4) (2 ^ 64 - 1)
+      ++ M.constant (arg 5) 0
+      ++ library "_mmap"
+      ++ zero_if_error  -- MAP_FAILED is -1
+      ++ leave
+      ++ M.return
+
+  -- (address, size). Only the whole pages inside the range go, as in `LinuxRuntime`.
+  pub unmap_code : Code
+  unmap_code =
+      let finish = arg 2 in
+      let start = arg 4 in
+      let call =
+        M.move (arg 0) start
+        ++ M.move (arg 1) finish
+        ++ M.move (arg 2) start
+        ++ M.binary_op subtract (arg 1)
+        ++ library "_munmap" in
+      enter
+      ++ M.move finish (arg 0)
+      ++ M.move (finish + 1) (arg 1)
+      ++ M.binary_op add finish
+      ++ down finish
+      ++ M.move start (arg 0)
+      ++ up start
+      ++ M.move free start
+      ++ M.move (free + 1) finish
+      ++ M.binary_op is_below free
+      ++ M.branch_if_zero free (size_of call)
+      ++ call
+      ++ leave
+      ++ M.return
+
+  -- macOS has nothing that moves pages. Null means that nothing changed, and the caller copies.
+  pub remap_code : Code
+  remap_code = M.constant M.result 0 ++ M.return
+
+  -- (address, count): wakes at most that many waiters, or all of them if the count is 2 or more,
+  -- since a waiter has to look at its word again anyway.
+  pub wake_code : Code
+  wake_code =
+      let sized = M.constant (arg 1) 4 ++ M.constant (arg 2) 0 in
+      let every = sized ++ library "_os_sync_wake_by_address_all" ++ leave ++ M.return in
+      let one = sized ++ library "_os_sync_wake_by_address_any" ++ leave ++ M.return in
+      M.unary_op (zero_extend Bits32) (arg 1)
+      ++ M.branch_if_zero (arg 1) (size_of enter + 4 + M.branch_size + size_of every + size_of one)
+      ++ enter
+      ++ M.sub_small free (arg 1) 1
+      ++ M.branch_if_zero free (size_of every)
+      ++ every
+      ++ one
+      ++ M.return
+
+  -- (address, expected, whether it has a time, nanoseconds), as in `LinuxRuntime`. The kernel fails
+  -- on a page that nothing has touched yet, so the word is read first. The clock is
+  -- OS_CLOCK_MACH_ABSOLUTE_TIME, 32. A wait may end early, for which callers are ready.
+  pub wait_code : Code
+  wait_code =
+      let sized = M.constant (arg 2) 4 ++ M.constant (arg 3) 0 in
+      let finish = leave ++ M.return in
+      let yield = library "_sched_yield" ++ finish in
+      let timed =
+        M.move (arg 5) (arg 3)
+        ++ M.constant (arg 4) 32
+        ++ sized
+        ++ library "_os_sync_wait_on_address_with_timeout"
+        ++ finish in
+      let untimed = sized ++ library "_os_sync_wait_on_address" ++ finish in
+      let choice = M.branch_if_zero (arg 3) M.jump_size ++ M.jump (size_of yield) in
+      enter
+      ++ M.load_at Bits32 free (arg 0) 0
+      ++ M.unary_op (zero_extend Bits32) (arg 1)
+      ++ M.unary_op (zero_extend Bits8) (arg 2)
+      ++ M.branch_if_zero (arg 2) (size_of choice + size_of yield + size_of timed)
+      ++ choice
+      ++ yield
+      ++ timed
+      ++ untimed
+
+  -- ---- Answers
+
+  -- Linux's number for each of macOS's, by name, from 0 to 106. Those that Linux lacks have the
+  -- nearest, or 5, EIO.
+  abbrev pub errors : List ℕ
+  errors = [
+    5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 35, 12, 13, 14, 15,
+    16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+    32, 33, 34, 11, 115, 114, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97,
+    98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 40, 36,
+    112, 113, 39, 11, 87, 122, 116, 66, 5, 5, 5, 5, 5, 37, 38, 22,
+    13, 13, 5, 5, 75, 8, 8, 8, 8, 125, 43, 42, 84, 61, 74, 72,
+    61, 67, 63, 60, 71, 62, 95, 22, 131, 130, 105, 5, 5, 5, 5, 5,
+    5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5
+  ]
+
+  pub packed : List ℕ → List ℕ
+  packed (p ∷ q ∷ r ∷ s ∷ rest) = (p + 256 * (q + 256 * (r + 256 * s))) ∷ packed rest
+  packed _ = []
+
+  -- A C function's answer, 64 bits wide, to Linux's: -1 becomes the error's number below 0.
+  pub answer_code : Code
+  answer_code =
+      M.add_small (arg 1) (arg 0) 1
+      ++ M.branch_if_zero (arg 1) (size_of M.return)
+      ++ M.return
+      ++ enter
+      ++ library "___error"
+      ++ M.load_at Bits32 (arg 1) (arg 0) 0
+      ++ leave
+      -- AND X1, X1, 127; ADR X2, 16 bytes on; LDRB W0, [X2, X1]; NEG X0, X0
+      ++ words [ 0x9240_1821, 0x1000_0082, 0x3861_6840, 0xCB00_03E0 ]
+      ++ M.return
+      ++ words (packed errors)
+
+  mod _ (places : Places) where
+    pub answers : Code
+    answers = leave ++ go_to places (routine_item (SystemCall answer_id))
+
+    -- After a change of arguments that found a flag which macOS lacks.
+    abbrev pub refuse : Code
+    refuse = leave_frame ++ M.constant M.result (2 ^ 64 - 22) ++ M.return
+
+    pub make : List Change → Code
+    make [] = nothing
+    make (directory index ∷ rest) = directory_code index ++ make rest
+    make (flags index moved ignored ∷ rest) =
+        moves (arg index) moved ignored refuse ++ M.move (arg index) flag_result ++ make rest
+    make (zeroed index ∷ rest) = M.constant (arg index) 0 ++ make rest
+
+    pub call_code : Row → (narrow : ℕ) → Code
+    call_code it narrow =
+        enter
+        ++ narrowed [ 0, 1, 2, 3, 4, 5 ] narrow
+        ++ make it.changes
+        ++ library it.function
+        ++ extend it.answer
+        ++ answers
+
+    -- (clock, address). Linux's clocks 0 to 7: the time of day; since the start, without sleep
+    -- (macOS's 8); the process's; the thread's; 4 as 1; 5 as 0; 6 as 1; and with sleep.
+    pub clock_code : Code
+    clock_code =
+        let known =
+          M.move (arg 4) (arg 0)
+          ++ M.constant (arg 5) 3
+          ++ M.binary_op shift_left (arg 4)
+          ++ M.move (arg 5) (arg 4)
+          ++ M.constant (arg 4) 0x0608_0008_100c_0800
+          ++ M.binary_op shift_right (arg 4)
+          ++ M.constant (arg 5) 255
+          ++ M.binary_op and (arg 4)
+          ++ M.move (arg 0) (arg 4)
+          ++ M.jump 16 in
+        enter
+        ++ M.unary_op (zero_extend Bits32) (arg 0)
+        ++ M.move free (arg 0)
+        ++ M.constant (free + 1) 8
+        ++ M.binary_op is_below free
+        ++ M.branch_if_zero free (size_of known)
+        ++ known
+        ++ M.constant (arg 0) 255  -- no clock, so it fails with EINVAL
+        ++ library "_clock_gettime"
+        ++ extend signed
+        ++ answers
+
+    -- (address, size, flags) → the size. `arc4random_buf` never fails and never gives less.
+    pub random_code : Code
+    random_code =
+        let top = arg 5 in
+        enter
+        ++ M.stack_to top
+        ++ M.sub_small top top 16
+        ++ M.to_stack top
+        ++ M.store_at Bits64 (arg 1) top 0
+        ++ library "_arc4random_buf"
+        ++ M.stack_to top
+        ++ M.load_at Bits64 M.result top 0
+        ++ leave_frame
+        ++ M.return
+
+    -- (directory, path, flags, mode). The mode is C's variadic argument, so it goes on the stack.
+    pub open_code : Code
+    open_code =
+        enter
+        ++ make [ directory 0, flags 2 open_bits open_ignored ]
+        ++ M.unary_op (zero_extend Bits32) (arg 3)
+        ++ M.stack_to free
+        ++ M.sub_small free free 16
+        ++ M.to_stack free
+        ++ M.store_at Bits64 (arg 3) free 0
+        ++ library "_openat"
+        ++ extend signed
+        ++ words [ 0x9100_03BF ]  -- MOV SP, X29
+        ++ answers
+
+    -- (address, size) → the length with its 0, as Linux has it.
+    pub directory_name_code : Code
+    directory_name_code =
+        let fails = M.constant M.result (2 ^ 64 - 1) ++ answers in
+        enter
+        ++ library "_getcwd"
+        ++ M.branch_if_zero M.result M.jump_size
+        ++ M.jump (size_of fails)
+        ++ fails
+        ++ library "_strlen"
+        ++ M.add_small M.result M.result 1
+        ++ leave
+        ++ M.return
+
+    -- ---- What a file is
+    --
+    -- The C function fills a `struct stat` at the stack pointer, below the words of `out_at`.
+
+    abbrev pub out_at : ℕ
+    out_at = 144
+
+    -- After the function's answer: an error, or the fields in a struct of so many bytes.
+    pub describes : (bytes : ℕ) → (fields : Code) → Code
+    describes bytes fields =
+        let fails = words [ 0x9100_03BF ] ++ answers in
+        extend signed
+        ++ M.branch_if_zero M.result (size_of fails)
+        ++ fails
+        ++ M.stack_to (arg 5)
+        ++ M.load_at Bits64 (arg 4) (arg 5) out_at
+        ++ M.constant free 0
+        ++ Linux.zero_words (arg 4) (bytes / 8)
+        ++ fields
+        ++ M.constant M.result 0
+        ++ leave_frame
+        ++ M.return
+
+    -- The struct's address is the argument `out`.
+    pub makes_room : (out : ℕ) → Code
+    makes_room out =
+        M.stack_to free
+        ++ M.sub_small free free 160
+        ++ M.to_stack free
+        ++ M.store_at Bits64 (arg out) free out_at
+
+    pub descriptor_status_code : Code
+    descriptor_status_code =
+        enter
+        ++ makes_room 1
+        ++ M.stack_to (arg 1)
+        ++ library "_fstat"
+        ++ describes 144 status_fields
+
+    -- With AT_EMPTY_PATH and no path, the descriptor is the file itself. `seen` is the argument
+    -- with the flags. X15 has macOS's flags after `moves`.
+    pub path_status_code : (seen out bytes : ℕ) → (fields : Code) → Code
+    path_status_code seen out bytes fields =
+        let by_path =
+          make [ directory 0 ]
+          ++ moves (arg seen) at_bits at_ignored refuse
+          ++ M.move (arg 3) flag_result
+          ++ M.stack_to (arg 2)
+          ++ library "_fstatat" in
+        let by_descriptor =
+          M.stack_to (arg 1) ++ library "_fstat" ++ M.jump (size_of by_path) in
+        enter
+        ++ makes_room out
+        ++ bits_of 11 (arg seen) 12 1
+        ++ M.branch_if_zero 11 (4 + M.branch_size + M.jump_size + size_of by_descriptor)
+        ++ words [ 0x3940_002B ]  -- LDRB W11, [X1]
+        ++ M.branch_if_zero 11 M.jump_size
+        ++ M.jump (size_of by_descriptor)
+        ++ by_descriptor
+        ++ by_path
+        ++ describes bytes fields
+
+    -- ---- Directories
+
+    -- (descriptor, address, size) → the bytes written. `getattrlistbulk` gives as many entries as
+    -- fit and goes on from there the next time, as Linux's call does. Each has at least 44 bytes
+    -- before its name where Linux's has 19, so `entries_code` can write Linux's over them, from
+    -- the first on. macOS doesn't list `.` and `..`.
+    --
+    -- What is asked for, a `struct attrlist`: 5 groups; of the common ones the list of what came
+    -- (0x8000_0000), the name (1), the kind (8) and the file's number (0x200_0000).
+    pub listing_code : Code
+    listing_code =
+        let finish = words [ 0x9100_03BF ] ++ answers in
+        enter
+        ++ M.move (arg 3) (arg 2)
+        ++ M.unary_op (zero_extend Bits32) (arg 3)
+        ++ M.move (arg 2) (arg 1)
+        ++ M.stack_to (arg 1)
+        ++ M.sub_small (arg 1) (arg 1) 32
+        ++ M.to_stack (arg 1)
+        ++ M.store_at Bits64 (arg 2) (arg 1) 24
+        ++ M.constant free (0x8200_0009 * 2 ^ 32 + 5)
+        ++ M.store_at Bits64 free (arg 1) 0
+        ++ M.constant free 0
+        ++ M.store_at Bits64 free (arg 1) 8
+        ++ M.store_at Bits64 free (arg 1) 16
+        ++ M.constant (arg 4) 8  -- an attribute that the file system lacks is 0, and has its place
+        ++ library "_getattrlistbulk"
+        ++ extend signed
+        ++ M.add_small (arg 1) M.result 1
+        ++ M.branch_if_zero (arg 1) (M.branch_size + M.jump_size)
+        ++ M.branch_if_zero M.result M.jump_size
+        ++ M.jump (size_of finish)
+        ++ finish
+        ++ M.stack_to (arg 3)
+        ++ M.load_at Bits64 (arg 3) (arg 3) 24
+        ++ entries_code
+        ++ leave_frame
+        ++ M.return
+
+    pub specials_code : (id : ℕ) → Code
+    specials_code id =
+        elim (eqb id (id_for "openat")) [ true ↦ open_code | false ↦
+        elim (eqb id (id_for "fstat")) [ true ↦ descriptor_status_code | false ↦
+        elim (eqb id (id_for "newfstatat")) [ true ↦ path_status_code 3 2 144 status_fields | false ↦
+        elim (eqb id (id_for "statx")) [ true ↦ path_status_code 2 4 256 extended_fields | false ↦
+        elim (eqb id (id_for "getcwd")) [ true ↦ directory_name_code | false ↦
+        elim (eqb id (id_for "getdents64")) [ true ↦ listing_code | false ↦
+        elim (eqb id (id_for "clock_gettime")) [ true ↦ clock_code | false ↦ random_code ] ] ] ] ] ] ]
+
+    -- By the id of a call that `Numbers` has itself.
+    pub code_for : (id narrow : ℕ) → Code
+    code_for id narrow = elim (find id rows) [
+      | row ∷ _ ↦ call_code row narrow
+      | [] ↦ specials_code id
+    ]
+
+    -- A routine for each call of `Numbers` that upstream's table of calls has, with upstream's word
+    -- on which arguments are narrow.
+    pub calls_among : List Entry → List (Runtime × Code)
+    calls_among [] = []
+    calls_among (it ∷ rest) =
+        let call = routine_for it in
+        let id = item_id [ call.0 ] in
+        elim (find_old id olds) [
+          | older ∷ _ ↦
+              ( SystemCall id
+              , narrowed [ 0, 1, 2, 3, 4, 5 ] call.2
+                ++ Linux.moved older.sources (Linux.count older.sources)
+                ++ code_for (id_for older.newer) 0 )
+              ∷ calls_among rest
+          | [] ↦ elim (has_call id) [
+              | true ↦ (SystemCall id, code_for id call.2) ∷ calls_among rest
+              | false ↦ calls_among rest
+            ]
+        ]
+
+    -- ---- Threads
+
+    -- (entry, argument, size) → 1, or 0 if macOS refuses. The region is laid out as in
+    -- `LinuxRuntime`: the reserve, the stack, and the zeroed thread locals in the last
+    -- `locals_room` bytes. A detached pthread starts in `child` with the address of the stack's
+    -- highest 48 bytes, which hold: the entry, the argument, the region, its size, the pthread's
+    -- own stack pointer, and the image's address.
+    pub spawn_code : (locals_start locals_size : ℕ) → Code
+    spawn_code locals_start locals_size =
+        let locals_room = (locals_size / 65536 + 1) * 65536 in
+        let top = arg 5 in
+        let block = arg 3 in
+        let cap = 2 ^ 46 in
+        let usual = M.move (arg 2) free in
+        let lower = M.constant (arg 2) cap in
+        let asks =
+          enter
+          ++ M.stack_to top
+          ++ M.sub_small top top 48
+          ++ M.to_stack top
+          ++ M.store_at Bits64 (arg 0) top 0
+          ++ M.store_at Bits64 (arg 1) top 8
+          ++ item_address places free (routine_item Settings)
+          ++ M.load_at Bits64 free free 16
+          ++ M.branch_if_zero (arg 2) M.jump_size
+          ++ M.jump (size_of usual)
+          ++ usual
+          ++ M.move free (arg 2)
+          ++ M.constant (free + 1) cap
+          ++ M.binary_op is_below free
+          ++ M.branch_if_zero free M.jump_size
+          ++ M.jump (size_of lower)
+          ++ lower
+          ++ M.move free (arg 2)
+          ++ M.constant (free + 1) (reserve + 63)
+          ++ M.binary_op add free
+          ++ up free  -- the reserve and the stack, in whole pages
+          ++ M.store_at Bits64 free top 32
+          ++ M.late_constant (free + 1) locals_room
+          ++ M.binary_op add free
+          ++ M.store_at Bits64 free top 24  -- the region's size
+          ++ M.move (arg 1) free
+          ++ M.constant (arg 0) 0
+          ++ M.constant (arg 2) map_protection
+          ++ M.constant (arg 3) map_flags
+          ++ M.constant (arg 4) (2 ^ 64 - 1)
+          ++ M.constant (arg 5) 0
+          ++ library "_mmap"
+          ++ M.stack_to top
+          ++ M.add_small free M.result 1 in  -- 0 if it failed
+        let word = λ (offset : ℕ).
+          M.load_at Bits64 free top offset ++ M.store_at Bits64 free block offset in
+        let fills =
+          M.store_at Bits64 M.result top 16
+          ++ M.load_at Bits64 free top 32
+          ++ M.move (free + 1) M.result
+          ++ M.binary_op add free
+          ++ M.sub_small block free 48
+          ++ word 0
+          ++ word 8
+          ++ word 16
+          ++ word 24
+          ++ M.store_at Bits64 M.image block 40
+          ++ M.constant (arg 1) 0
+          ++ M.add_small (arg 0) top 40 in  -- where the pthread's name goes
+        let creates = library "_pthread_create" ++ M.unary_op (zero_extend Bits32) (arg 0) in
+        let started =
+          M.stack_to top
+          ++ M.load_at Bits64 (arg 0) top 40
+          ++ library "_pthread_detach"
+          ++ leave_frame
+          ++ M.constant M.result 1
+          ++ M.return in
+        let own : ℕ = 9 in
+        let child =
+          M.stack_to own
+          ++ M.sub_small own own 48
+          ++ M.to_stack own
+          ++ M.store_at Bits64 M.limit own 0
+          ++ M.store_at Bits64 M.image own 8
+          ++ M.store_at Bits64 M.thread own 16
+          ++ M.store_at Bits64 M.frame own 24
+          ++ M.store_at Bits64 30 own 32
+          ++ M.store_at Bits64 own (arg 0) 32
+          ++ M.to_stack (arg 0)
+          ++ M.move top (arg 0)
+          ++ M.load_at Bits64 M.image top 40
+          ++ M.load_at Bits64 free top 16
+          ++ M.constant (free + 1) reserve
+          ++ M.binary_op add free
+          ++ M.move M.limit free
+          ++ M.add_small free top 48
+          ++ M.move (free + 1) M.image
+          ++ M.binary_op subtract free
+          ++ M.late_constant (free + 1) locals_start
+          ++ M.binary_op subtract free
+          ++ M.move M.thread free
+          ++ M.constant M.frame 0
+          ++ M.load_at Bits64 (arg 0) top 8
+          ++ M.load_at Bits64 free top 0
+          ++ M.sub_small free free 8
+          ++ M.load_at Bits64 M.callee_register free 0
+          ++ M.call_through M.callee_register
+          ++ M.stack_to top
+          ++ M.load_at Bits64 own top 32
+          ++ M.load_at Bits64 (arg 0) top 16
+          ++ M.load_at Bits64 (arg 1) top 24
+          ++ M.to_stack own  -- the pthread's own stack again
+          ++ library "_munmap"
+          ++ M.stack_to own
+          ++ M.load_at Bits64 M.limit own 0
+          ++ M.load_at Bits64 M.image own 8
+          ++ M.load_at Bits64 M.thread own 16
+          ++ M.load_at Bits64 M.frame own 24
+          ++ M.load_at Bits64 30 own 32
+          ++ M.add_small own own 48
+          ++ M.to_stack own
+          ++ M.constant M.result 0
+          ++ M.return in
+        let checks =
+          M.branch_if_zero M.result M.jump_size ++ M.jump (size_of started + size_of child) in
+        let clones =
+          fills
+          ++ M.here (arg 2)
+          ++ M.add_small (arg 2) (arg 2) (8 + size_of creates + size_of checks + size_of started)
+          ++ creates in
+        let unmaps =
+          M.stack_to top
+          ++ M.load_at Bits64 (arg 0) top 16
+          ++ M.load_at Bits64 (arg 1) top 24
+          ++ library "_munmap" in
+        let refused = leave_frame ++ M.constant M.result 0 ++ M.return in
+        asks
+        ++ M.branch_if_zero free
+            (size_of clones + size_of checks + size_of started + size_of child + size_of unmaps)
+        ++ clones
+        ++ checks
+        ++ started
+        ++ child
+        ++ unmaps
+        ++ refused
+
+    -- ---- Start
+
+    -- A C function with up to six words, whose answer goes to `answer`.
+    pub calls : String → List Word → Code
+    calls name passed =
+        Linux.gather places 0 passed
+        ++ Linux.spread_out places 0 passed
+        ++ library name
+        ++ M.move (reg 6) M.result
+        ++ M.frame_below (reg 7) answer
+        ++ M.store_at Bits64 (reg 6) (reg 7) 0
+
+    -- The whole first stack: what `main` may use, and the reserve.
+    abbrev pub room : (stack_size : ℕ) → ℕ
+    room stack_size = ((stack_size + reserve) / page_size + 1) * page_size
+
+    abbrev pub settings : (offset : ℕ) → Word
+    settings offset = plus (address_of (routine_item Settings)) offset
+
+    -- dyld calls this as C's `main`, on the process's first stack, with the address of the
+    -- arguments in X1. Below them lies their count, and the environment follows them, as on
+    -- Linux's first stack, so `finds_top` can read them. `start` and `main` are counted from the
+    -- executable's first byte.
+    pub start_code : (start main pointer_bytes stack_size : ℕ) → Code
+    start_code start main pointer_bytes stack_size =
+        let overflow = go_to places (routine_item Overflow) in
+        M.sub_small (reg 6) (arg 1) 8
+        ++ M.here a
+        ++ M.late_constant b (start + 4 + M.here_bias)
+        ++ M.binary_op subtract a
+        ++ M.move M.image a
+        ++ M.constant M.thread 0
+        ++ M.stack_to a
+        ++ M.sub_small (reg 2) a 16
+        ++ M.move M.frame (reg 2)
+        ++ M.frame_below (reg 2) entry
+        ++ M.store_at Bits64 (reg 6) (reg 2) 0
+        ++ M.constant b own_frame
+        ++ M.binary_op subtract a
+        ++ M.to_stack a
+        ++ Linux.finds_top places
+        ++ calls "_mmap"
+            [ number 0, number (room stack_size), number map_protection, number map_flags,
+              number (2 ^ 64 - 1), number 0 ]
+        ++ into places (plus (var answer) 1) 0
+        ++ M.branch_if_zero a M.jump_size
+        ++ M.jump (size_of overflow)
+        ++ overflow
+        ++ command_code places (
+          set lowest (var answer)
+          ⨾ store Bits64 (settings 0) (settings 128)
+          ⨾ store Bits64 (settings 8) (number table_space)
+          ⨾ store Bits64 (settings 16) (number stack_size)
+          ⨾ store Bits64 (settings page_slot) (number page_size))
+        ++ Linux.fills_pointers pointer_bytes
+        ++ calls "_signal" [ number 13, number 1 ]  -- SIGPIPE, SIG_IGN
+        ++ into places (plus (var lowest) reserve) 0
+        ++ M.move M.limit a
+        ++ into places (plus (var lowest) (room stack_size)) 0
+        ++ M.to_stack a
+        ++ M.constant M.frame 0
+        ++ M.image_address M.callee_register main
+        ++ M.call_through M.callee_register
+        ++ library "__exit"
+        ++ M.illegal
+
+pub routines :
+    (known : Places) (start main pointer_bytes locals_start locals_size stack_size : ℕ)
+    → List (Runtime × Code)
+routines known start main pointer_bytes locals_start locals_size stack_size =
+    -- The page after the thread locals, as `Linker.Header` has it.
+    let table = locals_start + (locals_size / 65536 + 1) * 65536 in
+    (Start, start_code table known start main pointer_bytes stack_size)
+    ∷ (Overflow, M.trap)
+    ∷ (Panic, M.illegal)
+    ∷ (MapPages, map_code table)
+    ∷ (UnmapPages, unmap_code table)
+    ∷ (RemapPages, remap_code table)
+    ∷ (Wait, wait_code table)
+    ∷ (Wake, wake_code table)
+    ∷ (Spawn, spawn_code table known locals_start locals_size)
+    ∷ (SystemCall report_id, report_code table)
+    ∷ (SystemCall answer_id, answer_code table)
+    ∷ calls_among table known allowed
+
+pub runtime_definitions :
+    (known : Places) (pointer_bytes locals_start locals_size main stack_size : ℕ)
+    → Option (List Definition)
+runtime_definitions known pointer_bytes locals_start locals_size main stack_size =
+    bind (known (routine_item Start)) λ start.
+      let all_routines =
+        routines known start main pointer_bytes locals_start locals_size stack_size in
+      let definitions =
+        definition bounds_symbol (Kinds.Zeroed 48 8)
+        ∷ definition (Symbol.Runtime Settings) (Kinds.Zeroed (128 + table_space) 8)
+        ∷ definition (Symbol.Runtime IgnoreAction) (Linux.as_code Linux.ignoring)
+        ∷ defined all_routines in
+      only_if (all (λ (it : Runtime × Code). is_valid it.1) all_routines && are_distinct definitions)
+        definitions

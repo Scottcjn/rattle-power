@@ -2,12 +2,14 @@
 # Copyright 2026 Elyan Labs
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# setup.sh: makes the two projects that antt reads, one for each target, under $L/native.
+# setup.sh: makes the projects that antt reads, one for each target, under $L/native.
 #
 #   $L/native/siblings/      the lab's two proved compilers, from the snapshot in siblings/, with the
 #                            paths in their project files pointing at this folder's copy of upstream
-#   $L/native/p64/RattleNative, $L/native/a64/RattleNative
-#                            src/ (shared), targets/<target>/Machine.antt and the derived modules
+#   $L/native/{p64,a64,mips64}/RattleNative
+#                            src/ (shared), targets/<target>/*.antt and the derived modules
+#   $L/native/m64/RattleNative
+#                            the macOS one, by setup-macos.sh
 set -euo pipefail
 source "$(dirname "$(realpath "$0")")/env.sh"
 mkdir -p "$L/native"
@@ -23,7 +25,7 @@ if grep -rl "rattle-ppc64-model\|rattle-a64-model" "$L/native/siblings" --includ
   echo "error: a sibling project still points outside" >&2; exit 1
 fi
 S=$L/native/siblings
-for target in p64 a64; do
+for target in p64 a64 mips64; do
   P=$L/native/$target/RattleNative
   rm -rf "$P"; mkdir -p "$P/src"
   cp "$N"/src/*.antt "$P/src/"
@@ -31,6 +33,9 @@ for target in p64 a64; do
   python3 "$N/derive/derive.py" "$U/rattle/bootstrap/backend/src" "$U/rattle/bootstrap" "$P/src" "$L/native/scripts"
   if [ $target = p64 ]; then
     extra="\"PPC64\": \"$S/ppc64/model\", \"PPC64Compiler\": \"$S/ppc64/compiler\", \"PPC64Proof\": \"$S/ppc64/proof\", \"PPC64Words\": \"$S/ppc64/words\", \"PPC64Rattle\": \"$S/ppc64/rattle64\","
+  elif [ $target = mips64 ]; then
+    extra=
+    echo "pub mod Encode" >> "$P/src/Lib.antt"
   else
     extra="\"A64\": \"$S/a64\","
   fi
@@ -43,4 +48,6 @@ done
 # A copy of what derive.py wrote, kept beside the sources for reading. Nothing builds from it.
 rm -rf "$N/derived"; mkdir -p "$N/derived"
 python3 "$N/derive/derive.py" "$U/rattle/bootstrap/backend/src" "$U/rattle/bootstrap" "$N/derived/src" "$N/derived/scripts"
+# macOS: the same shared sources, with AArch64's instructions and a runtime of its own.
+"$N/scripts/setup-macos.sh"
 echo "projects are in $L/native"

@@ -1,0 +1,29 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The target's byte order, `Machine.big_endian`, for what this backend writes into the file: the ELF
+-- headers, the list of pointers, and the whole numbers in constants and statics. (`Machine` orders
+-- its own instructions.) Every target that is built today is little-endian, and nothing has been
+-- built or run with the other order: notes/MIPS64.md says what else it needs.
+
+from Prim.Native.Nat use ℕ
+from RattleLemmas.Digits use to_le_bytes
+from RattleLemmas.Widths use Width
+from RattleNative.Machine use big_endian
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+
+pub reversed : List ℕ → (done : List ℕ) → List ℕ
+reversed [] done = done
+reversed (first ∷ rest) done = reversed rest (first ∷ done)
+
+-- A number's bytes, given lowest first.
+pub ordered : List ℕ → List ℕ
+ordered bytes = elim big_endian [ true ↦ reversed bytes [] | false ↦ bytes ]
+
+pub to_bytes : Width → ℕ → List ℕ
+to_bytes w n = ordered (to_le_bytes w n)
+
+-- ELF's number for the order.
+abbrev pub elf_order : ℕ
+elf_order = elim big_endian [ true ↦ 2 | false ↦ 1 ]

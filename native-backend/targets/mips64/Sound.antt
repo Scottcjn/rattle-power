@@ -1,0 +1,15 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The other targets prove here that what `Machine.proved_command` takes meets the premises of
+-- their compiler's theorem. This target has no proved compiler, so it takes nothing.
+
+from RattleMini.Item use Places
+from RattleMini.Words use Command
+from RattleNative.Machine use proved_command
+from std.Option use none
+from std.Path use refl, ◌≡◌
+
+pub takes_nothing : (places : Places) (command : Command) → proved_command places command ≡ none
+unfolding proved_command
+takes_nothing places command = refl

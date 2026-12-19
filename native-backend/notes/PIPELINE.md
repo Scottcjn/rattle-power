@@ -142,12 +142,12 @@ routines and the threads; `library/core` alone needs none of them.
 | `bootstrap/backend/src/X64.antt`, `Commands.antt`, `Streams.antt`, `Statements/*.antt`, `Runtime*.antt`, half of `Code.antt` | x86-64 instructions |
 | `bootstrap/proof/src/Machine/Meaning.antt:54,67` with `bootstrap/backend/src/X64.antt` | `divide` has a meaning only for a divisor above 0; the x86-64 `div` faults on 0 (SIGFPE, seen with `divz`), which no word says. A target whose division doesn't fault needs its own test (`src/Risc.antt`, `operate`) |
 | `library/heap/src/alloc.rt:21,80` | `MAX_ALIGN`, `DECLINING` = 4096: the heap takes pages to be 4096 bytes. Where Linux's are larger, `munmap` of a 4096-byte range would take the rest of the large page along; `Runtime.unmap_code` here unmaps only whole pages of Linux's (it reads the size from the auxiliary vector) |
-| `library/third_party/rust/std/src/fs/directory.rt:21`, `…/fs/tree.rt:18` | `O_DIRECTORY = 0o200000`, `O_NOFOLLOW = 0o400000`: x86-64's values. On 64-bit POWER and AArch64, Linux has 0o40000 and 0o100000 (from memory of the kernel's interface; not run). So `openat` has no routine here |
-| `library/std/src/intrinsics.rt:176,217`, `library/std/src/os/linux.rt:5817` | `fstat`, `newfstatat`: `struct stat` is laid out differently on each of the three targets. No routine here |
+| `library/third_party/rust/std/src/fs/directory.rt:21`, `…/fs/tree.rt:18` | `O_DIRECTORY = 0o200000`, `O_NOFOLLOW = 0o400000`: x86-64's values. On 64-bit POWER and AArch64, Linux has 0o40000 and 0o100000 (compared with the headers: `tests/abi/`), and MIPS and macOS have others again. `src/Abi.antt` and, for macOS, `targets/m64/Numbers.antt` turn the flags |
+| `library/std/src/intrinsics.rt:176,217`, `library/std/src/os/linux.rt:5817` | `fstat`, `newfstatat`: `struct stat` is laid out differently on each target. The routines write x86-64's, from the tables in `src/Abi.antt` or, on macOS, in `targets/m64/Runtime.antt` |
 | `reference/RULES.md:52` | not an x86 matter, but it decides what a control can show: in the reference front end, overflow, division by zero, an index past the end and a lossy cast are undefined. Only `core`'s own checks (`unwrap`, `checked_add`, `get`) panic |
 
 Why 4 KiB alignment cannot simply be kept on POWER: the Talos II kernel has 64 KiB pages
 (**ran**: `getconf PAGESIZE` = 65536). Linux maps each PT_LOAD from its page-rounded start, so
 with segments 4 KiB apart the read-write segment's first page would be the same 64 KiB page as
 the end of the text, mapped a second time without execute permission. Sections here are therefore
-64 KiB apart on both targets (the 4 KiB aarch64 guest accepts that too).
+64 KiB apart on all four targets (the 4 KiB aarch64 guest and macOS, with 16 KiB pages, accept that too).

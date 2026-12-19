@@ -1,0 +1,744 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- 64-bit MIPS, little-endian, Linux (the n64 system-call interface): the instructions that the rest
+-- of the backend is written in. Nothing newer than MIPS III. All of it is unproved.
+--
+-- Registers. $29 is the stack pointer. $30 is the frame pointer, $23 holds the address of the
+-- executable's first byte, $22 the thread pointer and $21 the stack limit; compiled code never
+-- writes the last three. $4 to $11 are work registers: a word is computed in $4 and the second
+-- operand of an operator is in $5. Arguments are in $4 to $9, a result in $2. A call goes through
+-- $25, with the address for a result that goes by address in $12. $13, $14 and $25 are free at a
+-- function's entry. $1, $3 and $24 are scratch inside one operation, and so are HI and LO.
+--
+-- Every jump is followed by a `nop` in its delay slot, and counts as two instructions. MIPS III
+-- needs two instructions between a read of HI or LO and the next one that writes them, and one
+-- after a move between the register files or a comparison of floats; `nop`s stand there too.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.assembler.specs.Instructions use Bits16, Bits32, Bits64, Bits8, Width
+from RattleMini.Code use Code, given, size_of, ◌++◌
+from RattleMini.Item use Places
+from RattleMini.Words use
+    Binary, Command, Unary, add, and, count_ones, divide, is_below, is_equal, is_less,
+    leading_zeros, multiply, multiply_high, or, remainder, shift_left, shift_right,
+    shift_right_signed, sign_extend_from, subtract, trailing_zeros, xor, zero_extend
+from RattleNative.Base use bytes_list, words
+use RattleNative.Encode as E
+from RattleNative.Encode use double, long, nop, single
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+-- ---- The file
+
+-- The order of bytes in memory. Nothing has been built or run with `true`.
+abbrev pub big_endian : Bool
+big_endian = false
+
+abbrev pub elf_machine : ℕ
+elf_machine = 8  -- EM_MIPS
+
+-- EF_MIPS_ARCH_3, and that the code doesn't depend on its address (EF_MIPS_PIC and EF_MIPS_CPIC).
+-- EF_MIPS_NAN2008 is left out, so Linux gives the older coding of NaNs.
+abbrev pub elf_flags : ℕ
+elf_flags = 0x20000006
+
+-- An instruction as `words` takes it, which writes a number's lowest byte first.
+abbrev pub stored : ℕ → ℕ
+stored n = elim (big_endian && ltb n (2 ^ 32)) [
+  | true ↦
+      n / 16777216 + n / 65536 % 256 * 256 + n / 256 % 256 * 65536 + n % 256 * 16777216
+  | false ↦ n
+]
+
+pub all_stored : List ℕ → List ℕ
+all_stored [] = []
+all_stored (first ∷ rest) = stored first ∷ all_stored rest
+
+abbrev pub insns : List ℕ → Code
+insns list = words (all_stored list)
+
+pub joined : List ℕ → List ℕ → List ℕ
+joined [] rest = rest
+joined (first ∷ more) rest = first ∷ joined more rest
+
+-- ---- Registers
+
+abbrev pub work : ℕ
+work = 4
+
+abbrev pub frame : ℕ
+frame = 30
+
+abbrev pub image : ℕ
+image = 23
+
+abbrev pub thread : ℕ
+thread = 22
+
+abbrev pub limit : ℕ
+limit = 21
+
+abbrev pub argument : (index : ℕ) → ℕ
+argument index = 4 + index
+
+abbrev pub result : ℕ
+result = 2
+
+abbrev pub callee_register : ℕ
+callee_register = 25
+
+abbrev pub result_address : ℕ
+result_address = 12
+
+-- Two neighbours that hold no argument.
+abbrev pub entry_pair : ℕ
+entry_pair = 13
+
+abbrev s1 : ℕ
+s1 = 1
+
+abbrev s2 : ℕ
+s2 = 3
+
+abbrev s3 : ℕ
+s3 = 24
+
+-- ---- Numbers
+
+abbrev move_word : (to from : ℕ) → ℕ
+move_word to from = E.or to from 0
+
+-- The shortest of a few forms, so the size depends on the number.
+pub constant_words : (r n : ℕ) → List ℕ
+constant_words r n =
+    let low : ℕ = n % 65536 in
+    let second : ℕ = n / 65536 % 65536 in
+    let whole : List ℕ =
+      [ E.lui r (n / 281474976710656), E.ori r r (n / 4294967296 % 65536), E.dsll r r 16,
+        E.ori r r second, E.dsll r r 16, E.ori r r low ] in
+    elim (ltb n 65536) [
+      | true ↦ [ E.ori r 0 n ]
+      | false ↦ elim (leb (2 ^ 64 - 32768) n && ltb n (2 ^ 64)) [
+          | true ↦ [ E.daddiu r 0 low ]
+          | false ↦ elim (ltb n (2 ^ 31)) [
+              | true ↦ elim (eqb low 0) [
+                  | true ↦ [ E.lui r second ]
+                  | false ↦ [ E.lui r second, E.ori r r low ]
+                ]
+              | false ↦ elim (ltb n (2 ^ 32)) [
+                  | true ↦ [ E.ori r 0 second, E.dsll r r 16, E.ori r r low ]
+                  | false ↦ whole
+                ]
+            ]
+        ]
+    ]
+
+abbrev pub constant : (r n : ℕ) → Code
+constant r n = insns (constant_words r n)
+
+-- For a number below 2^31 that isn't known yet when the survey measures the code: always two
+-- instructions.
+abbrev pub late_constant : (r n : ℕ) → Code
+late_constant r n = insns [ E.lui r (E.plus (n / 65536)), E.ori r r (n % 65536) ]
+
+abbrev pub move : (to from : ℕ) → Code
+move to from = insns [ move_word to from ]
+
+-- ---- Operators
+
+-- Register r takes `r op (r + 1)`. A shift takes its amount modulo 64 by itself.
+pub binary_code : Binary → (r : ℕ) → List ℕ
+binary_code add r = [ E.daddu r r (r + 1) ]
+binary_code subtract r = [ E.dsubu r r (r + 1) ]
+binary_code multiply r = [ E.dmultu r (r + 1), E.mflo r, nop, nop ]
+binary_code multiply_high r = [ E.dmultu r (r + 1), E.mfhi r, nop, nop ]
+binary_code divide r = [ E.ddivu r (r + 1), E.mflo r, nop, nop ]
+binary_code remainder r = [ E.ddivu r (r + 1), E.mfhi r, nop, nop ]
+binary_code and r = [ E.and r r (r + 1) ]
+binary_code or r = [ E.or r r (r + 1) ]
+binary_code xor r = [ E.xor r r (r + 1) ]
+binary_code shift_left r = [ E.dsllv r r (r + 1) ]
+binary_code shift_right r = [ E.dsrlv r r (r + 1) ]
+binary_code shift_right_signed r = [ E.dsrav r r (r + 1) ]
+binary_code is_equal r = [ E.xor r r (r + 1), E.sltiu r r 1 ]
+binary_code is_below r = [ E.sltu r r (r + 1) ]
+binary_code is_less r = [ E.slt r r (r + 1) ]
+
+abbrev pub binary_op : Binary → (r : ℕ) → Code
+binary_op op r = insns (binary_code op r)
+
+-- A count of zeros halves the range six times: if the upper `n` bits are all 0 it counts them and
+-- shifts them out. The last bit left tells 63 from 64.
+abbrev leading_step : (r : ℕ) (look drop n : ℕ) → List ℕ → List ℕ
+leading_step r look drop n rest =
+    look ∷ E.bne s2 0 3 ∷ nop ∷ drop ∷ E.daddiu s1 s1 n ∷ rest
+
+pub zeros_from_the_top : (r : ℕ) → List ℕ
+zeros_from_the_top r =
+    E.ori s1 0 0
+    ∷ leading_step r (E.dsrl32 s2 r 0) (E.dsll32 r r 0) 32
+        (leading_step r (E.dsrl32 s2 r 16) (E.dsll r r 16) 16
+          (leading_step r (E.dsrl32 s2 r 24) (E.dsll r r 8) 8
+            (leading_step r (E.dsrl32 s2 r 28) (E.dsll r r 4) 4
+              (leading_step r (E.dsrl32 s2 r 30) (E.dsll r r 2) 2
+                (leading_step r (E.dsrl32 s2 r 31) (E.dsll r r 1) 1
+                  [ E.dsrl32 r r 31, E.xori r r 1, E.daddu r r s1 ])))))
+
+pub zeros_from_the_bottom : (r : ℕ) → List ℕ
+zeros_from_the_bottom r =
+    E.ori s1 0 0
+    ∷ leading_step r (E.dsll32 s2 r 0) (E.dsrl32 r r 0) 32
+        (leading_step r (E.dsll32 s2 r 16) (E.dsrl r r 16) 16
+          (leading_step r (E.dsll32 s2 r 24) (E.dsrl r r 8) 8
+            (leading_step r (E.dsll32 s2 r 28) (E.dsrl r r 4) 4
+              (leading_step r (E.dsll32 s2 r 30) (E.dsrl r r 2) 2
+                (leading_step r (E.dsll32 s2 r 31) (E.dsrl r r 1) 1
+                  [ E.andi r r 1, E.xori r r 1, E.daddu r r s1 ])))))
+
+-- The 16 bits four times over.
+abbrev repeated : (r pattern : ℕ) → List ℕ → List ℕ
+repeated r pattern rest =
+    E.lui r pattern ∷ E.ori r r pattern ∷ E.dsll32 s2 r 0 ∷ E.or r r s2 ∷ rest
+
+-- Counts in pairs of bits, then in fours, then in bytes, and adds the bytes up.
+pub ones : (r : ℕ) → List ℕ
+ones r =
+    repeated s1 0x5555
+      (E.dsrl s2 r 1 ∷ E.and s2 s2 s1 ∷ E.dsubu r r s2
+        ∷ repeated s1 0x3333
+            (E.and s2 r s1 ∷ E.dsrl r r 2 ∷ E.and r r s1 ∷ E.daddu r r s2
+              ∷ repeated s1 0x0F0F
+                  [ E.dsrl s2 r 4, E.daddu r r s2, E.and r r s1, E.dsrl s2 r 8, E.daddu r r s2,
+                    E.dsrl s2 r 16, E.daddu r r s2, E.dsrl32 s2 r 0, E.daddu r r s2,
+                    E.andi r r 127 ]))
+
+pub unary_code : Unary → (r : ℕ) → List ℕ
+unary_code (zero_extend Bits8) r = [ E.andi r r 0xFF ]
+unary_code (zero_extend Bits16) r = [ E.andi r r 0xFFFF ]
+unary_code (zero_extend Bits32) r = [ E.dsll32 r r 0, E.dsrl32 r r 0 ]
+unary_code (zero_extend Bits64) r = []
+unary_code (sign_extend_from Bits8) r = [ E.dsll32 r r 24, E.dsra32 r r 24 ]
+unary_code (sign_extend_from Bits16) r = [ E.dsll32 r r 16, E.dsra32 r r 16 ]
+unary_code (sign_extend_from Bits32) r = [ E.sll r r 0 ]
+unary_code (sign_extend_from Bits64) r = []
+unary_code leading_zeros r = zeros_from_the_top r
+unary_code trailing_zeros r = zeros_from_the_bottom r
+unary_code count_ones r = ones r
+
+abbrev pub unary_op : Unary → (r : ℕ) → Code
+unary_op op r = insns (unary_code op r)
+
+-- ---- Memory
+--
+-- The address may be any: `copy` and the byte loops move 8 bytes at a time between places that are
+-- aligned to less, and MIPS faults on those. So two bytes go one at a time, and four and eight by
+-- the pairs `lwl`/`lwr` and `ldl`/`ldr`, each of which moves the part on its side of a multiple
+-- of 4 or 8. Which of a pair takes the first byte depends on the order of bytes.
+
+-- The offset of the highest of `size` bytes, and of the lowest.
+abbrev high_end : (offset size : ℕ) → ℕ
+high_end offset size = elim big_endian [ true ↦ offset | false ↦ offset + size - 1 ]
+
+abbrev low_end : (offset size : ℕ) → ℕ
+low_end offset size = elim big_endian [ true ↦ offset + size - 1 | false ↦ offset ]
+
+pub load_words : Width → (to base offset : ℕ) → List ℕ
+load_words Bits8 to base offset = [ E.lbu to offset base ]
+load_words Bits16 to base offset =
+    [ E.lbu s1 (high_end offset 2) base, E.lbu to (low_end offset 2) base, E.dsll s1 s1 8,
+      E.or to to s1 ]
+load_words Bits32 to base offset =
+    [ E.lwl s1 (high_end offset 4) base, E.lwr s1 (low_end offset 4) base, E.dsll32 to s1 0,
+      E.dsrl32 to to 0 ]
+load_words Bits64 to base offset = elim (eqb to base) [
+  | false ↦ [ E.ldl to (high_end offset 8) base, E.ldr to (low_end offset 8) base ]
+  | true ↦
+      [ E.ldl s1 (high_end offset 8) base, E.ldr s1 (low_end offset 8) base, move_word to s1 ]
+]
+
+pub store_words : Width → (from base offset : ℕ) → List ℕ
+store_words Bits8 from base offset = [ E.sb from offset base ]
+store_words Bits16 from base offset =
+    [ E.dsrl s1 from 8, E.sb from (low_end offset 2) base, E.sb s1 (high_end offset 2) base ]
+store_words Bits32 from base offset =
+    [ E.swl from (high_end offset 4) base, E.swr from (low_end offset 4) base ]
+store_words Bits64 from base offset =
+    [ E.sdl from (high_end offset 8) base, E.sdr from (low_end offset 8) base ]
+
+-- The offset is small. A load fills the register with zeros.
+abbrev pub load_at : Width → (to base offset : ℕ) → Code
+load_at w to base offset = given (ltb offset 32760) (insns (load_words w to base offset))
+
+abbrev pub store_at : Width → (from base offset : ℕ) → Code
+store_at w from base offset = given (ltb offset 32760) (insns (store_words w from base offset))
+
+abbrev pub add_small : (to from n : ℕ) → Code
+add_small to from n = insns [ E.daddiu to from (E.plus n) ]
+
+abbrev pub sub_small : (to from n : ℕ) → Code
+sub_small to from n = insns [ E.daddiu to from (E.minus n) ]
+
+pub frame_below : (r offset : ℕ) → Code
+frame_below r offset = elim (leb offset 32768) [
+  | true ↦ sub_small r frame offset
+  | false ↦ constant r offset ++ insns [ E.dsubu r frame r ]
+]
+
+pub frame_above : (r offset : ℕ) → Code
+frame_above r offset = elim (ltb offset 32768) [
+  | true ↦ add_small r frame offset
+  | false ↦ constant r offset ++ insns [ E.daddu r frame r ]
+]
+
+-- Always three instructions.
+abbrev pub image_address : (r offset : ℕ) → Code
+image_address r offset = late_constant r offset ++ insns [ E.daddu r image r ]
+
+abbrev pub thread_to : (r : ℕ) → Code
+thread_to r = move r thread
+
+abbrev pub stack_to : (r : ℕ) → Code
+stack_to r = move r 29
+
+abbrev pub to_stack : (r : ℕ) → Code
+to_stack r = move 29 r
+
+abbrev pub link_to : (r : ℕ) → Code
+link_to r = move r 31
+
+abbrev pub to_link : (r : ℕ) → Code
+to_link r = move 31 r
+
+-- Temporaries: the 256 bytes from the stack pointer up, which the prologue leaves under the
+-- frame. Nothing is kept below the stack pointer, where Linux puts a signal handler's frame. The
+-- offset counts down from the top of them, and is a multiple of 8 and at most 256. These are
+-- always aligned.
+abbrev pub spill_at : (r offset : ℕ) → Code
+spill_at r offset =
+    given (ltb 0 offset && (leb offset 256 && eqb (offset % 8) 0)) (insns [ E.sd r (256 - offset) 29 ])
+
+abbrev pub reload_at : (r offset : ℕ) → Code
+reload_at r offset =
+    given (ltb 0 offset && (leb offset 256 && eqb (offset % 8) 0)) (insns [ E.ld r (256 - offset) 29 ])
+
+abbrev pub call_through : (r : ℕ) → Code
+call_through r = insns [ E.jalr 31 r, nop ]
+
+abbrev pub jump_through : (r : ℕ) → Code
+jump_through r = insns [ E.jr r, nop ]
+
+abbrev pub return : Code
+return = insns [ E.jr 31, nop ]
+
+-- `break 0`, which Linux turns into SIGTRAP.
+abbrev pub trap : Code
+trap = insns [ E.break ]
+
+-- No instruction: 59 is an opcode that no level before release 6 gives a meaning. Linux turns it
+-- into SIGILL. (The word 0, which is none on the other targets, is `nop` here.)
+abbrev pub illegal : Code
+illegal = insns [ 0xEC000000 ]
+
+-- Register r takes the address of this code's first byte, plus `here_bias`. It writes $31.
+abbrev pub here : (r : ℕ) → Code
+here r = insns [ E.bal 1, nop, move_word r 31 ]
+
+abbrev pub here_bias : ℕ
+here_bias = 8
+
+-- ---- Jumps, which count bytes from their own end. An instruction's offset counts from its delay
+-- slot, which is inside the jump, so one more.
+
+abbrev pub jump_size : ℕ
+jump_size = 8
+
+pub jump : (distance : ℕ) → Code
+jump distance =
+    given (eqb (distance % 4) 0 && ltb (distance / 4 + 1) 32768)
+      (insns [ E.beq 0 0 (distance / 4 + 1), nop ])
+
+pub jump_back : (distance : ℕ) → Code
+jump_back distance =
+    given (eqb (distance % 4) 0 && (leb 8 distance && leb (distance / 4) 32768))
+      (insns [ E.beq 0 0 (65537 - distance / 4), nop ])
+
+abbrev pub branch_size : ℕ
+branch_size = 8
+
+-- Jumps that far if the register is zero.
+pub branch_if_zero : (r distance : ℕ) → Code
+branch_if_zero r distance =
+    given (eqb (distance % 4) 0 && ltb (distance / 4 + 1) 32768)
+      (insns [ E.beq r 0 (distance / 4 + 1), nop ])
+
+-- The same inside a list of instructions: past `body`, if so.
+abbrev over : (branch : (offset : ℕ) → ℕ) → (body rest : List ℕ) → List ℕ
+over branch body rest = branch (length body + 1) ∷ nop ∷ joined body rest
+
+-- ---- Atomics
+--
+-- Each is between two `sync`s. A load is then a plain one. The others read with `ll` or `lld` and
+-- write with `sc` or `scd`, which leaves 0 in its register if the bytes may have changed in between,
+-- and then they start again, from the `sync`. (Some Loongson processors need one right before each
+-- `ll` and where a loop is left.) MIPS III has these for 4 and 8 bytes only. For 1 and 2 the loop
+-- takes the 4 bytes that they lie in and changes a part of them.
+--
+-- The registers named are distinct and none is scratch, and the old value comes back with zeros
+-- above its width. $1, $3, $10, $11, $24 and $25 are free here.
+
+abbrev address_of_word : ℕ
+address_of_word = s2
+
+abbrev shift : ℕ
+shift = s3
+
+abbrev mask : ℕ
+mask = 25
+
+abbrev part : ℕ
+part = 10
+
+abbrev ones_of : Width → ℕ
+ones_of Bits8 = 0xFF
+ones_of _ = 0xFFFF
+
+-- What turns an address's last two bits into how far the value lies from the lowest byte.
+abbrev flips : Width → ℕ
+flips w = elim big_endian [ false ↦ 0 | true ↦ elim (eqb (ones_of w) 0xFF) [ true ↦ 3 | false ↦ 2 ] ]
+
+-- The word's address, the shift and the mask in place.
+abbrev again : (count : ℕ) → List ℕ
+again count = [ E.beq s1 0 (65536 - count - 1), nop, E.sync ]
+
+abbrev extended_word : (to from : ℕ) → List ℕ → List ℕ
+extended_word to from rest = E.dsll32 to from 0 ∷ E.dsrl32 to to 0 ∷ rest
+
+-- `body` turns the old value, in `old` with zeros above its width, into the new one in `part`.
+-- With `expected` it leaves unless the two are equal.
+pub narrow_update : Width → (old address : ℕ) → (body : List ℕ) → (leaves_unless : Option ℕ) → List ℕ
+narrow_update w old address body expected =
+    let place : List ℕ = [
+      E.andi shift address 3, E.daddiu s1 0 (E.minus 4), E.and address_of_word address s1,
+      E.xori shift shift (flips w), E.dsll shift shift 3, E.ori mask 0 (ones_of w),
+      E.sllv mask mask shift ] in
+    let fetch : List ℕ = [
+      E.sync, E.ll s1 0 address_of_word, E.and old s1 mask, E.srlv old old shift,
+      E.andi old old (ones_of w) ] in
+    let write : List ℕ = [
+      E.andi part part (ones_of w), E.sllv part part shift, E.nor 11 mask 0, E.and s1 s1 11,
+      E.or s1 s1 part, E.sc s1 0 address_of_word ] in
+    let leaving : List ℕ = elim expected [
+      | none ↦ []
+      | some it ↦ [ E.bne old it (length body + length write + 3), nop ]
+    ] in
+    let loop : List ℕ = joined fetch (joined leaving (joined body write)) in
+    joined place (joined loop (again (length loop)))
+
+pub wide_update : (is_long : Bool) (old address : ℕ) → (body : List ℕ) → (leaves_unless : Option ℕ) → List ℕ
+wide_update is_long old address body expected =
+    let fetch : List ℕ = elim is_long [
+      | true ↦ [ E.sync, E.lld old 0 address ]
+      | false ↦ E.sync ∷ E.ll old 0 address ∷ extended_word old old []
+    ] in
+    let write : List ℕ = [
+      move_word s1 part, elim is_long [ true ↦ E.scd s1 0 address | false ↦ E.sc s1 0 address ] ] in
+    let leaving : List ℕ = elim expected [
+      | none ↦ []
+      | some it ↦ [ E.bne old it (length body + length write + 3), nop ]
+    ] in
+    let loop : List ℕ = joined fetch (joined leaving (joined body write)) in
+    joined loop (again (length loop))
+
+pub update : Width → (old address : ℕ) → (body : List ℕ) → (leaves_unless : Option ℕ) → List ℕ
+update Bits64 = wide_update true
+update Bits32 = wide_update false
+update w = narrow_update w
+
+abbrev is_free : ℕ → Bool
+is_free r = leb 4 r && ltb r 10
+
+abbrev pub atomic_load : Width → (to address : ℕ) → Code
+atomic_load w to address =
+    given (is_free to && is_free address)
+      (insns (E.sync ∷ joined (elim w [
+        | Bits8 ↦ [ E.lbu to 0 address ]
+        | Bits16 ↦ [ E.lhu to 0 address ]
+        | Bits32 ↦ E.lw to 0 address ∷ extended_word to to []
+        | Bits64 ↦ [ E.ld to 0 address ]
+      ]) [ E.sync ]))
+
+abbrev pub atomic_swap : Width → (old address new : ℕ) → Code
+atomic_swap w old address new =
+    given (is_free old && (is_free address && is_free new))
+      (insns (update w old address [ move_word part new ] none))
+
+abbrev pub atomic_add : Width → (old address amount : ℕ) → Code
+atomic_add w old address amount =
+    given (is_free old && (is_free address && is_free amount))
+      (insns (update w old address [ E.daddu part old amount ] none))
+
+-- `expected` has zeros above the width.
+abbrev pub atomic_compare : Width → (old address expected new : ℕ) → Code
+atomic_compare w old address expected new =
+    given (is_free old && (is_free address && (is_free expected && is_free new)))
+      (insns (update w old address [ move_word part new ] (Option.some expected)))
+
+abbrev pub fence : Code
+fence = insns [ E.sync ]
+
+-- ---- Linux
+
+-- Which of the three targets' numbers this target has.
+abbrev pub pick : (p64 a64 mips64 : ℕ) → ℕ
+pick _ _ mips64 = mips64
+
+-- A system call: the number goes in $2, the arguments are in $4 to $9 already, and the answer
+-- comes in $2. Linux sets $7 on a failure and gives the error as a positive number; this makes it
+-- negative, as on x86-64. It keeps none of $1, $3, $8 to $15, $24, HI and LO.
+abbrev pub system_call : (number : ℕ) → Code
+system_call number =
+    insns [ E.ori 2 0 number, E.syscall, E.beq 7 0 2, nop, E.dsubu 2 0 2 ]
+
+-- x86-64's number for each of MIPS's errors from 0 to 171, a byte each: the libraries know them
+-- by those. A number that MIPS gives no error stays as it is. EDQUOT is far above the others.
+pub error_numbers : List ℕ
+error_numbers = [
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+  16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+  32, 33, 34, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 35, 37, 47,
+  48, 49, 52, 53, 54, 55, 56, 57, 35, 57, 58, 59, 60, 61, 62, 63,
+  64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 72, 75, 76, 74, 36, 75,
+  76, 77, 78, 79, 80, 81, 82, 83, 84, 38, 40, 85, 86, 39, 87, 88,
+  89, 90, 91, 92, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111,
+  112, 113, 114, 115, 116, 117, 118, 119, 93, 94, 95, 96, 97, 98, 99, 100,
+  101, 102, 103, 104, 105, 106, 107, 117, 136, 118, 119, 120, 121, 141, 142, 108,
+  109, 110, 111, 112, 113, 114, 115, 116, 152, 153, 154, 155, 156, 157, 125, 123,
+  124, 126, 127, 128, 129, 130, 131, 132, 133, 169, 170, 171
+]
+
+-- What stands after the system calls that a program makes itself: an error's number, negative in
+-- $2, becomes x86-64's. The `bal` jumps over the table, and leaves its address in $31.
+pub answer : Code
+answer =
+    let quota = insns [ E.daddiu 2 0 (E.minus 122) ] in
+    let looks_up =
+      insns [ move_word s3 31, E.bal (length error_numbers / 4 + 1), nop ]
+      ++ bytes_list error_numbers
+      ++ insns [ E.daddu s2 s2 31, E.lbu s2 0 s2, move_word 31 s3, E.dsubu 2 0 s2 ]
+      ++ jump (size_of quota) in
+    let in_table =
+      insns [ E.sltiu s1 s2 (length error_numbers) ]
+      ++ branch_if_zero s1 (size_of looks_up + size_of quota) in
+    let translates =
+      insns [ E.dsubu s2 0 2, E.xori s1 s2 1133 ]
+      ++ branch_if_zero s1 (size_of in_table + size_of looks_up)
+      ++ in_table
+      ++ looks_up
+      ++ quota in
+    insns [ E.slt s1 2 0 ] ++ branch_if_zero s1 (size_of translates) ++ translates
+
+-- `exit_group`, with the status in $2.
+abbrev pub exit_code : Code
+exit_code = insns [ move_word 4 2, E.ori 2 0 5205, E.syscall ]
+
+-- ---- The proved compiler: there is none for this target, so `Risc` writes every command.
+
+unfoldable pub proved_command : Places → Command → Option Code
+proved_command _ _ = none
+
+-- ---- Floating point, all in MIPS III. The operands are bit patterns in $4 and $5, and the answer
+-- is a bit pattern in $2. Only even float registers are used.
+--
+-- These processors take a NaN to be quiet where the highest bit of its fraction is 0, the reverse
+-- of the others. So a NaN that an operation makes is replaced by the positive quiet one of the
+-- other targets, and no conversion to an integer relies on what the hardware gives for a NaN or a
+-- number out of range.
+
+abbrev f0 : ℕ
+f0 = 0
+
+abbrev f2 : ℕ
+f2 = 2
+
+abbrev f4 : ℕ
+f4 = 4
+
+abbrev f6 : ℕ
+f6 = 6
+
+abbrev format_of : (is_single : Bool) → ℕ
+format_of is_single = elim is_single [ true ↦ single | false ↦ double ]
+
+abbrev to_float : (is_single : Bool) (r f : ℕ) → ℕ
+to_float is_single r f = elim is_single [ true ↦ E.mtc1 r f | false ↦ E.dmtc1 r f ]
+
+-- Without the sign that `mfc1` copies above 32 bits.
+abbrev from_float : (is_single : Bool) (f : ℕ) → List ℕ
+from_float is_single f = elim is_single [
+  | true ↦ [ E.mfc1 2 f, nop, E.dsll32 2 2 0, E.dsrl32 2 2 0 ]
+  | false ↦ [ E.dmfc1 2 f, nop ]
+]
+
+abbrev quiet : (is_single : Bool) → List ℕ
+quiet is_single = elim is_single [
+  | true ↦ [ E.lui 2 0x7FC0 ]
+  | false ↦ [ E.lui 2 0x7FF8, E.dsll32 2 2 0 ]
+]
+
+abbrev float_enter : (is_single : Bool) → List ℕ
+float_enter is_single = [ to_float is_single 4 f0, to_float is_single 5 f2, nop ]
+
+-- The answer is in f0, and may be a NaN.
+pub float_leave : (is_single : Bool) → List ℕ
+float_leave is_single =
+    joined (from_float is_single f0)
+      (E.c_eq (format_of is_single) f0 f0 ∷ nop ∷ over E.bc1t (quiet is_single) [])
+
+-- 0 adds, 1 subtracts, 2 multiplies, 3 divides.
+pub float_binary : (op : ℕ) (is_single : Bool) → List ℕ
+float_binary op is_single =
+    all_stored (joined (float_enter is_single)
+      (E.float (format_of is_single) f2 f0 f0 op ∷ float_leave is_single))
+
+-- 0 equal, 1 not equal, 2 greater, 3 greater or equal, 4 less, 5 less or equal.
+pub float_compare : (op : ℕ) (is_single : Bool) → List ℕ
+float_compare op is_single =
+    let format : ℕ = format_of is_single in
+    let test : ℕ = elim (ltb op 2) [
+      | true ↦ E.c_eq format f0 f2
+      | false ↦ elim (eqb op 2) [
+          | true ↦ E.c_olt format f2 f0
+          | false ↦ elim (eqb op 3) [
+              | true ↦ E.c_ole format f2 f0
+              | false ↦ elim (eqb op 4) [
+                  | true ↦ E.c_olt format f0 f2
+                  | false ↦ E.c_ole format f0 f2
+                ]
+            ]
+        ]
+    ] in
+    let yes : ℕ = elim (eqb op 1) [ true ↦ 0 | false ↦ 1 ] in
+    all_stored (joined (float_enter is_single)
+      (test ∷ E.ori 2 0 yes ∷ over E.bc1t [ E.ori 2 0 (1 - yes) ] []))
+
+pub float_convert : (from_single to_single : Bool) → List ℕ
+float_convert true true = all_stored [ E.dsll32 2 4 0, E.dsrl32 2 2 0 ]
+float_convert false false = all_stored [ move_word 2 4 ]
+float_convert true false =
+    all_stored (E.mtc1 4 f0 ∷ nop ∷ E.cvt_d single f0 f0 ∷ float_leave false)
+float_convert false true =
+    all_stored (E.dmtc1 4 f0 ∷ nop ∷ E.cvt_s double f0 f0 ∷ float_leave true)
+
+-- A whole number of 64 bits in $4. One without a sign that has the highest bit is halved, with the
+-- lost bit kept in the lowest so that the rounding is the same, and the float doubled.
+pub float_from_integer : (has_sign to_single : Bool) → List ℕ
+float_from_integer has_sign to_single =
+    let format : ℕ = format_of to_single in
+    let convert : List ℕ = [
+      E.dmtc1 s2 f0, nop,
+      elim to_single [ true ↦ E.cvt_s long f0 f0 | false ↦ E.cvt_d long f0 f0 ] ] in
+    all_stored (move_word s2 4 ∷ elim has_sign [
+      | true ↦ joined convert (from_float to_single f0)
+      | false ↦
+          over (E.bgez 4) [ E.andi s1 4 1, E.dsrl s2 4 1, E.or s2 s2 s1 ]
+            (joined convert
+              (over (E.bgez 4) [ E.fadd format f0 f0 f0 ] (from_float to_single f0)))
+    ])
+
+-- From f0, a number without a sign, to f2: ties go up.
+abbrev half_up : (is_single : Bool) → List ℕ
+half_up is_single =
+    let format : ℕ = format_of is_single in
+    joined [
+      E.trunc_l format f2 f0,
+      elim is_single [ true ↦ E.cvt_s long f2 f2 | false ↦ E.cvt_d long f2 f2 ],
+      E.fsub format f4 f0 f2, E.fadd format f4 f4 f4 ]
+      (joined (elim is_single [
+        | true ↦ [ E.lui s1 0x3F80, E.mtc1 s1 f6 ]
+        | false ↦ [ E.lui s1 0x3FF0, E.dsll32 s1 s1 0, E.dmtc1 s1 f6 ]
+      ]) (nop ∷ E.c_ole format f6 f4 ∷ nop ∷ over E.bc1f [ E.fadd format f2 f2 f6 ] []))
+
+-- 0 the square root; 1 to 5 round to a whole number: toward zero, down, up, ties away from zero,
+-- ties to even. A number whose exponent leaves no fraction is whole already (as infinity is, and a
+-- NaN stays), and any other fits a whole number of 64 bits. The sign is put back for zeros.
+pub float_unary : (op : ℕ) (is_single : Bool) → List ℕ
+float_unary op is_single =
+    let format : ℕ = format_of is_single in
+    let back : ℕ = elim is_single [ true ↦ E.cvt_s long f2 f2 | false ↦ E.cvt_d long f2 f2 ] in
+    let exponent : List ℕ = elim is_single [
+      | true ↦ [ E.dsll32 2 4 0, E.dsrl32 2 2 0, E.dsll32 s1 4 1, E.dsrl32 s1 s1 24, E.sltiu s1 s1 150 ]
+      | false ↦ [ move_word 2 4, E.dsll s1 4 1, E.dsrl32 s1 s1 21, E.sltiu s1 s1 1075 ]
+    ] in
+    let sign : List ℕ = elim is_single [
+      | true ↦ [ E.dsrl s1 4 31, E.andi s1 s1 1, E.dsll s1 s1 31, E.or 2 2 s1 ]
+      | false ↦ [ E.dsrl32 s1 4 31, E.dsll32 s1 s1 31, E.or 2 2 s1 ]
+    ] in
+    let without_sign : List ℕ = elim is_single [
+      | true ↦ [ E.dsll32 s2 4 1, E.dsrl32 s2 s2 1 ]
+      | false ↦ [ E.dsll s2 4 1, E.dsrl s2 s2 1 ]
+    ] in
+    let rounds : List ℕ = elim (eqb op 4) [
+      | true ↦ joined without_sign (to_float is_single s2 f0 ∷ nop ∷ half_up is_single)
+      | false ↦
+          to_float is_single 4 f0 ∷ nop ∷ elim (eqb op 1) [
+            | true ↦ E.trunc_l format f2 f0
+            | false ↦ elim (eqb op 2) [
+                | true ↦ E.floor_l format f2 f0
+                | false ↦ elim (eqb op 3) [
+                    | true ↦ E.ceil_l format f2 f0
+                    | false ↦ E.round_l format f2 f0
+                  ]
+              ]
+          ] ∷ back ∷ []
+    ] in
+    all_stored (elim (eqb op 0) [
+      | true ↦ to_float is_single 4 f0 ∷ nop ∷ E.fsqrt format f0 f0 ∷ float_leave is_single
+      | false ↦
+          joined exponent
+            (over (E.beq s1 0) (joined rounds (joined (from_float is_single f2) sign)) [])
+    ])
+
+-- 2 to the power k as a double, in a float register.
+abbrev power : (k f : ℕ) (negative : Bool) → List ℕ
+power k f negative =
+    [ E.lui s1 ((1023 + k) * 16 + elim negative [ true ↦ 32768 | false ↦ 0 ]), E.dsll32 s1 s1 0,
+      E.dmtc1 s1 f, nop ]
+
+-- Toward zero; outside the range the nearest end; a NaN is 0. Everything is a double here, which
+-- holds every single. $2 takes an answer, and each test leaves with it.
+pub float_to_integer : (is_single has_sign : Bool) (bits : ℕ) → List ℕ
+float_to_integer is_single has_sign bits =
+    let enter : List ℕ = elim is_single [
+      | true ↦ [ E.mtc1 4 f0, nop, E.cvt_d single f0 f0 ]
+      | false ↦ [ E.dmtc1 4 f0, nop ]
+    ] in
+    let truncate : List ℕ = [ E.trunc_l double f0 f0, E.dmfc1 2 f0, nop ] in
+    let signed : List ℕ =
+      let least_test : List ℕ =
+        joined (power (bits - 1) f4 true)
+          (E.c_ole double f0 f4
+            ∷ joined (constant_words 2 (2 ^ 64 - 2 ^ (bits - 1))) (over E.bc1t truncate [])) in
+      let most_test : List ℕ =
+        joined (power (bits - 1) f2 false)
+          (E.c_ole double f2 f0
+            ∷ joined (constant_words 2 (2 ^ (bits - 1) - 1)) (over E.bc1t least_test [])) in
+      E.c_eq double f0 f0 ∷ E.ori 2 0 0 ∷ over E.bc1f most_test [] in
+    let unsigned : List ℕ =
+      let rest : List ℕ = elim (eqb bits 64) [
+        | false ↦ truncate
+        | true ↦
+            joined (power 63 f6 false)
+              (E.c_ole double f6 f0 ∷ E.ori s2 0 0
+                ∷ over E.bc1f [ E.fsub double f0 f0 f6, E.ori s2 0 1, E.dsll32 s2 s2 31 ]
+                    (joined truncate [ E.or 2 2 s2 ]))
+      ] in
+      let most_test : List ℕ =
+        joined (power bits f2 false)
+          (E.c_ole double f2 f0
+            ∷ joined (constant_words 2 (2 ^ bits - 1)) (over E.bc1t rest [])) in
+      E.dmtc1 0 f4 ∷ nop ∷ E.c_olt double f4 f0 ∷ E.ori 2 0 0 ∷ over E.bc1f most_test [] in
+    all_stored (joined enter (elim has_sign [ true ↦ signed | false ↦ unsigned ]))

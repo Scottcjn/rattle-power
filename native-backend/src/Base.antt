@@ -1,7 +1,7 @@
 -- Copyright 2026 Elyan Labs
 -- SPDX-License-Identifier: GPL-3.0-or-later
 --
--- What both targets share before any instruction: marks around code that a proved compiler made,
+-- What the targets share before any instruction: marks around code that a proved compiler made,
 -- and small helpers.
 --
 -- A mark is a `mention` of a runtime routine that no program has. It adds no bytes. The survey
@@ -34,7 +34,12 @@ pub words : List ℕ → Code
 words [] = nothing
 words (first ∷ rest) = given (ltb first (2 ^ 32)) (piece 4 first) ++ words rest
 
--- The unit that the sections of the file are aligned to. No Linux for either target has pages
+-- Single bytes, in order.
+pub bytes_list : List ℕ → Code
+bytes_list [] = nothing
+bytes_list (first ∷ rest) = piece 1 first ++ bytes_list rest
+
+-- The unit that the sections of the file are aligned to. No Linux for these targets has pages
 -- larger than this, so no two sections share a page.
 abbrev pub page : ℕ
 page = 65536

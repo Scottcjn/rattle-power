@@ -1,13 +1,14 @@
 -- Copyright 2026 Elyan Labs
 -- SPDX-License-Identifier: GPL-3.0-or-later
 --
--- Rattle's bootstrap backend for a second processor: 64-bit POWER (little-endian) or AArch64, by
--- which `Machine` is built in. Unproved; the README says what each module is.
+-- Rattle's bootstrap backend for a second processor: 64-bit POWER (little-endian), AArch64 or 64-bit
+-- MIPS, by which `Machine` is built in. Unproved; the README says what each module is.
 
 pub mod Numbers
 pub mod Abi
 pub mod Base
 pub mod Machine
+pub mod Order
 pub mod Risc
 pub mod Floats
 pub mod Calls
@@ -15,6 +16,7 @@ pub mod Atomics
 pub mod Runtime
 pub mod Control
 pub mod Linker
+pub mod Data
 pub mod Program
 pub mod Survey
 pub mod Stats

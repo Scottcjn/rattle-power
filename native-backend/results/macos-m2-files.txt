@@ -1,0 +1,64 @@
+Files by path on macOS: native macOS 15.6 on an Apple M2 (Darwin 24.6.0 arm64), not a virtual machine; 2026-12-19.
+Runner: macos-run.sh. name status(expected) stdout stderr-bytes runs-that-differed/runs
+
+calls 0(0) same 0 0/1
+churn 0(0) same 0 0/1
+deep 133(133) same 0 0/1
+dungeon_crawl 132(132) same 83 0/1
+files 0(0) same 0 0/1
+files_more 0(0) same 0 0/1
+generic_search_tree 0(0) same 0 0/1
+generic_threads 42(42) same 0 0/20
+hello 0(0) same 0 0/1
+hello_line 3(3) DIFF 26 1/1
+kinds 0(0) same 0 0/1
+locals 42(42) same 0 0/20
+pages 0(0) same 0 0/1
+panic_unwrap 132(132) same 54 0/1
+shared_statics 42(42) same 0 0/20
+threads 42(42) same 0 0/20
+15.6
+Darwin 24.6.0 arm64
+
+hello_line's DIFF is the pack's mistake: its expected file was empty. It printed its two lines and gave 3, as before.
+Expected outputs: the x86-64 builds of the same sources, by upstream's full compiler, run on Linux.
+The programs under the first step's names are built again with the runtime of this step (files NAME-r2.m64).
+
+The same four programs, Linux aarch64 builds, run in the Linux guest on that machine:
+files, files_more, kinds: 0, same output as on macOS.
+calls: trapped (133) at fchown, for which the Linux targets have no routine. fchown was then moved to
+entries.rt. calls without it, built again for Linux aarch64: 0, same output as on macOS.
+
+entries.rt against entries.c (readdir), both run natively:
+a folder with a file, a directory, a link, a pipe and a name of 255 bytes: 5 entries, same, same order
+/usr/bin 915, /usr/lib 30, /bin 37, /System/Library/Frameworks 276, /usr/share/man/man1 1168, / 21: same, same order
+/private/var/run 31, of them 10 sockets: same, same order
+/dev 339: same but for `fd`, of no kind to readdir and a directory here
+/dev/fd: each process has other descriptors, so it can't be compared
+fchown: worked; O_DIRECT -22, O_PATH -22
+
+Control: a wrong expected output and a wrong expected status are both reported (kinds DIFF 1/1, calls 0(3) 1/1).
+Header page and trailer of the five new files: the same as macho.py's. Uses of X18 in their disassembly: 0.
+
+sha256 of the unsigned files:
+0c91ba7d55db9bd93ea061e084dcf84ded41c7a0aec26452e85f32a7b0407e2d  full-files.m64
+6e1d74165d58375becd00afb79e7f5bfc44266c48d95b1c45d498f6812576beb  full-files_more.m64
+d48ecbad7a427eb91ac7e071a4cb340c9b61b674a5dfa52a1c7ce6000db6a385  full-calls.m64
+f35d2cf42a8ed66689904bac8f1fab86df0f0746cf74377ff04e4baec2fe3545  full-kinds.m64
+ae737206282b9b26946ba861d8ce56ab05cf35f08a519fa5572c27955e407252  full-entries.m64
+03624aca1b357122ad9be36475749eef7a445f8a4f79b47286f52135ec68f08f  deep-r2.m64
+a8adf08cb0ccf6deffd09182ff9a7ac94cb542b9a65191405c78b355975e0a1f  full-churn-r2.m64
+3798d215aefeaaf212669b4c61e1bc5ac173d06f2cc5ef695380b6b31ec07287  full-dungeon_crawl-r2.m64
+585b2fec6866debc15a9e26f1822902f0ffba2d7f48e4eddc91c93d2e65ee159  full-generic_search_tree-r2.m64
+307c6b2f159e4463a28c7c350727ae412f4f1222f0e05f2b9e5f3862eafab00f  full-generic_threads-r2.m64
+0e83d8e603f5e63a7f513f35f10dbcb492ec8a0f48d8c071a2b90b98a5606476  full-hello-r2.m64
+53a9c40ce08bd4d3b1ff27b4c87d9d1bc5e45b6682595facd33ac67a9e9cd7cb  full-locals-r2.m64
+40a3dc35f39eca9909ae60f38009e0e2db6fb17207dd1a07ac028fbb6329b275  full-pages-r2.m64
+76acec84b8815c779c09c47eb414ded8b395256e66ea1fbbe69f77fc3d27fae6  full-shared_statics-r2.m64
+033567ffd85efdd49a021b7debca83a43558eaa7b4ee12d20a7c32835a1c45f8  full-threads-r2.m64
+0f5a35255ccdae0160d53f6bfb17a5b342c0bf89341839dca0d24dd513b75eca  hello_line-r2.m64
+6c0126af51683c2feaf9bd0b678a95884a7f3e89be26dbcc8a9579007455b2e2  panic_unwrap-r2.m64
+
+The Linux targets, rpn built again: the same bytes as before
+471dd3d4796449aca005640c6f0c7a0217155332b7c927aa457fd49da38a1562  p64/full-rpn-same.p64
+c8c98218e90e0621191bffaa30ecb7883eb956033c86d48261e80a8784fa3e70  a64/full-rpn-same.a64

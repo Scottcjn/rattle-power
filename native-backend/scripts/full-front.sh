@@ -14,6 +14,7 @@ set -euo pipefail
 source "$(dirname "$(realpath "$0")")/env.sh"
 name=$1 main=$(realpath "$2"); shift 2
 out=$L/full/$name tree=$L/full/tree/rattle library=core,os,access,heap,global,alloc,std
+[ ! -e "$out" ] || [ -d "$out/src" ] || { echo "$out is something else than a program's folder" >&2; exit 1; }
 rm -rf "$out"; mkdir -p "$out/src"
 cd "$tree"; source "$L/full/crates.sh"
 words=() folders=()

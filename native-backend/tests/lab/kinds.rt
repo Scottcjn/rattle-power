@@ -1,0 +1,73 @@
+// Copyright 2026 Elyan Labs
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Clocks, sleeping, random bytes, and errors whose numbers differ between Linux and macOS.
+//! The argument names an empty directory. Nothing printed depends on the machine.
+
+#![dialect(Rust)]
+
+use std::fmt::Debug;
+use std::fs;
+use std::io;
+use std::os::linux;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+fn show<T: Debug>(what: &str, outcome: io::Result<T>) {
+    match outcome {
+        Ok(value) => println!("{what}: {value:?}"),
+        Err(error) => println!("{what}: error {:?} {:?}", error.raw_os_error(), error.kind()),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let directory = arguments[0].as_str();
+
+    let (start, date) = (Instant::now(), SystemTime::now());
+    thread::sleep(Duration::from_millis(50));
+    let (passed, later) = (start.elapsed(), SystemTime::now());
+    println!("monotonic: {} {}", passed >= Duration::from_millis(50), passed < Duration::from_secs(30));
+    let since = date.duration_since(UNIX_EPOCH).unwrap().as_secs();
+    println!("date: {} {}", since > 1_780_000_000, since < 4_000_000_000);
+    println!("later: {}", later.duration_since(date).unwrap() >= Duration::from_millis(40));
+    let mut last = Instant::now();
+    let mut steady = true;
+    for _ in 0..1000 {
+        let now = Instant::now();
+        steady = steady && now >= last;
+        last = now;
+    }
+    println!("never goes back: {steady}");
+    let mut clock = [0; 16];
+    println!("no such clock: {}", linux::clock_gettime(99, &mut clock));
+
+    // A billion nanoseconds is refused.
+    let mut wrong = [0; 16];
+    wrong[8..12].copy_from_slice(&1_000_000_000u32.to_le_bytes());
+    println!("nanosleep: {} {}", linux::nanosleep(Some(&[0; 16]), None), linux::nanosleep(Some(&wrong), None));
+
+    // 300 is more than one call of some systems gives.
+    let (mut first, mut second) = ([0u8; 300], [0u8; 300]);
+    println!("getrandom: {} {}", linux::getrandom(&mut first, 0), linux::getrandom(&mut second, 1));
+    let (mut used, mut tail) = ([false; 256], 0);
+    for byte in first.iter() {
+        used[*byte as usize] = true;
+    }
+    for byte in first[256..].iter() {
+        tail |= *byte;
+    }
+    println!("{} {} {}", used.iter().filter(|it| **it).count() > 100, tail != 0, first[..] == second[..]);
+
+    // ENOTEMPTY 39 (macOS 66), ELOOP 40 (62), ENAMETOOLONG 36 (63).
+    fs::create_dir(format!("{directory}/full"))?;
+    fs::create_dir(format!("{directory}/full/inner"))?;
+    show("not empty", fs::remove_dir(format!("{directory}/full")));
+    std::os::unix::fs::symlink("round", format!("{directory}/round"))?;
+    show("a link to itself", fs::metadata(format!("{directory}/round")));
+    show("a long name", fs::metadata(format!("{directory}/{}", "n".repeat(300))));
+    show("exists", fs::create_dir(format!("{directory}/full")));
+    show("invalid", fs::rename(format!("{directory}/full"), format!("{directory}/full/inner/in")));
+    fs::remove_file(format!("{directory}/round"))?;
+    fs::remove_dir(format!("{directory}/full/inner"))?;
+    fs::remove_dir(format!("{directory}/full"))
+}

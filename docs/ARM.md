@@ -1,11 +1,11 @@
 # Rattle on ARM (aarch64 Linux)
 
-[Home](../README.md) · [POWER](POWER.md) · **ARM**
+[Home](../README.md) · [POWER](POWER.md) · **ARM Linux** · [macOS](MACOS.md) · [MIPS](MIPS.md)
 
 Rattle programs compile to native 64-bit ARM code and run on Linux. We tested them in an ARM64 Linux virtual
-machine on an Apple M2. This port targets Linux, not macOS.
+machine on an Apple M2. This page is about Linux. [macOS has its own page](MACOS.md).
 
-- **Tested:** all 35 programs we tried gave the expected output, including all 26 of Rattle's `first_programs`.
+- **Tested:** all 47 programs we tried gave the expected output, including all 26 of Rattle's `first_programs`.
 - **The front end of Rattle's own compiler runs on ARM.** Its output matched the x86-64 version byte for byte
   on every input we tried, including its own source. It's about 40 to 70 times slower.
 - **Proved in AnTT:** the compiler for Rattle's low-level command language, and one small function against

@@ -1,0 +1,155 @@
+// Copyright 2026 Elyan Labs
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Each file call that the macOS target turns into a C function's and that neither upstream's
+//! tests/files nor files_more makes: reads at a place, the older calls with no directory, the
+//! struct of `stat` beside that of `statx`, the working directory, and the open flags. All in the
+//! directory that the argument names. Nothing printed depends on the machine or the user.
+
+#![dialect(Rust)]
+
+use std::fmt::Debug;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::linux;
+use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
+
+fn show<T: Debug>(what: &str, outcome: io::Result<T>) {
+    match outcome {
+        Ok(value) => println!("{what}: {value:?}"),
+        Err(error) => println!("{what}: error {:?}", error.raw_os_error()),
+    }
+}
+
+fn string(text: &str) -> Vec<u8> {
+    let mut bytes = text.as_bytes().to_vec();
+    bytes.push(0);
+    bytes
+}
+
+fn word(bytes: &[u8], at: usize) -> u64 {
+    let mut value = 0;
+    for index in 0..8 {
+        value |= (bytes[at + index] as u64) << (8 * index as u32);
+    }
+    value
+}
+
+/// Upstream's library reads `struct stat` only when `statx` is missing, so the two are compared here.
+fn same_status(what: &str, answer: isize, status: &[u8], path: &str, follow: bool) -> io::Result<()> {
+    let known = if follow { fs::metadata(path)? } else { fs::symlink_metadata(path)? };
+    let (links, mode_user) = (word(status, 16), word(status, 24));
+    let fields = [
+        word(status, 0) == known.dev(),
+        word(status, 8) == known.ino(),
+        links == known.nlink(),
+        mode_user & 0xffff_ffff == known.mode() as u64,
+        mode_user >> 32 == known.uid() as u64,
+        word(status, 32) & 0xffff_ffff == known.gid() as u64,
+        word(status, 48) == known.size(),
+        word(status, 56) == known.blksize(),
+        word(status, 64) == known.blocks(),
+        word(status, 88) as i64 == known.mtime(),
+        word(status, 96) as i64 == known.mtime_nsec(),
+        word(status, 104) as i64 == known.ctime(),
+        word(status, 112) as i64 == known.ctime_nsec(),
+    ];
+    println!("{what}: {answer}, links {links}, size {}, {fields:?}", known.size());
+    Ok(())
+}
+
+fn main() -> io::Result<()> {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let directory = arguments[0].as_str();
+    let (plain, other) = (format!("{directory}/plain"), format!("{directory}/other"));
+    let (c_plain, c_other) = (string(&plain), string(&other));
+
+    // Flags.
+    let mut file = OpenOptions::new().read(true).write(true).create_new(true).open(&plain)?;
+    show("create_new again", File::create_new(&plain).map(|_| ()));
+    file.write_all("0123456789".as_bytes())?;
+    let mut more = OpenOptions::new().append(true).open(&plain)?;
+    more.write_all("abcdef".as_bytes())?;
+    drop(more);
+
+    // Reads at a place.
+    show("seek", file.seek(SeekFrom::Start(3)));
+    let mut four = [0; 4];
+    show("read", file.read(&mut four));
+    println!("{four:?}");
+    show("read_exact_at", file.read_exact_at(&mut four, 12));
+    println!("{four:?}");
+    show("place after it", file.stream_position());
+    show("seek from the end", file.seek(SeekFrom::End(-2)));
+    let mut rest = String::new();
+    show("read_to_string", file.read_to_string(&mut rest));
+    println!("{rest}");
+    show("at the end", file.read(&mut four));
+    show("before the start", file.seek(SeekFrom::Current(-100)));
+    show("set_len", file.set_len(5));
+    show("sync_all", file.sync_all());
+    show("sync_data", file.sync_data());
+    show("text", fs::read_to_string(&plain));
+
+    // The older calls.
+    let descriptor = linux::open(c_plain.as_slice(), 0, 0);
+    println!("open: {}", descriptor > 2);
+    let mut status = [0xff; 144];
+    let answer = linux::fstat(descriptor as u32, &mut status);
+    same_status("fstat", answer, &status, &plain, true)?;
+    println!("close: {} {}", unsafe { linux::close(descriptor as u32) }, unsafe { linux::close(descriptor as u32) });
+    println!("link: {} {}", linux::link(c_plain.as_slice(), c_other.as_slice()), linux::link(c_plain.as_slice(), c_other.as_slice()));
+    let mut status = [0xff; 144];
+    let answer = linux::stat(c_plain.as_slice(), &mut status);
+    same_status("stat", answer, &status, &plain, true)?;
+    println!("unlink: {} {}", linux::unlink(c_other.as_slice()), linux::unlink(c_other.as_slice()));
+    println!("symlink: {}", linux::symlink(&string("plain"), c_other.as_slice()));
+    let mut status = [0xff; 144];
+    let answer = linux::lstat(c_other.as_slice(), &mut status);
+    same_status("lstat", answer, &status, &other, false)?;
+    let mut status = [0xff; 144];
+    let answer = linux::newfstatat(4294967196, c_other.as_slice(), &mut status, 0x100);
+    same_status("newfstatat, the link", answer, &status, &other, false)?;
+    let mut status = [0xff; 144];
+    let answer = linux::newfstatat(4294967196, c_other.as_slice(), &mut status, 0);
+    same_status("newfstatat, its file", answer, &status, &other, true)?;
+    let mut target = [0x2e; 8];
+    println!("readlink: {} {target:?}", linux::readlink(c_other.as_slice(), &mut target, 8));
+    show("read_link", fs::read_link(&other));
+    println!("rename: {}", linux::rename(c_other.as_slice(), &string(&format!("{directory}/third"))));
+    println!("access: {} {}", linux::access(c_plain.as_slice(), 4), linux::access(c_other.as_slice(), 0));
+    println!("chmod: {}", linux::chmod(c_plain.as_slice(), 0o640));
+    println!("{:o}", fs::metadata(&plain)?.mode());
+    show("set_permissions", fs::set_permissions(&plain, fs::Permissions::from_mode(0o600)));
+    println!("{:o}", file.metadata()?.mode());
+    let (user, group) = (fs::metadata(&plain)?.uid(), fs::metadata(&plain)?.gid());
+    println!("chown: {} {}", linux::chown(c_plain.as_slice(), user, group), linux::lchown(c_plain.as_slice(), user, group));
+    show("fchown", std::os::unix::fs::fchown(&file, Some(user), None));
+    show("fchown, changing nothing", std::os::unix::fs::fchown(&file, None, None));
+
+    // `renameat2`'s flags: not to replace, and to exchange.
+    let here = 4294967196;
+    let third = string(&format!("{directory}/third"));
+    println!("no replacing: {}", linux::renameat2(here, third.as_slice(), here, c_plain.as_slice(), 1));
+    println!("exchange: {}", linux::renameat2(here, third.as_slice(), here, c_plain.as_slice(), 2));
+    println!("now a link: {}", fs::symlink_metadata(&plain)?.file_type().is_symlink());
+    println!("remove: {} {}", linux::unlink(third.as_slice()), linux::unlink(c_plain.as_slice()));
+
+    // The working directory.
+    let start = std::env::current_dir()?;
+    println!("mkdir: {} {}", linux::mkdir(c_other.as_slice(), 0o700), linux::mkdir(c_other.as_slice(), 0o700));
+    show("set_current_dir", std::env::set_current_dir(&other));
+    println!("inside: {}", std::env::current_dir()?.ends_with(&other));
+    let mut small = [0; 2];
+    println!("getcwd in 2 bytes: {}", linux::getcwd(&mut small));
+    show("write", fs::write("here", "1"));
+    for entry in fs::read_dir(".")? {
+        let entry = entry?;
+        let (kind, status) = (entry.file_type()?, entry.metadata()?);
+        println!("{:?} {} {} {}", entry.file_name(), kind.is_file(), status.len(), status.ino() == fs::metadata("here")?.ino());
+    }
+    show("back", std::env::set_current_dir(&start));
+    println!("rmdir: {}", linux::rmdir(c_other.as_slice()));
+    show("remove_file", fs::remove_file(format!("{other}/here")));
+    println!("rmdir: {}", linux::rmdir(c_other.as_slice()));
+    Ok(())
+}

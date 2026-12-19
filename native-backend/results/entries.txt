@@ -1,0 +1,8 @@
+tests/lab/entries.rt (directory listings by upstream's std) against tests/macos/entries.c (C's readdir), run one after the other
+on the same machine on the same directories, 2026-12-19: one with a file, a folder, a link, a pipe and a name of 255 bytes, one
+with 900 files, and system folders. The numbers, kinds, names and order have to be the same.
+
+p64     under emulation, qemu-ppc64le     two folders, /dev, /usr/lib                                 1,373 lines, same
+a64     Linux guest on an M2              two folders, /dev, /usr/lib                                 1,199 lines, same
+mips64  under emulation, qemu-mips64el    two folders, /dev, /usr/lib                                 1,373 lines, same
+m64     natively, macOS 15.6 on an M2     four folders, /usr/lib, /Applications, /usr/bin            2,770 lines, same

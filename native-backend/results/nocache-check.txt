@@ -1,0 +1,11 @@
+2026-12-19, `antt check -j 2 --no-cache --step-limit 400000000000 --memory-limit 256GiB src` in each target's project, as
+scripts/setup.sh made it from the sources that the programs of four-targets.txt were built from:
+
+p64 rc=0 22 module(s), 502 declaration(s) admitted, 0 not, with 404 module(s) of its dependencies (404 elaborated)
+a64 rc=0 22 module(s), 494 declaration(s) admitted, 0 not, with 384 module(s) of its dependencies (384 elaborated)
+mips64 rc=0 23 module(s), 607 declaration(s) admitted, 0 not, with 373 module(s) of its dependencies (373 elaborated)
+m64 rc=0 24 module(s), 596 declaration(s) admitted, 0 not, with 384 module(s) of its dependencies (384 elaborated)
+
+Nothing came from the cache, and no file had a rejection or a hole. Native code (nat, char, string) was enabled and is
+trusted. "Admitted" means well-typed. The only theorems in these projects are Sound.antt's, about p64's and a64's use of the
+lab's proved word compilers; m64 uses a64's, and mips64's says only that it uses none.

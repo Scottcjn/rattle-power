@@ -13,7 +13,7 @@
 --
 -- A routine is called like a function: arguments in the argument registers, the answer in the
 -- result register, and it returns through the link register. Linux takes a call's arguments in
--- those same registers on both targets.
+-- those same registers on every target.
 --
 -- Left out, against upstream's: the clock's fast path, the advice about huge pages, the cache
 -- of thread stacks, and every system call that `Numbers` doesn't list. A function that names one
@@ -28,20 +28,23 @@ from Rattle.object.specs.Types.Contents use Contents
 from Rattle.object.types use
     IgnoreAction, MapPages, Overflow, Panic, RemapPages, Settings, Spawn, Start, SystemCall,
     UnmapPages, Wait, Wake, contents-Contents as Kinds, symbol-Runtime as Runtime, symbol-Symbol as Symbol
-from Rattle.runtime.specs.Object use ignore_action, routine_for
+from Rattle.runtime.specs.Object use routine_for
+from RattleLemmas.Widths use w64
 from RattleLanguage.Options use all, any, bind, only_if
 from RattleLemmas.Text use codes
 from RattleLinux.SystemCalls use Entry, allowed
-from RattleMini.Code use Code, bytes_of, is_valid, nothing, size_of, ◌++◌
+from RattleMini.Code use Code, bytes_of, is_valid, nothing, piece, size_of, ◌++◌
 from RattleMini.Item use Item, Places, routine_item, static_item
 from RattleMini.Words use
     Command, Word, add, address_of, and, below, binary, choose, divide, is_below, is_equal, is_less,
     load, number, or, remainder, shift_left, shift_right, skip, store, subtract, xor, zero_extend, ◌⨾◌
 from RattleNative.Abi use
-    Field, Flag, clone_flags, open_flags, same_place, stack_map_flags, stat_bytes, stat_fields
-from RattleNative.Base use page
+    Field, Flag, clone_flags, map_flags, mips_map_flags, mips_stack_map_flags, open_flags, same_place,
+    stack_map_flags, stat_bytes, stat_fields
+from RattleNative.Base use bytes_list, page
 from RattleNative.Calls use go_to
 use RattleNative.Machine as M
+from RattleNative.Order use to_bytes
 from RattleNative.Numbers use
     Source, find, find_old, fixed, fstat_id, newfstatat_id, old, olds, openat_id, report_id, rows
 from RattleNative.Risc use
@@ -64,6 +67,10 @@ definition symbol contents = record {
   declaration = record { symbol = symbol; name = []; interface = [] };
   contents = contents;
 }
+
+-- The size of Linux's set of signals.
+abbrev pub signal_bytes : ℕ
+signal_bytes = M.pick 8 8 16
 
 abbrev pub as_code : Code → Contents
 as_code code = Kinds.Code (record { bytes = bytes_of code; relocations = [] })
@@ -108,7 +115,7 @@ narrowed (index ∷ rest) narrow =
     ++ narrowed rest (narrow / 2)
 
 pub call_code : (call narrow : ℕ) → Code
-call_code call narrow = narrowed [ 0, 1, 2, 3, 4, 5 ] narrow ++ M.system_call call ++ M.return
+call_code call narrow = narrowed [ 0, 1, 2, 3, 4, 5 ] narrow ++ M.system_call call ++ M.answer ++ M.return
 
 -- ---- Calls whose arguments aren't the same on every target. `Abi` has the tables.
 
@@ -123,7 +130,7 @@ moves_flags (it ∷ rest) =
     ++ M.binary_op shift_right free
     ++ M.constant (free + 1) 1
     ++ M.binary_op and free
-    ++ M.constant (free + 1) (M.pick it.p64 it.a64)
+    ++ M.constant (free + 1) (M.pick it.p64 it.a64 it.mips64)
     ++ M.binary_op shift_left free
     ++ M.move (free + 1) (arg 5)
     ++ M.binary_op or free
@@ -134,17 +141,26 @@ pub flag_mask : List Flag → ℕ
 flag_mask [] = 0
 flag_mask (it ∷ rest) = 2 ^ it.x86 + flag_mask rest
 
+-- Those that this target has in another place.
+pub moving : List Flag → List Flag
+moving [] = []
+moving (it ∷ rest) = elim (eqb it.x86 (M.pick it.p64 it.a64 it.mips64)) [
+  | true ↦ moving rest
+  | false ↦ it ∷ moving rest
+]
+
 pub open_code : (call narrow : ℕ) → Code
 open_code call narrow =
     narrowed [ 0, 1, 2, 3, 4, 5 ] narrow
     ++ M.move (arg 4) (arg 2)
     ++ M.move free (arg 2)
-    ++ M.constant (free + 1) (2 ^ 32 - 1 - flag_mask open_flags)
+    ++ M.constant (free + 1) (2 ^ 32 - 1 - flag_mask (moving open_flags))
     ++ M.binary_op and free
     ++ M.move (arg 5) free
-    ++ moves_flags open_flags
+    ++ moves_flags (moving open_flags)
     ++ M.move (arg 2) (arg 5)
     ++ M.system_call call
+    ++ M.answer
     ++ M.return
 
 abbrev pub width_of : (bytes : ℕ) → Width
@@ -157,7 +173,8 @@ width_of bytes = elim (eqb bytes 4) [ true ↦ Bits32 | false ↦ Bits64 ]
 pub same_layout : List Field → Bool
 same_layout [] = true
 same_layout (it ∷ rest) =
-    same_place it.x86_at it.x86_size (M.pick it.p64_at it.a64_at) (M.pick it.p64_size it.a64_size)
+    same_place it.x86_at it.x86_size (M.pick it.p64_at it.a64_at it.mips64_at)
+      (M.pick it.p64_size it.a64_size it.mips64_size)
     && same_layout rest
 
 pub zero_words : (base count : ℕ) → Code
@@ -167,7 +184,8 @@ zero_words base (suc index) = zero_words base index ++ M.store_at Bits64 free ba
 pub scatters : List Field → (to from : ℕ) → Code
 scatters [] _ _ = nothing
 scatters (it ∷ rest) to from =
-    M.load_at (width_of (M.pick it.p64_size it.a64_size)) free from (M.pick it.p64_at it.a64_at)
+    M.load_at (width_of (M.pick it.p64_size it.a64_size it.mips64_size)) free from
+      (M.pick it.p64_at it.a64_at it.mips64_at)
     ++ M.store_at (width_of it.x86_size) free to it.x86_at
     ++ scatters rest to from
 
@@ -196,6 +214,7 @@ status_code call narrow pointer =
           ++ fix
           ++ M.add_small top top status_frame
           ++ M.to_stack top
+          ++ M.answer
           ++ M.return
     ]
 
@@ -206,7 +225,7 @@ report_code =
     M.move (arg 2) (arg 1)
     ++ M.move (arg 1) (arg 0)
     ++ M.constant (arg 0) 2
-    ++ M.system_call (M.pick 4 64)
+    ++ M.system_call (M.pick 4 64 5001)
     ++ M.return
 
 -- (size) → the address of new pages, or 0. As upstream's `MapCode`, without the advice about huge
@@ -217,15 +236,15 @@ map_code =
     ++ or_if_zero (arg 1) 1
     ++ M.constant (arg 0) 0
     ++ M.constant (arg 2) 3  -- read and write
-    ++ M.constant (arg 3) 0x22  -- private, and no file
+    ++ M.constant (arg 3) (M.pick map_flags map_flags mips_map_flags)  -- private, and no file
     ++ M.constant (arg 4) (2 ^ 64 - 1)
     ++ M.constant (arg 5) 0
-    ++ M.system_call (M.pick 90 222)
+    ++ M.system_call (M.pick 90 222 5009)
     ++ zero_if_error
     ++ M.return
 
 abbrev pub futex : Code
-futex = M.system_call (M.pick 221 98)
+futex = M.system_call (M.pick 221 98 5194)
 
 -- (address, count): wakes at most that many waiters. Upstream's `WakeCode`.
 pub wake_code : Code
@@ -253,7 +272,7 @@ wait_code =
       ++ M.constant (free + 1) 1_000_000_000
       ++ M.binary_op op free
       ++ M.store_at Bits64 free top offset in
-    let yield = M.system_call (M.pick 158 124) ++ M.return in
+    let yield = M.system_call (M.pick 158 124 5023) ++ M.return in
     let timed =
       M.stack_to top
       ++ M.sub_small top top 32
@@ -292,7 +311,7 @@ wait_code =
 pub fills_pointers : (bytes : ℕ) → Code
 fills_pointers bytes =
     M.image_address to_r page
-    ++ M.constant count_r bytes
+    ++ M.late_constant count_r bytes
     ++ while_left 24
         (M.load_at Bits64 (reg 4) to_r 0
           ++ M.load_at Bits64 a to_r 16
@@ -416,7 +435,7 @@ mod _ (places : Places) where
         ++ M.move (w + 1) (arg 0)
         ++ M.binary_op subtract w
         ++ M.move (arg 1) w
-        ++ M.system_call (M.pick 91 215) in
+        ++ M.system_call (M.pick 91 215 5011) in
       M.move free (arg 0)
       ++ M.move (free + 1) (arg 1)
       ++ M.binary_op add free
@@ -449,7 +468,7 @@ mod _ (places : Places) where
   remap_code =
       let call =
         M.constant (arg 3) 1  -- it may move
-        ++ M.system_call (M.pick 163 216)
+        ++ M.system_call (M.pick 163 216 5024)
         ++ zero_if_error
         ++ M.return in
       let grows =
@@ -525,16 +544,16 @@ mod _ (places : Places) where
         ++ M.move free (arg 2)
         ++ M.binary_op subtract free  -- the reserve and the stack, in whole pages
         ++ M.store_at Bits64 free top 32
-        ++ M.constant (free + 1) locals_room
+        ++ M.late_constant (free + 1) locals_room
         ++ M.binary_op add free
         ++ M.store_at Bits64 free top 24  -- the region's size
         ++ M.move (arg 1) free
         ++ M.constant (arg 0) 0
         ++ M.constant (arg 2) 3  -- read and write
-        ++ M.constant (arg 3) stack_map_flags
+        ++ M.constant (arg 3) (M.pick stack_map_flags stack_map_flags mips_stack_map_flags)
         ++ M.constant (arg 4) (2 ^ 64 - 1)
         ++ M.constant (arg 5) 0
-        ++ M.system_call (M.pick 90 222)
+        ++ M.system_call (M.pick 90 222 5009)
         ++ M.stack_to top
         ++ is_negative in
       let word = λ (offset : ℕ). M.load_at Bits64 free top offset ++ M.store_at Bits64 free (arg 1) offset in
@@ -553,7 +572,7 @@ mod _ (places : Places) where
         ++ M.constant (arg 2) 0
         ++ M.constant (arg 3) 0
         ++ M.constant (arg 4) 0
-        ++ M.system_call (M.pick 120 220) in
+        ++ M.system_call (M.pick 120 220 5055) in
       let started = leave ++ M.constant M.result 1 ++ M.return in
       let child =
         M.stack_to top
@@ -565,7 +584,7 @@ mod _ (places : Places) where
         ++ M.add_small free free 48
         ++ M.move (free + 1) M.image
         ++ M.binary_op subtract free
-        ++ M.constant (free + 1) locals_start
+        ++ M.late_constant (free + 1) locals_start
         ++ M.binary_op subtract free
         ++ M.move M.thread free
         ++ M.constant M.frame 0
@@ -577,15 +596,15 @@ mod _ (places : Places) where
         ++ M.stack_to top
         ++ M.load_at Bits64 (arg 0) top 16
         ++ M.load_at Bits64 (arg 1) top 24
-        ++ M.system_call (M.pick 91 215)
+        ++ M.system_call (M.pick 91 215 5011)
         ++ M.constant (arg 0) 0
-        ++ M.system_call (M.pick 1 93)
+        ++ M.system_call (M.pick 1 93 5058)
         ++ M.illegal in
       let unmaps =
         M.stack_to top
         ++ M.load_at Bits64 (arg 0) top 16
         ++ M.load_at Bits64 (arg 1) top 24
-        ++ M.system_call (M.pick 91 215) in
+        ++ M.system_call (M.pick 91 215 5011) in
       let refused = leave ++ M.constant M.result 0 ++ M.return in
       let after_clone =
         M.stack_to top
@@ -689,7 +708,7 @@ mod _ (places : Places) where
   -- the usual size if that is more; `ceiling` becomes what a new thread gets.
   pub picks_sizes : (stack_size : ℕ) → Code
   picks_sizes stack_size =
-      linux (M.pick 116 179) [ below memory_room ]
+      linux (M.pick 116 179 5097) [ below memory_room ]
       ++ run (
         set usual (number (min stack_size max_stack))
         ⨾ set ceiling
@@ -699,7 +718,7 @@ mod _ (places : Places) where
                   (load Bits64 (below (memory_room - 64))))
                 (var usual))
               (number max_stack)))
-      ++ linux (M.pick 325 261) [ number 0, number 3, number 0, below limit_room ]
+      ++ linux (M.pick 325 261 5297) [ number 0, number 3, number 0, below limit_room ]
       ++ run (
         set size
             (choose (binary is_less (var answer) (number 0)) (var usual)
@@ -710,7 +729,7 @@ mod _ (places : Places) where
   -- Upstream's `ClaimsStack`. Linux grows the first stack only as it is used. A call that reads
   -- eight bytes at an address fails one way if they can't be read and another way if they can,
   -- and reading them makes Linux grow the stack that far if it will: `rt_sigprocmask` with a
-  -- request that doesn't exist. If it won't, half the size is tried, and so on.
+  -- request that doesn't exist (the three that do are 0 to 2, and 1 to 3 on MIPS). If it won't, half the size is tried, and so on.
   pub claims_stack : Code
   claims_stack =
       let overflow = go_to places (routine_item Overflow) in
@@ -724,7 +743,8 @@ mod _ (places : Places) where
           ++ low
           ++ M.branch_if_zero a (size_of overflow)
           ++ overflow
-          ++ linux (M.pick 174 135) [ number 3, var lowest, number 0, number 8 ]
+          ++ linux (M.pick 174 135 5014)
+              [ number (M.pick 3 3 0), var lowest, number 0, number signal_bytes ]
           ++ run (
             set claimed (binary is_equal (var answer) (number (2 ^ 64 - 22)))
             ⨾ set size
@@ -762,7 +782,7 @@ mod _ (places : Places) where
   pub start_code : (start main pointer_bytes stack_size : ℕ) → Code
   start_code start main pointer_bytes stack_size =
       M.here a
-      ++ M.constant b (start + M.here_bias)
+      ++ M.late_constant b (start + M.here_bias)
       ++ M.binary_op subtract a
       ++ M.move M.image a
       ++ M.constant M.thread 0
@@ -779,8 +799,8 @@ mod _ (places : Places) where
       ++ claims_stack
       ++ records_settings
       ++ fills_pointers pointer_bytes
-      ++ linux (M.pick 173 134)
-          [ number 13, address_of (routine_item IgnoreAction), number 0, number 8 ]
+      ++ linux (M.pick 173 134 5013)
+          [ number 13, address_of (routine_item IgnoreAction), number 0, number signal_bytes ]
       ++ into places (plus (var lowest) (4096 + reserve)) 0
       ++ M.move M.limit a
       ++ into places (var entry) 0
@@ -790,6 +810,13 @@ mod _ (places : Places) where
       ++ M.call_through M.callee_register
       ++ M.exit_code
       ++ M.illegal
+
+-- `struct sigaction` with the handler 1, which is SIG_IGN: 32 bytes, in which the handler is the
+-- first word, and on MIPS the second, after the flags.
+pub ignoring : Code
+ignoring =
+    let before = M.pick 0 0 8 in
+    piece before 0 ++ bytes_list (to_bytes w64 1) ++ piece (24 - before) 0
 
 abbrev pub defines : List Definition → Symbol → Bool
 defines definitions symbol = any (λ it. eqb (key_of (symbol_of it)) (key_of symbol)) definitions
@@ -850,7 +877,7 @@ calls_among (it ∷ rest) =
     let call = routine_for it in
     let id = item_id [ call.0 ] in
     elim (find id rows) [
-      | row ∷ _ ↦ (SystemCall id, code_for id (M.pick row.p64 row.a64) call.2) ∷ calls_among rest
+      | row ∷ _ ↦ (SystemCall id, code_for id (M.pick row.p64 row.a64 row.mips64) call.2) ∷ calls_among rest
       | [] ↦ elim (find_old id olds) [
           | [] ↦ calls_among rest
           | it ∷ _ ↦
@@ -861,7 +888,7 @@ calls_among (it ∷ rest) =
                     ( SystemCall id
                     , narrowed [ 0, 1, 2, 3, 4, 5 ] call.2
                       ++ moved it.sources (count it.sources)
-                      ++ code_for newer (M.pick row.p64 row.a64) 0 )
+                      ++ code_for newer (M.pick row.p64 row.a64 row.mips64) 0 )
                     ∷ calls_among rest
               ]
         ]
@@ -897,7 +924,7 @@ runtime_definitions known pointer_bytes locals_start locals_size main stack_size
       let definitions =
         definition bounds_symbol (Kinds.Zeroed 48 8)
         ∷ definition (Symbol.Runtime Settings) (Kinds.Zeroed (128 + table_space) 8)
-        ∷ definition (Symbol.Runtime IgnoreAction) (Kinds.Code ignore_action)
+        ∷ definition (Symbol.Runtime IgnoreAction) (as_code ignoring)
         ∷ defined all_routines in
       only_if (all (λ (it : Runtime × Code). is_valid it.1) all_routines && are_distinct definitions)
         definitions
