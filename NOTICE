@@ -1,0 +1,9 @@
+Rattle on POWER and ARM
+Copyright 2026 Elyan Labs
+
+This work builds on Rattle and AnTT (https://github.com/anthropics/rattle, commit
+3237c1496bb7566637d2bacf51c67d8c984d4e56), Copyright 2026 Anthropic PBC, Apache License 2.0.
+Rattle's own notice is in LICENSES/RATTLE-NOTICE.txt and its licence in LICENSES/Apache-2.0.txt.
+This is an independent project. It is not made, reviewed or endorsed by Anthropic.
+
+Which file is under which licence is in LICENSING.md.

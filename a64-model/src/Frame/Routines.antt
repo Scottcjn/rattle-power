@@ -1,0 +1,85 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- A64 forms of two routines of upstream's runtime, and a sketch of a third.
+--
+-- Upstream's `Overflow` is one x86 breakpoint instruction and its `Panic` one undefined instruction; a
+-- function's opening branches to `Overflow` when its frame does not fit above the stack limit. Upstream's
+-- proof never runs either: being at the routine's entry is the end of the run. Here they are BRK #0 (Linux
+-- sends SIGTRAP) and the word 0, which is permanently undefined (Linux sends SIGILL). The model decodes
+-- neither, so its run stops there (`stops`); it does not tell the two signals apart.
+--
+-- `start` is a SKETCH of upstream's `Start` for the slice's convention, and NOTHING IS PROVED OF IT: the
+-- model has no meaning for a supervisor call. It asks Linux for a region of memory below 2^47 (upstream's
+-- proofs take every address to be below 2^47, as on x86-64; Linux for A64 with 48-bit addresses maps from
+-- 2^47 up unless asked otherwise, and puts the first stack there), makes its top 4096
+-- bytes the thread's block (X28), X25 (upstream's stack pointer) the address below that, X26 (the limit) the
+-- region's start plus upstream's reserve of 4112 bytes, X29 zero, calls the function `quads` words after
+-- its ADR with `calling 0`, and exits with the result word as the status. The processor's own stack
+-- pointer is left where Linux put it. It does none of the rest of upstream's `Start` (arguments,
+-- environment, the stack's size from the limits, the settings).
+from A64.Compile use enc_bin, enc_movz
+from A64.Decode use bit, decode, dispatch, field
+from A64.Exec use exec_word, step, stuck
+from A64.Expr use add
+from A64.Frame.Rest use calling, enc_adr
+from A64.State use State, word_at
+from A64.Up.Code use enc_addi, enc_b, enc_cbz, enc_subi
+from Prim.Native.Nat use ℕ
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none
+from std.Path use refl, ◌≡◌
+
+-- BRK #0
+unfoldable pub overflow_routine : List ℕ
+overflow_routine = [ 0xd4200000 ]
+
+-- the permanently undefined word
+unfoldable pub panic_routine : List ℕ
+panic_routine = [ 0 ]
+
+-- neither word is an instruction of the model
+no_breakpoint : decode 0xd4200000 ≡ none
+unfolding decode dispatch field bit
+no_breakpoint = refl
+
+no_zero : decode 0 ≡ none
+unfolding decode dispatch field bit
+no_zero = refl
+
+-- THEOREM. The model's run stops at either routine's word.
+pub stops :
+    (s : State) → (word_at s.code s.pc ≡ 0xd4200000) ⊎ (word_at s.code s.pc ≡ 0) → step s ≡ stuck
+unfolding step exec_word
+stops s (inl is) = rw is (rw no_breakpoint refl)
+stops s (inr is) = rw is (rw no_zero refl)
+
+-- `region`: the size of the region, in units of 65536 bytes (below 65536). `quads`: the words from the ADR
+-- to the function. `to_panic`: the words from the B to the panic routine.
+unfoldable pub start : (region quads to_panic : ℕ) → List ℕ
+start region quads to_panic =
+    [
+      enc_movz 0 16 2,  -- asks for the address 2^36: without one, Linux for A64 gives addresses from 2^47 up
+      enc_movz 1 region 1,
+      enc_movz 2 3 0,
+      enc_movz 3 34 0,
+      0x92800004,  -- MOVN X4, #0: no file
+      enc_movz 5 0 0,
+      enc_movz 8 222 0,
+      0xd4000001,  -- SVC #0: mmap(2^36, region * 65536, read + write, private + anonymous, -1, 0)
+      0xd36ffc09,  -- LSR X9, X0, #47: not zero if Linux gave an error, or an address that is not below 2^47
+      enc_cbz 9 2,
+      enc_b to_panic,
+      enc_addi 26 0 2056,
+      enc_addi 26 26 2056,
+      enc_movz 9 region 1,
+      enc_bin add 25 0 9,
+      enc_subi 28 25 2048,
+      enc_subi 28 28 2048,
+      enc_addi 25 28 0,
+      enc_movz 29 0 0,
+      enc_adr 0 quads,
+    ]
+    ++ calling 0
+    ++ [ enc_movz 8 94 0, 0xd4000001 ]  -- exit_group(result)

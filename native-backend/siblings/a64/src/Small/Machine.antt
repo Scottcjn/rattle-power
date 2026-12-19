@@ -1,0 +1,172 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- What the instructions do to one thread's view of the machine.
+from A64.Small.Instructions use
+    Add, AddImm, Alu, AluOp, And, Call, Compare, Divide, Eor, Extend, Half, Instruction, Jump,
+    JumpIf, JumpIfNonzero, JumpIfZero, LeadingZeros, Load, LowBit, Movk, Movz, Mul, MulHigh, MulSub,
+    Orr, Q0, Q1, Q2, Q3, Quarter, Return, Reverse, Set, ShiftLeft, ShiftRight, ShiftRightSigned,
+    SignExtend, Store, Sub, SubImm, Svc, Width, byte_count
+from A64.State use allowed, load, stored
+from A64.Word use asr, clz, rbit
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub wrap : ℕ → ℕ
+wrap n = n % 2 ^ 64
+
+-- X0 .. X30 at 0 .. 30, the stack pointer at 31; memory's bytes
+pub record Core : Type 0 where
+  pub register : ℕ → ℕ
+  pub bytes : (address : ℕ) → ℕ
+  pub negative : Bool
+  pub zero : Bool
+  pub carry : Bool
+  pub overflow : Bool
+  pub may_read : (address : ℕ) → Bool
+  pub may_write : (address : ℕ) → Bool
+
+abbrev pub set_register : ℕ → ℕ → Core → Core
+set_register r v s = record s { register = λ k. cond (eqb k r) v (s.register k) }
+
+abbrev pub set_bytes : (count address word : ℕ) → Core → Core
+set_bytes count address word s = record s { bytes = stored count address word s.bytes }
+
+pub record Range : Type 0 where
+  pub start : ℕ
+  pub size : ℕ
+
+pub data Access : Type 0 where
+  reads writes : Range → Access
+
+abbrev pub range : ℕ → ℕ → Range
+range a n = record { start = a; size = n }
+
+abbrev pub place : Quarter → ℕ
+place Q0 = 0
+place Q1 = 16
+place Q2 = 32
+place Q3 = 48
+
+abbrev pub apply : AluOp → ℕ → ℕ → ℕ
+apply Add a b = wrap (a + b)
+apply Sub a b = wrap (a + (2 ^ 64 - b))
+apply And a b = bit_and a b
+apply Orr a b = bit_or a b
+apply Eor a b = bit_xor a b
+
+-- the address of a load or store
+abbrev pub effective : Width → (base index : ℕ) → Core → ℕ
+effective w base index s = wrap (s.register base + index * byte_count w)
+
+-- where a branch field of n bits leads, from an instruction that ends at `next`
+abbrev pub displace : (n next field : ℕ) → ℕ
+displace n next field =
+    wrap (next - 4 + cond (ltb field (2 ^ (n - 1))) (field * 4) (2 ^ 64 - (2 ^ n - field) * 4))
+
+-- a as a signed number is less than b
+abbrev pub signed_less : ℕ → ℕ → Bool
+signed_less a b = ltb ((a + 2 ^ 63) % 2 ^ 64) ((b + 2 ^ 63) % 2 ^ 64)
+
+abbrev pub differ : Bool → Bool → Bool
+differ x y = cond x (not y) y
+
+-- The flags after comparing a with b: negative is the sign of a - b, zero says a = b, carry says b ≤ a,
+-- and overflow is such that negative ≠ overflow exactly when a is less than b as signed numbers.
+abbrev pub compared : (a b : ℕ) → Core → Core
+compared a b s = record s {
+  negative = ltb 9223372036854775807 (wrap (a + (2 ^ 64 - b)));
+  zero = eqb a b;
+  carry = not (ltb a b);
+  overflow = differ (ltb 9223372036854775807 (wrap (a + (2 ^ 64 - b)))) (signed_less a b);
+}
+
+-- condition code c against the flags: 0 equal, 1 not equal, 2 carry set, 3 clear, 4 negative, 5 not,
+-- 6 overflow, 7 not, 8 above, 9 not, 10 signed at least, 11 less, 12 greater, 13 at most, 14 and 15 always
+abbrev pub condition_holds : ℕ → Core → Bool
+condition_holds c s = cond (ltb 13 c) true (
+    differ (eqb (c % 2) 1) (
+      cond (eqb (c / 2) 0) s.zero (
+        cond (eqb (c / 2) 1) s.carry (
+          cond (eqb (c / 2) 2) s.negative (
+            cond (eqb (c / 2) 3) s.overflow (
+              cond (eqb (c / 2) 4) (s.carry && not s.zero) (
+                cond (eqb (c / 2) 5) (not (differ s.negative s.overflow))
+                  (not (differ s.negative s.overflow) && not s.zero))))))))
+
+-- the state after the instruction, which ends at address `next`
+abbrev pub execute : Instruction → (next : ℕ) → Core → Core
+execute (Movz r imm q) next s = set_register r (imm * 2 ^ place q) s
+execute (Movk r imm q) next s =
+    set_register r
+      (s.register r % 2 ^ place q
+        + imm * 2 ^ place q
+        + s.register r / 2 ^ (place q + 16) * 2 ^ (place q + 16))
+      s
+execute (Alu o rd rn rm) next s = set_register rd (apply o (s.register rn) (s.register rm)) s
+execute (Mul rd rn rm) next s = set_register rd (wrap (s.register rn * s.register rm)) s
+execute (AddImm rd rn imm) next s = set_register rd (wrap (s.register rn + imm)) s
+execute (SubImm rd rn imm) next s = set_register rd (wrap (s.register rn + (2 ^ 64 - imm))) s
+execute (Load w rt base index) next s =
+    set_register rt (load (byte_count w) (effective w base index s) s.bytes) s
+execute (Store w rt base index) next s =
+    set_bytes (byte_count w) (effective w base index s) (s.register rt) s
+execute (Call field) next s = set_register 30 next s
+execute (Compare rn rm) next s = compared (s.register rn) (s.register rm) s
+execute (Divide rd rn rm) next s =
+    set_register rd (cond (eqb (s.register rm) 0) 0 (s.register rn / s.register rm)) s
+execute (ShiftLeft rd rn rm) next s =
+    set_register rd (wrap (s.register rn * 2 ^ (s.register rm % 64))) s
+execute (ShiftRight rd rn rm) next s = set_register rd (s.register rn / 2 ^ (s.register rm % 64)) s
+execute (ShiftRightSigned rd rn rm) next s =
+    set_register rd (asr 64 (s.register rn) (s.register rm % 64)) s
+execute (Reverse rd rn) next s = set_register rd (rbit 64 (s.register rn)) s
+execute (LeadingZeros rd rn) next s = set_register rd (clz 64 (s.register rn)) s
+execute (MulHigh rd rn rm) next s = set_register rd (s.register rn * s.register rm / 2 ^ 64) s
+execute (MulSub rd rn rm ra) next s =
+    set_register rd (wrap (s.register ra + (2 ^ 64 - wrap (s.register rn * s.register rm)))) s
+execute (LowBit rd rn) next s = set_register rd (s.register rn % 2) s
+execute (Half rd rn) next s = set_register rd (s.register rn / 2) s
+execute (Extend w rd rn) next s = set_register rd (s.register rn % 2 ^ (8 * byte_count w)) s
+execute (SignExtend w rd rn) next s =
+    set_register rd
+      (s.register rn % 2 ^ (8 * byte_count w)
+        + cond (eqb (s.register rn % 2 ^ (8 * byte_count w) / 2 ^ (8 * byte_count w - 1)) 1)
+            (2 ^ 64 - 2 ^ (8 * byte_count w)) 0)
+      s
+execute (Set rd condition) next s = set_register rd (cond (condition_holds condition s) 0 1) s
+execute _ next s = s
+
+-- the address of the instruction that runs next
+abbrev pub destination : Instruction → (next : ℕ) → Core → ℕ
+destination (Jump field) next s = displace 26 next field
+destination (Call field) next s = displace 26 next field
+destination (JumpIfZero rt field) next s =
+    cond (eqb (s.register rt) 0) (displace 19 next field) next
+destination (JumpIfNonzero rt field) next s =
+    cond (eqb (s.register rt) 0) next (displace 19 next field)
+destination (JumpIf c field) next s = cond (condition_holds c s) (displace 19 next field) next
+destination Return next s = s.register 30
+destination _ next s = next
+
+-- the bytes of memory that the instruction reads or writes
+abbrev pub access_of : Instruction → Core → Option Access
+access_of (Load w rt base index) s = some (reads (range (effective w base index s) (byte_count w)))
+access_of (Store w rt base index) s =
+    some (writes (range (effective w base index s) (byte_count w)))
+access_of _ s = none
+
+-- The instruction completes in user mode: it is no supervisor call, and what it reads or writes it may.
+abbrev pub can_execute : Instruction → Core → Bool
+can_execute Svc s = false
+can_execute (Load w rt base index) s = allowed s.may_read (effective w base index s) (byte_count w)
+can_execute (Store w rt base index) s =
+    allowed s.may_write (effective w base index s) (byte_count w)
+can_execute _ s = true
+
+abbrev pub CanExecute : Instruction → (next : ℕ) → Core → Type 0
+CanExecute i next s = can_execute i s ≡ true

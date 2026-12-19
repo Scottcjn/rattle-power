@@ -1,0 +1,8 @@
+// Copyright 2026 Elyan Labs
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Lab-written: an index past the end of an array. The reference front end (reference/RULES.md) leaves it undefined; it does not panic.
+#![dialect(Rust)]
+
+fn pick(at: usize) -> u8 { let a = [1u8, 2]; a[at] }
+
+fn main() -> u8 { pick(7) }

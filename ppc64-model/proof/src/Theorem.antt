@@ -1,0 +1,160 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The statements.
+
+from PPC64.Decode use has_oe, one_operand
+from PPC64.Insn use Insn
+from PPC64.Machine use done, run, steps
+from PPC64.Core use Core, Profile, Rights, advance, set_gpr
+from PPC64Compiler.Compile use code, compile, count, instructions, load_constant, move, operate
+from PPC64Compiler.Encode use encode
+from PPC64Compiler.Expr use Bin, BinOp, BitAnd, BitOr, BitXor, Const, Expr, Minus, Plus, Times, Var, eval, height, size
+from PPC64Compiler.Valid use valid
+from PPC64Proof.Code use code_ran, step_move
+from PPC64Proof.Decoding use encode_decodes
+from PPC64Proof.Loaded use HasCode, Lies, Text
+from PPC64Proof.Runs use Ran, Straight, all_valid, go, len, stop, straight_append, straight_runs, straight_steps
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from native.List use length, lengths
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Path use refl, sym, ◌≡◌
+
+all_valid-append : (xs ys : List Insn)
+    → all_valid xs ≡ true → all_valid ys ≡ true → all_valid (xs ++ ys) ≡ true
+all_valid-append [] ys a b = b
+all_valid-append (x ∷ xs) ys a b = grind (all_valid-append xs ys grind b)
+
+operate_valid : (op : BinOp) (r : ℕ) → r < 31 → all_valid (operate op r (suc r) ∷ []) ≡ true
+unfolding operate valid one_operand has_oe
+operate_valid Plus r h = grind
+operate_valid Minus r h = grind
+operate_valid Times r h = grind
+operate_valid BitAnd r h = grind
+operate_valid BitOr r h = grind
+operate_valid BitXor r h = grind
+
+height_pos : (e : Expr) → 0 < height e
+unfolding height
+height_pos Var = omega
+height_pos (Const c) = omega
+height_pos (Bin op a b) = omega
+
+code_valid : (e : Expr) (r : ℕ) → r + height e ≤ 32 → all_valid (code e r) ≡ true
+unfolding code height valid load_constant
+code_valid Var r b = grind
+code_valid (Const c) r b = grind
+code_valid (Bin op x y) r b =
+    all_valid-append (code x r) (code y (suc r) ++ (operate op r (suc r) ∷ [])) (code_valid x r (omega (height_pos y))) (
+      all_valid-append (code y (suc r)) (operate op r (suc r) ∷ []) (code_valid y (suc r) (omega (height_pos x)))
+        (operate_valid op r (omega (height_pos y))))
+
+-- ---- the compiler is right
+
+-- what the instructions of e do, as a straight run
+record Compiled (p : Profile) (rights : Rights) (e : Expr) (s : Core) : Type 0 where
+  ran : Ran p rights (code e 4) 4 (height e) (eval e (s.gpr 3)) (count e) s
+  last : Core
+  is_last : last ≡ advance (set_gpr 3 (ran.last.gpr 4) ran.last)
+  straight : Straight p rights (instructions e) s last
+
+compiled : (p : Profile) (rights : Rights) (e : Expr) (s : Core) → height e ≤ 28
+    → Compiled p rights e s
+unfolding instructions advance set_gpr
+compiled p rights e s h =
+    let ran : Ran p rights (code e 4) 4 (height e) (eval e (s.gpr 3)) (count e) s =
+          code_ran p rights e 4 s omega in
+    let t = advance (set_gpr 3 (ran.last.gpr 4) ran.last) in
+    record {
+      ran = ran;
+      last = t;
+      is_last = refl;
+      straight =
+        straight_append p rights (code e 4) (move 3 4 ∷ []) s ran.last t ran.straight
+          (go (move 3 4) [] ran.last t t (step_move p rights 3 4 ran.last) refl refl (stop t));
+    }
+
+instructions_valid : (e : Expr) → height e ≤ 28 → all_valid (instructions e) ≡ true
+unfolding instructions valid
+instructions_valid e h =
+    all_valid-append (code e 4) (move 3 4 ∷ []) (code_valid e 4 omega) refl
+
+-- The words of e, taken one after the other from s, end without a stop in a state `last`.
+pub record Computes (p : Profile) (rights : Rights) (e : Expr) (s : Core) : Type 0 where
+  pub last : Core
+  pub runs : run p rights (compile e) s ≡ done last
+  -- register 3 holds the value of e at what register 3 held
+  pub result : last.gpr 3 ≡ eval e (s.gpr 3)
+  -- only the registers from 3 to 3 + height e can have changed
+  pub low : (i : ℕ) → i < 3 → last.gpr i ≡ s.gpr i
+  pub high : (i : ℕ) → 4 + height e ≤ i → last.gpr i ≡ s.gpr i
+  pub cr : last.cr ≡ s.cr
+  pub xer : last.xer ≡ s.xer
+  pub lr : last.lr ≡ s.lr
+  pub ctr : last.ctr ≡ s.ctr
+  pub bytes : last.bytes ≡ s.bytes
+  -- the current instruction address has moved over every word
+  pub cia : last.cia ≡ (s.cia + 4 * (count e + 1)) % 2 ^ 64
+
+pub compile_computes : (p : Profile) (rights : Rights) (e : Expr) (s : Core) → height e ≤ 28
+    → Computes p rights e s
+unfolding compile set_gpr advance
+compile_computes p rights e s h =
+    let c = compiled p rights e s h in
+    record {
+      last = advance (set_gpr 3 (c.ran.last.gpr 4) c.ran.last);
+      runs =
+        rw (sym c.is_last)
+          (straight_runs p rights (instructions e) s c.last c.straight (instructions_valid e h));
+      result = c.ran.value;
+      low = λ i below. grind (c.ran.below i omega);
+      high = λ i above. grind (c.ran.above i above);
+      cr = c.ran.cr;
+      xer = c.ran.xer;
+      lr = c.ran.lr;
+      ctr = c.ran.ctr;
+      bytes = c.ran.bytes;
+      cia = omega c.ran.cia;
+    }
+
+-- The same from memory: if the instructions of e lie in the text at `cia`, and the text is
+-- in memory and may be run, then the processor's steps, one for each word, end without a
+-- stop in the state `last` of `compile_computes`.
+pub compile_steps :
+    (p : Profile) (rights : Rights) (e : Expr) (s : Core) (h : height e ≤ 28) (text : Text)
+    → HasCode text rights s.bytes
+    → Lies text s.cia (instructions e)
+    → steps p rights (len (instructions e)) s ≡ done (compile_computes p rights e s h).last
+unfolding compile_computes
+compile_steps p rights e s h text has lies =
+    let c = compiled p rights e s h in
+    rw (sym c.is_last)
+      (straight_steps p rights text (instructions e) s c.last s.cia c.straight lies refl has)
+
+-- ---- how long the code is
+
+pub count_bound : (e : Expr) → count e ≤ 5 * size e
+unfolding count size
+count_bound Var = omega
+count_bound (Const c) = omega
+count_bound (Bin op a b) = omega (count_bound a, count_bound b)
+
+code_length : (e : Expr) (r : ℕ) → length (code e r) ≡ count e
+unfolding code count load_constant
+code_length Var r = refl
+code_length (Const c) r = refl
+code_length (Bin op a b) r = omega (lengths, code_length a r, code_length b (suc r))
+
+pub compile_length : (e : Expr) → length (compile e) ≡ count e + 1
+unfolding compile instructions
+compile_length e = omega (lengths, code_length e 4)
+
+len_is : (is : List Insn) → len is ≡ length is
+unfolding len
+len_is [] = omega lengths
+len_is (i ∷ is) = omega (lengths, len_is is)
+
+pub steps_count : (e : Expr) → len (instructions e) ≡ count e + 1
+unfolding instructions
+steps_count e = omega (len_is (code e 4 ++ (move 3 4 ∷ [])), lengths, code_length e 4)

@@ -1,0 +1,274 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- The first part of a function's prologue for the frame that upstream's compiler plans, under the slice's
+-- convention (slice/src/Chip.antt, `role`): upstream's stack pointer is X25, its frame pointer X29, its
+-- stack limit X26, the address of the result X8, its scratch register X0. The processor's own stack
+-- pointer is not used. What upstream's x86 prologue does (Statements/Calls.antt, `prologue`, up to the
+-- spills), instruction for instruction:
+--
+--      upstream (x86)                 here
+--      lea rax, [rsp - (size + 8)]    SUB  X0, X25, #(size + 8)
+--      cmp rax, r15                   CMP  X0, X26
+--      jl  overflow                   CSET X16, GE ; CBZ X16, overflow      (X16 = 0 exactly when less)
+--      mov [rsp - 8], rbp             SUB  X16, X25, #8 ; STR X29, [X16]
+--      lea rbp, [rsp - 8]             ADD  X29, X16, #0
+--      mov rsp, rax                   ADD  X25, X0, #0
+--      lea rax, image                 ADR  X0, image
+--      mov [rbp - 8], rax             SUB  X17, X29, #16 ; STR X0, [X17, #8]
+--      mov [rbp - 16], r11            STR  X8, [X17]
+--
+-- `size + 8` must be below 4096 here (one SUB); upstream has no such limit.
+from A64.Exec use beq2, holds, next
+from A64.Small.Machine use differ, signed_less
+from A64.State use State, bump, set_flags, set_mem, set_pc, set_reg, stored
+from A64.Theorem use Loaded
+from A64.Up.Arith use allowed_of
+from A64.Up.Calls use enc_adr_back, step_adr_back
+from A64.Up.Code use enc_addi, enc_cbz, enc_cmp, enc_cset, enc_store, enc_subi
+from A64.Up.Insns use step_addi, step_cbz, step_cmp, step_cset, step_store, step_subi
+from A64.Up.Loops use by_test
+from A64.Up.Run use Reaches, plain_step, reach_step, reach_trans
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Instructions use Bits64
+from RattleMiniProof.Machine.Meaning use AllIn
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- `size`: the bytes of the frame below the saved frame pointer. `quads`: the instruction words from the
+-- image's start to the first word here. `over`: the words from the CBZ to the overflow routine's entry.
+unfoldable pub opening : (size quads over : ℕ) → List ℕ
+opening size quads over = [ enc_subi 0 25 (size + 8), enc_cmp 0 26, enc_cset 16 11, enc_cbz 16 over,
+    enc_subi 16 25 8, enc_store Bits64 29 16 0, enc_addi 29 16 0, enc_addi 25 0 0,
+    enc_adr_back 0 (quads + 8), enc_subi 17 29 16, enc_store Bits64 0 17 1,
+    enc_store Bits64 8 17 0 ]
+
+-- memory once the opening has stored the caller's frame pointer, the image's address and the result's
+-- address in the 24 bytes below `top`
+unfoldable pub opened : (top x29 image x8 : ℕ) (m : ℕ → ℕ) → ℕ → ℕ
+opened top x29 image x8 m =
+    stored 8 (top - 24) x8 (stored 8 (top - 16) image (stored 8 (top - 8) x29 m))
+
+-- after CMP, the condition LT (11) fails exactly when the first number is not less, as signed numbers
+lt_flag : (n z c v less : Bool) (u : State)
+    → v ≡ differ n less
+    → ◌≡◌ {A = ℕ} (cond (holds 11 (bump (set_flags n z c v u))) 0 1) (cond less 0 1)
+lt_flag n z c v less u e = unfold holds in unfold bump in unfold set_flags in unfold beq2 in grind
+
+-- below 2^63, less as signed numbers is less
+signed_small : (a b : ℕ) → a < 2 ^ 63 → b < 2 ^ 63 → signed_less a b ≡ ltb a b
+signed_small a b ha hb =
+    by_test (ltb a b) (λ yes. rw yes (grind (yes, ha, hb))) λ no. rw no (grind (no, ha, hb))
+
+-- The state t after the opening, started in s.
+pub record Opened (size quads : ℕ) (s t : State) : Type 0 where
+  pub pc : t.pc ≡ s.pc + 48
+  pub frame : t.regs 29 ≡ s.regs 25 - 8
+  pub stack : t.regs 25 ≡ s.regs 25 - 8 - size
+  pub others : (k : ℕ)
+      → (k ≡ 0 → ⊥)
+      → (k ≡ 16 → ⊥)
+      → (k ≡ 17 → ⊥)
+      → (k ≡ 25 → ⊥)
+      → (k ≡ 29 → ⊥)
+      → t.regs k ≡ s.regs k
+  pub mem : t.mem ≡ opened (s.regs 25) (s.regs 29) (s.pc - 4 * quads) (s.regs 8) s.mem
+  pub sp : t.sp ≡ s.sp
+  pub may_read : t.may_read ≡ s.may_read
+  pub may_write : t.may_write ≡ s.may_write
+
+-- THEOREM (opening, room on the stack). Let the code table hold the opening at the program counter; let
+-- X25 (upstream's stack pointer) and X26 (its stack limit) be below 2^63, the new stack pointer
+-- X25 - (size + 8) not be below the limit, and the 24 bytes below X25 be writable. Then the model runs the
+-- twelve instructions, staying inside them, to a state t as `Opened` says: X29 = X25 - 8 with the caller's
+-- X29 stored there, the image's address at X29 - 8, X8 at X29 - 16, X25 lowered by size + 8; no other byte
+-- and no other register but X0, X16, X17 is changed, and the processor's stack pointer is as it was.
+pub opening_runs : (size quads over : ℕ) (s : State)
+    → Loaded s.code s.pc (opening size quads over)
+    → AllIn s.may_write (s.regs 25 - 24) 24
+    → size + 8 < 4096
+    → 24 ≤ s.regs 25
+    → size + 8 ≤ s.regs 25
+    → s.regs 25 < 2 ^ 63
+    → s.regs 26 < 2 ^ 63
+    → s.regs 26 ≤ s.regs 25 - (size + 8)
+    → quads + 8 ≤ 2 ^ 18
+    → over < 2 ^ 18
+    → 4 * quads ≤ s.pc
+    → s.pc + 4 * over + 48 < 2 ^ 64
+    → (t : State) × Reaches s.pc (s.pc + 48) s t × Opened size quads s t
+unfolding opening bump set_reg set_mem set_pc set_flags opened
+opening_runs size quads over s l writable h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =
+    let lo : ℕ = s.pc in
+    let hi : ℕ = s.pc + 48 in
+    let top : ℕ = s.regs 25 in
+    let low : ℕ = top - (size + 8) in
+    let lim : ℕ = s.regs 26 in
+    let s1 : State = bump (set_reg 0 low s) in
+    let n : Bool = ltb 9223372036854775807 ((low + (2 ^ 64 - lim)) % 2 ^ 64) in
+    let v : Bool = differ n (signed_less low lim) in
+    let s2 : State = bump (set_flags n (eqb low lim) (not (ltb low lim)) v s1) in
+    let s3 : State = bump (set_reg 16 1 s2) in
+    let s4 : State = bump s3 in
+    let s5 : State = bump (set_reg 16 (top - 8) s4) in
+    let m6 : ℕ → ℕ = stored 8 (top - 8) (s.regs 29) s.mem in
+    let s6 : State = bump (set_mem m6 s5) in
+    let s7 : State = bump (set_reg 29 (top - 8) s6) in
+    let s8 : State = bump (set_reg 25 low s7) in
+    let s9 : State = bump (set_reg 0 (s.pc - 4 * quads) s8) in
+    let s10 : State = bump (set_reg 17 (top - 24) s9) in
+    let m11 : ℕ → ℕ = stored 8 (top - 16) (s.pc - 4 * quads) m6 in
+    let s11 : State = bump (set_mem m11 s10) in
+    let m12 : ℕ → ℕ = stored 8 (top - 24) (s.regs 8) m11 in
+    let t : State = bump (set_mem m12 s11) in
+    let ok : (a : ℕ) → top - 24 ≤ a → a + 8 ≤ top → AllIn s.may_write a 8 =
+      λ a p q x c1 c2. writable x omega omega in
+    let not_less : ltb low lim ≡ false = grind h6 in
+    let one : ◌≡◌ {A = ℕ} (cond (holds 11 s2) 0 1) 1 =
+      lt_flag n (eqb low lim) (not (ltb low lim)) v (signed_less low lim) s1 refl
+      ∙ ap (λ b. cond b 0 1) (signed_small low lim omega h5 ∙ not_less) in
+    let r1 : Reaches lo hi s s1 =
+      reach_step lo hi s s1
+        (plain_step (enc_subi 0 25 (size + 8)) s s1 l.0 (
+          step_subi 0 25 (size + 8) s omega omega h1 omega
+          ∙ ap (λ x. next (bump (set_reg 0 x s))) (omega (h3, h4))))
+        omega omega λ al. omega al in
+    let r2 : Reaches lo hi s1 s2 =
+      reach_step lo hi s1 s2
+        (plain_step (enc_cmp 0 26) s1 s2 l.1.0 (step_cmp 0 26 s1 omega omega omega omega)) omega
+        omega λ al. omega al in
+    let r3 : Reaches lo hi s2 s3 =
+      reach_step lo hi s2 s3
+        (plain_step (enc_cset 16 11) s2 s3 l.1.1.0
+          (step_cset 16 11 s2 omega omega ∙ ap (λ x. next (bump (set_reg 16 x s2))) one))
+        omega omega λ al. omega al in
+    let r4 : Reaches lo hi s3 s4 =
+      reach_step lo hi s3 s4 (step_cbz 16 over s3 omega h8 l.1.1.1.0 omega omega) omega omega
+        λ al. omega al in
+    let r5 : Reaches lo hi s4 s5 =
+      reach_step lo hi s4 s5
+        (plain_step (enc_subi 16 25 8) s4 s5 l.1.1.1.1.0 (
+          step_subi 16 25 8 s4 omega omega omega omega
+          ∙ ap (λ x. next (bump (set_reg 16 x s4))) (omega (h2, h4))))
+        omega omega λ al. omega al in
+    let r6 : Reaches lo hi s5 s6 =
+      reach_step lo hi s5 s6
+        (step_store Bits64 29 16 0 s5 omega omega omega l.1.1.1.1.1.0 omega
+            (allowed_of s.may_write (top - 8 + 0 * 8) 8 (ok (top - 8 + 0 * 8) omega omega))
+          ∙ ap (λ x. next (bump (set_mem (stored 8 x (s.regs 29) s.mem) s5))) omega)
+        omega omega λ al. omega al in
+    let r7 : Reaches lo hi s6 s7 =
+      reach_step lo hi s6 s7
+        (plain_step (enc_addi 29 16 0) s6 s7 l.1.1.1.1.1.1.0 (
+          step_addi 29 16 0 s6 omega omega omega omega
+          ∙ ap (λ x. next (bump (set_reg 29 x s6))) (omega h4)))
+        omega omega λ al. omega al in
+    let r8 : Reaches lo hi s7 s8 =
+      reach_step lo hi s7 s8
+        (plain_step (enc_addi 25 0 0) s7 s8 l.1.1.1.1.1.1.1.0 (
+          step_addi 25 0 0 s7 omega omega omega omega
+          ∙ ap (λ x. next (bump (set_reg 25 x s7))) (omega h4)))
+        omega omega λ al. omega al in
+    let r9 : Reaches lo hi s8 s9 =
+      reach_step lo hi s8 s9
+        (step_adr_back 0 (quads + 8) s8 omega omega h7 l.1.1.1.1.1.1.1.1.0 omega omega
+          ∙ ap (λ x. next (bump (set_reg 0 x s8))) omega)
+        omega omega λ al. omega al in
+    let r10 : Reaches lo hi s9 s10 =
+      reach_step lo hi s9 s10
+        (plain_step (enc_subi 17 29 16) s9 s10 l.1.1.1.1.1.1.1.1.1.0 (
+          step_subi 17 29 16 s9 omega omega omega omega
+          ∙ ap (λ x. next (bump (set_reg 17 x s9))) (omega (h2, h4))))
+        omega omega λ al. omega al in
+    let r11 : Reaches lo hi s10 s11 =
+      reach_step lo hi s10 s11
+        (step_store Bits64 0 17 1 s10 omega omega omega l.1.1.1.1.1.1.1.1.1.1.0 omega
+            (allowed_of s.may_write (top - 24 + 1 * 8) 8 (ok (top - 24 + 1 * 8) omega omega))
+          ∙ ap (λ x. next (bump (set_mem (stored 8 x (s.pc - 4 * quads) m6) s10))) (omega h2))
+        omega omega λ al. omega al in
+    let r12 : Reaches lo hi s11 t =
+      reach_step lo hi s11 t
+        (step_store Bits64 8 17 0 s11 omega omega omega l.1.1.1.1.1.1.1.1.1.1.1.0 omega
+            (allowed_of s.may_write (top - 24 + 0 * 8) 8 (ok (top - 24 + 0 * 8) omega omega))
+          ∙ ap (λ x. next (bump (set_mem (stored 8 x (s.regs 8) m11) s11))) omega)
+        omega omega λ al. omega al in
+    (t,
+      reach_trans lo hi s s1 t r1 (
+        reach_trans lo hi s1 s2 t r2 (
+          reach_trans lo hi s2 s3 t r3 (
+            reach_trans lo hi s3 s4 t r4 (
+              reach_trans lo hi s4 s5 t r5 (
+                reach_trans lo hi s5 s6 t r6 (
+                  reach_trans lo hi s6 s7 t r7 (
+                    reach_trans lo hi s7 s8 t r8 (
+                      reach_trans lo hi s8 s9 t r9 (
+                        reach_trans lo hi s9 s10 t r10
+                          (reach_trans lo hi s10 s11 t r11 r12)))))))))),
+      record {
+        pc = omega;
+        frame = refl;
+        stack = omega;
+        others = λ k n0 n16 n17 n25 n29. grind (n0, n16, n17, n25, n29);
+        mem = refl;
+        sp = refl;
+        may_read = refl;
+        may_write = refl;
+      })
+
+-- THEOREM (opening, no room). With the same code, if the new stack pointer X25 - (size + 8) is below the
+-- limit X26, the model runs four instructions to the address `over` words after the CBZ, where the
+-- overflow routine is to be; memory, X25, X29 and every register but X0 and X16 are as they were.
+pub opening_overflows : (size quads over : ℕ) (s : State)
+    → Loaded s.code s.pc (opening size quads over)
+    → size + 8 < 4096
+    → size + 8 ≤ s.regs 25
+    → s.regs 25 < 2 ^ 63
+    → s.regs 26 < 2 ^ 63
+    → s.regs 25 - (size + 8) < s.regs 26
+    → over < 2 ^ 18
+    → s.pc + 4 * over + 48 < 2 ^ 64
+    → (t : State) × Reaches s.pc (s.pc + 16) s t
+      × (t.pc ≡ s.pc + 12 + 4 * over)
+      × (t.mem ≡ s.mem)
+      × ((k : ℕ) → (k ≡ 0 → ⊥) → (k ≡ 16 → ⊥) → t.regs k ≡ s.regs k)
+unfolding opening bump set_reg set_mem set_pc set_flags
+opening_overflows size quads over s l h1 h3 h4 h5 h6 h8 h10 =
+    let lo : ℕ = s.pc in
+    let hi : ℕ = s.pc + 16 in
+    let top : ℕ = s.regs 25 in
+    let low : ℕ = top - (size + 8) in
+    let lim : ℕ = s.regs 26 in
+    let s1 : State = bump (set_reg 0 low s) in
+    let n : Bool = ltb 9223372036854775807 ((low + (2 ^ 64 - lim)) % 2 ^ 64) in
+    let v : Bool = differ n (signed_less low lim) in
+    let s2 : State = bump (set_flags n (eqb low lim) (not (ltb low lim)) v s1) in
+    let s3 : State = bump (set_reg 16 0 s2) in
+    let t : State = set_pc (s3.pc + 4 * over) s3 in
+    let less : ltb low lim ≡ true = grind h6 in
+    let none : ◌≡◌ {A = ℕ} (cond (holds 11 s2) 0 1) 0 =
+      lt_flag n (eqb low lim) (not (ltb low lim)) v (signed_less low lim) s1 refl
+      ∙ ap (λ b. cond b 0 1) (signed_small low lim omega h5 ∙ less) in
+    let r1 : Reaches lo hi s s1 =
+      reach_step lo hi s s1
+        (plain_step (enc_subi 0 25 (size + 8)) s s1 l.0 (
+          step_subi 0 25 (size + 8) s omega omega h1 omega
+          ∙ ap (λ x. next (bump (set_reg 0 x s))) (omega (h3, h4))))
+        omega omega λ al. omega al in
+    let r2 : Reaches lo hi s1 s2 =
+      reach_step lo hi s1 s2
+        (plain_step (enc_cmp 0 26) s1 s2 l.1.0 (step_cmp 0 26 s1 omega omega omega omega)) omega
+        omega λ al. omega al in
+    let r3 : Reaches lo hi s2 s3 =
+      reach_step lo hi s2 s3
+        (plain_step (enc_cset 16 11) s2 s3 l.1.1.0
+          (step_cset 16 11 s2 omega omega ∙ ap (λ x. next (bump (set_reg 16 x s2))) none))
+        omega omega λ al. omega al in
+    let r4 : Reaches lo hi s3 t =
+      reach_step lo hi s3 t (step_cbz 16 over s3 omega h8 l.1.1.1.0 omega omega) omega omega
+        λ al. omega al in
+    (t,
+      reach_trans lo hi s s1 t r1 (reach_trans lo hi s1 s2 t r2 (reach_trans lo hi s2 s3 t r3 r4)),
+      omega, refl, λ k n0 n16. grind (n0, n16))

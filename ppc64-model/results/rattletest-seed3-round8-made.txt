@@ -1,0 +1,128 @@
+500 commands, 0 to 679 words; 443 change memory; in all 456 stores and 78 long stores done; branch tests 135 zero, 99 not zero; choose tests 106 zero, 95 not zero
+drawn again: 6 that divide by zero, 3 that store outside the bytes
+block commands done, by kind:
+  compare_bytes above at the first byte 33
+  compare_bytes above at the inner byte 14
+  compare_bytes above at the last byte 10
+  compare_bytes below at the first byte 19
+  compare_bytes below at the inner byte 12
+  compare_bytes below at the last byte 7
+  compare_bytes equal            43
+  compare_bytes of none          15
+  copy                           109
+  copy of none                   8
+  copy onto itself               12
+  fill_bytes                     40
+  fill_bytes of none             17
+  long_quotient high: divisor at or above 2 ^ 127, number at or above 2 ^ 127 6
+  long_quotient high: divisor at or above 2 ^ 127, number below divisor 5
+  long_quotient high: divisor at or above 2 ^ 64, number at or above 2 ^ 127 5
+  long_quotient high: divisor at or above 2 ^ 64, number below divisor 11
+  long_quotient high: divisor at or above 2 ^ 64, other number 3
+  long_quotient high: divisor below 2 ^ 64, number at or above 2 ^ 127 1
+  long_quotient high: divisor below 2 ^ 64, number below divisor 1
+  long_quotient high: divisor below 2 ^ 64, other number 10
+  long_quotient low: divisor at or above 2 ^ 127, number at or above 2 ^ 127 1
+  long_quotient low: divisor at or above 2 ^ 127, number below divisor 6
+  long_quotient low: divisor at or above 2 ^ 64, number at or above 2 ^ 127 1
+  long_quotient low: divisor at or above 2 ^ 64, number below divisor 6
+  long_quotient low: divisor at or above 2 ^ 64, other number 4
+  long_quotient low: divisor below 2 ^ 64, number at or above 2 ^ 127 2
+  long_quotient low: divisor below 2 ^ 64, number below divisor 1
+  long_quotient low: divisor below 2 ^ 64, other number 5
+  long_remainder high: divisor at or above 2 ^ 127, number at or above 2 ^ 127 3
+  long_remainder high: divisor at or above 2 ^ 127, number below divisor 7
+  long_remainder high: divisor at or above 2 ^ 64, number at or above 2 ^ 127 1
+  long_remainder high: divisor at or above 2 ^ 64, number below divisor 4
+  long_remainder high: divisor at or above 2 ^ 64, other number 5
+  long_remainder high: divisor below 2 ^ 64, number at or above 2 ^ 127 5
+  long_remainder high: divisor below 2 ^ 64, number below divisor 2
+  long_remainder high: divisor below 2 ^ 64, other number 9
+  long_remainder low: divisor at or above 2 ^ 127, number at or above 2 ^ 127 1
+  long_remainder low: divisor at or above 2 ^ 127, number below divisor 4
+  long_remainder low: divisor at or above 2 ^ 64, number at or above 2 ^ 127 5
+  long_remainder low: divisor at or above 2 ^ 64, number below divisor 3
+  long_remainder low: divisor at or above 2 ^ 64, other number 5
+  long_remainder low: divisor below 2 ^ 64, number at or above 2 ^ 127 2
+  long_remainder low: divisor below 2 ^ 64, number below divisor 1
+  long_remainder low: divisor below 2 ^ 64, other number 5
+  move_bytes down, apart         5
+  move_bytes down, overlapping   11
+  move_bytes of none             6
+  move_bytes onto itself         2
+  move_bytes up, apart           5
+  move_bytes up, overlapping     8
+  spread                         32
+  spread once                    23
+operations computed by the Python evaluator, by kind:
+  add                      250
+  address_of placed        565
+  address_of unplaced      40
+  and                      59
+  count_ones               18
+  divide                   11
+  is_below                 22
+  is_equal                 21
+  is_less                  21
+  leading_zeros            18
+  multiply                 65
+  multiply_high            21
+  or                       50
+  remainder                18
+  shift_left               29
+  shift_right              16
+  shift_right_signed       17
+  sign_extend_from Bits16  26
+  sign_extend_from Bits32  20
+  sign_extend_from Bits64  10
+  sign_extend_from Bits8   12
+  subtract                 42
+  trailing_zeros           14
+  xor                      43
+  zero_extend Bits16       130
+  zero_extend Bits32       15
+  zero_extend Bits64       14
+  zero_extend Bits8        13
+instruction words in the commands' code, by form:
+  add          2832
+  addc         358
+  adde         753
+  addi         3969
+  addis        5505
+  and          75
+  andi.        301
+  b            3062
+  bc           1531
+  cmpl         223
+  cmpli        1531
+  cntlzd       24
+  cnttzd       19
+  divdu        59
+  extsb        20
+  extsh        33
+  extsw        27
+  isel         446
+  lbz          909
+  ld           86
+  lhz          94
+  lwz          95
+  mulhdu       32
+  mulld        483
+  neg          304
+  or           694
+  ori          11010
+  oris         5505
+  popcntd      21
+  rld*         5530
+  sld          46
+  srad         31
+  srd          27
+  stb          579
+  std          601
+  sth          92
+  stw          110
+  subf         1044
+  subfc        304
+  subfe        483
+  subfic       37
+  xor          71

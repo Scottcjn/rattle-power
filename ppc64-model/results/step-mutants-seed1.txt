@@ -1,0 +1,20 @@
+Model mutants against the Talos step-test results (seed 1), first 100 of the 600 programs (84 run to the end, 16 fault; the unchanged model agrees with the machine on all 100: check exit 0).
+Command: tools/step_mutants.sh WORKDIR talos-results.txt 100 1 N, each under timeout 240.
+mutant 1 (cond (taken bo bi s) (s.lr % 2 ^ 64)): the model's own run failed: the model was stuck, ran out of steps or met a system call: {0: 69, 2: 18, 1: 13} 
+mutant 2 (effective ra d s = (s.gpr ra + sext 16 d)): check exit 1; programs that differ: 11
+mutant 4 (keeps_count bo = eqb (bo / 2 % 2) 1): the model's own run failed: the model was stuck, ran out of steps or met a system call: {0: 71, 3: 13, 1: 16} 
+mutant 5 ((s.cr / 2 ^ (31 - bi) % 2) 1): check exit 1; programs that differ: 31
+mutant 6 ((cond aa 0 s.cia + sext 14 (bd * 4))): check exit 1; programs that differ: 2
+mutant 7 ((eqb (bo / 2 % 2) 1)): check exit 1; programs that differ: 34
+mutant 8 (execute p (BranchLr bo bi lk) s = link lk s): check exit 1; programs that differ: 9
+mutant 9 ((s.cia + sext 26 (li * 4))): check exit 1; programs that differ: 40
+mutant 10 (cond (holds bo bi s) (s.lr / 4 * 4 % 2 ^ 64)): the model's own run failed: the model was stuck, ran out of steps or met a system call: {0: 59, 3: 15, 1: 26} 
+mutant 3: not finished in 240 s (stopped)
+
+Earlier, on all 600 programs: 
+mutant 1 (cond (taken bo bi s) (s.lr % 2 ^ 64)): the model's own run failed: the model was stuck, ran out of steps or met a system call: {0: 423, 2: 90, 1: 87} 
+mutant 2 (effective ra d s = (s.gpr ra + sext 16 d)): check exit 1; programs that differ: 51
+
+Mutant 3 on all 600 programs with STEPTEST_BOUND=300 (the unchanged model with that bound agrees with the machine: 503/503 and 97/97, check exit 0):
+mutant 3 (link lk s = cond lk (record s { lr = s.cia }) s): the model's own run failed: the model was stuck, ran out of steps or met a system call: {3: 256, 0: 275, 1: 69} 
+(codes: 0 ran to the end, 1 fault, 3 out of steps. The mutant model runs out of steps in 256 programs that the machine and the unchanged model finish.)

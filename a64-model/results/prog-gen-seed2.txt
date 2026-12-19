@@ -1,0 +1,1 @@
+programs: 1000  words: 102066  by kind: {'b': 4673, 'b.cond': 3432, 'bl': 1434, 'br/blr/ret': 5117, 'cbz/cbnz': 2943, 'load': 9237, 'other': 65997, 'store': 9233}

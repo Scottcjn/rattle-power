@@ -1,0 +1,2114 @@
+diff -ruN -x build a/rattle/bootstrap/proof/src/Control/Calls.antt b/rattle/bootstrap/proof/src/Control/Calls.antt
+--- a/rattle/bootstrap/proof/src/Control/Calls.antt
++++ b/rattle/bootstrap/proof/src/Control/Calls.antt
+@@ -157,9 +157,9 @@
+         sym (some-injective _ _ is_flow) ∙ ap normally (sym is_changed) in
+       rw same (next ty listed typed)
+ 
+-mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip) (goal : Goal (runner_of this.host))
++mod _ {linked : Linked} (this : Activation linked) (goal : Goal (runner_of this.host))
+     (scope : Scope this) (rest : Flow → Computation) where
+-  enters :
++  pub enters :
+       (target : Local) (home : Home) (locals : Locals) (callee : Callee) (values : List Value)
+       (h : Heap) (address back to : ℕ) (s : Core)
+       → this.plan.home target ≡ some home
+@@ -238,6 +238,8 @@
+                   λ _ exit. (made, exit)));
+         })
+ 
++mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip) (goal : Goal (runner_of this.host))
++    (scope : Scope this) (rest : Flow → Computation) where
+   pub before_call :
+       (target : Local) (name : FunctionRef) (arguments : List Operand) (code : Code)
+       (locals : Locals) (h : Heap) (from : ℕ) (s : Core)
+@@ -317,7 +319,7 @@
+                                 is_address.can_compute is_address.has_value
+                                 (omega only (placed.2, this.host.places_fit _ placed.0 placed.1))
+                                 λ u called.
+-                                  enters target home locals callee values h address _ _ u is_home
++                                  enters this goal scope rest target home locals callee values h address _ _ u is_home
+                                     (is_entry home.type) called (rest_of (rest_of whole))
+                                     (omega only (ap size_of is_code,
+                                       size_of-join first (call_part ++ after_return home),
+diff -ruN -x build a/rattle/bootstrap/proof/src/Control/Entering/Opening.antt b/rattle/bootstrap/proof/src/Control/Entering/Opening.antt
+--- a/rattle/bootstrap/proof/src/Control/Entering/Opening.antt
++++ b/rattle/bootstrap/proof/src/Control/Entering/Opening.antt
+@@ -84,7 +84,7 @@
+         this.is_valid address inside.1 (grind_qf only (inside, (is_ordered this).is_inside))
+         λ _ _ never. absurd (cc only never)
+ 
+-  in_frame : (bytes : ℕ → ℕ)
++  pub in_frame : (bytes : ℕ → ℕ)
+       → KeepsRest bytes
+       → InFrame (the_start this) (Described this) no_slots this.start.memory bytes
+   in_frame bytes keeps =
+diff -ruN -x build a/rattle/bootstrap/proof/src/Control/Entering/Receiving.antt b/rattle/bootstrap/proof/src/Control/Entering/Receiving.antt
+--- a/rattle/bootstrap/proof/src/Control/Entering/Receiving.antt
++++ b/rattle/bootstrap/proof/src/Control/Entering/Receiving.antt
+@@ -52,10 +52,10 @@
+     (typed : have_types this.context this.site.arguments this.f.parameters ≡ true) (s : Core)
+     (opened : IsOpen this (length this.f.parameters) s)
+     (well_formed : IsWellFormed this.host.setting this.start.memory s.bytes) where
+-  abbrev signature : Signature
++  abbrev pub signature : Signature
+   signature = signature_by word_passing this.site.arguments this.site.result_type
+ 
+-  same_signature :
++  pub same_signature :
+       signature_for this.host.setting
+         (function this.site.callee this.site.result_type this.site.way)
+         this.site.arguments
+@@ -67,19 +67,19 @@
+             this.site.arguments)
+         this.by_words
+ 
+-  abbrev StartsAs : Signature → Type 0
++  abbrev pub StartsAs : Signature → Type 0
+   StartsAs it =
+       IsStart this.host.setting it (entry_core this) (encoding_in this this.start.memory)
+         (is_private this.host.setting this.start.memory) (any_view this.site.callee)
+         this.site.callee this.site.arguments this.site.result_type
+ 
+-  passed : StartsAs signature
++  pub passed : StartsAs signature
+   passed = subst StartsAs same_signature this.is_entry.is_call.passes
+ 
+-  same_top : arguments_top this ≡ arguments_end this.host.setting signature (entry_core this)
++  pub same_top : arguments_top this ≡ arguments_end this.host.setting signature (entry_core this)
+   same_top = ap (λ it. arguments_end this.host.setting it (entry_core this)) same_signature
+ 
+-  has_top :
++  pub has_top :
+       arguments_top this ≡ (entry_core this).register Rsp + 8 + 8 * (length this.f.parameters - 6)
+   has_top =
+       same_top
+@@ -88,19 +88,19 @@
+             ∙ ap taken_at {y = length this.f.parameters}
+                 (omega only (same_count this.context this.site.arguments this.f.parameters typed)))
+ 
+-  abbrev slot : (index : ℕ) → ℕ
++  abbrev pub slot : (index : ℕ) → ℕ
+   slot index =
+       cond (ltb index 6) (frame_pointer this - spare_depth index)
+         (frame_pointer this + (16 + 8 * (index - 6)))
+ 
+-  abbrev word_for : (index : ℕ) → ℕ
++  abbrev pub word_for : (index : ℕ) → ℕ
+   word_for index =
+       slot_word this.host.setting signature (entry_core this) (next_word (taken_at index))
+ 
+-  abbrev IsAbove : (address : ℕ) → Type 0
++  abbrev pub IsAbove : (address : ℕ) → Type 0
+   IsAbove address = frame_pointer this ≤ address + 64
+ 
+-  slot_is_inside : (index : ℕ)
++  pub slot_is_inside : (index : ℕ)
+       → index < length this.f.parameters
+       → IsAbove (slot index)
+         × ((slot index + 24 ≤ frame_pointer this)
+@@ -109,7 +109,7 @@
+       let order = is_ordered this in
+       grind_qf only (inside, has_top, order.has_frame, order.has_plan, order.has_reserve)
+ 
+-  slot_has_word :
++  pub slot_has_word :
+       (index : ℕ) → index < length this.f.parameters → load 8 (slot index) s.bytes ≡ word_for index
+   slot_has_word index inside =
+       let order = is_ordered this in
+@@ -128,11 +128,11 @@
+             ∙ ap (λ a. load 8 a this.start.cpu.bytes) same
+             ∙ sym (rw fails at is_word_there))
+ 
+-  record Received (count : ℕ) (bytes : ℕ → ℕ) : Type 0 where
+-    are_bytes : (address : ℕ) → bytes address < 256
+-    frame : IsLaidOut this (outermost this) this.start.memory bytes
+-    keeps : (address : ℕ) → IsAbove address → bytes address ≡ s.bytes address
+-    values : (local : Local) (value : Value)
++  pub record Received (count : ℕ) (bytes : ℕ → ℕ) : Type 0 where
++    pub are_bytes : (address : ℕ) → bytes address < 256
++    pub frame : IsLaidOut this (outermost this) this.start.memory bytes
++    pub keeps : (address : ℕ) → IsAbove address → bytes address ≡ s.bytes address
++    pub values : (local : Local) (value : Value)
+         → local < count
+         → get_elem? this.site.arguments local ≡ some value
+         → HasValue this this.start.memory bytes local value
+@@ -171,7 +171,7 @@
+             | inr stacked ↦ inl (inr (omega only (stacked, low, high, is_small)))
+           ]
+ 
+-    still_has_word : load 8 (slot index) bytes ≡ word_for index
++    pub still_has_word : load 8 (slot index) bytes ≡ word_for index
+     still_has_word =
+         same_load 8 _ bytes s.bytes
+           (λ a low _. so_far.keeps a (omega only (low, (slot_is_inside index inside).0)))
+diff -ruN -x build a/rattle/bootstrap/proof/src/Control/Entering.antt b/rattle/bootstrap/proof/src/Control/Entering.antt
+--- a/rattle/bootstrap/proof/src/Control/Entering.antt
++++ b/rattle/bootstrap/proof/src/Control/Entering.antt
+@@ -93,20 +93,20 @@
+     (goal : Goal (runner_of host))
+     (counts : (goal.steps ≤ start.steps) × (goal.instructions ≤ start.instructions)) (offset : ℕ)
+     (is_at : host.chip.program_counter start.cpu.registers ≡ linked.start + offset) where
+-  abbrev with_thread : Thread → World (runner_of host)
++  abbrev pub with_thread : Thread → World (runner_of host)
+   with_thread thread = record (world_of (runner_of host) start) { thread = thread }
+ 
+-  abbrev Running : Computation → (pc : ℕ) → Core → Type 0
++  abbrev pub Running : Computation → (pc : ℕ) → Core → Type 0
+   Running tree = From goal (with_thread (resumed tree site.callers))
+ 
+-  waits_in : (found : Option Function)
++  pub waits_in : (found : Option Function)
+       → (next : Computation) × (Mir.tree_for host.setting.program found
+             (call site.callee site.arguments site.result_type)
+           ≡ reserving true for_frame next)
+   waits_in (some _) = (_, refl)
+   waits_in none = (_, refl)
+ 
+-  is_waiting : (next : Computation)
++  pub is_waiting : (next : Computation)
+       → Mir.enter host.setting.program (call site.callee site.arguments site.result_type)
+         ≡ reserving true for_frame next
+       → start.thread ≡ at_builtin (reserve for_frame) (λ _. next) site.callers
+@@ -153,7 +153,7 @@
+     (counts : (goal.steps ≤ start.steps) × (goal.instructions ≤ start.instructions)) (offset : ℕ)
+     (is_at : host.chip.program_counter start.cpu.registers ≡ linked.start + offset)
+     {pc : ℕ} {s : Core} where
+-  along : {tree same : Computation} → tree ≡ same → Running host site start is_entry goal counts offset is_at same pc s → Running host site start is_entry goal counts offset is_at tree pc s
++  pub along : {tree same : Computation} → tree ≡ same → Running host site start is_entry goal counts offset is_at same pc s → Running host site start is_entry goal counts offset is_at tree pc s
+   along equal = subst⁻¹ (λ t. Running host site start is_entry goal counts offset is_at t pc s) equal
+ 
+   pub unless_fault : {A : Type 0} (option : Option A) (next : A → Computation)
+@@ -180,7 +180,7 @@
+     (counts : (goal.steps ≤ start.steps) × (goal.instructions ≤ start.instructions)) (offset : ℕ)
+     (is_at : host.chip.program_counter start.cpu.registers ≡ linked.start + offset)
+     (planned : Planned host site start is_entry) where
+-  abbrev whole_body : Locals → Computation
++  abbrev pub whole_body : Locals → Computation
+   whole_body locals =
+       run_body planned.context (local_types planned.f) planned.f.body locals >>= λ flow.
+       or_fault (returned_value planned.context planned.f.result flow)
+@@ -222,29 +222,29 @@
+                         subst (λ it. Running host site start is_entry goal counts offset is_at (whole_body it) pc s) same_locals
+                           (rest (is_result ∙ ap some is_expected) typed)))))))
+ 
+-mod _ {linked : Linked} (host : Host linked) (x86 : RunsX86 host.chip) (site : CallSite)
+-    (start : State (the_processor (runner_of host)))
+-    (is_entry : IsOwnEntry (the_processor (runner_of host)) host.setting site start)
+-    (goal : Goal (runner_of host))
+-    (counts : (goal.steps ≤ start.steps) × (goal.instructions ≤ start.instructions)) (offset : ℕ)
+-    (is_at : host.chip.program_counter start.cpu.registers ≡ linked.start + offset)
+-    (planned : Planned host site start is_entry) where
+-  abbrev receiving : Option Command → Code
++  abbrev pub receiving : Option Command → Code
+   receiving found = or_invalid (bind found λ it. some (command_code host.places it))
+ 
+-  has_command : (found : Option Command) {from : ℕ}
++  pub has_command : (found : Option Command) {from : ℕ}
+       → Placed.At linked.text (receiving found) from
+       → (command : Command) × (found ≡ some command)
+   has_command (some command) _ = (command, refl)
+   has_command none never = absurd (not_invalid never)
+ 
++mod _ {linked : Linked} (host : Host linked) (x86 : RunsX86 host.chip) (site : CallSite)
++    (start : State (the_processor (runner_of host)))
++    (is_entry : IsOwnEntry (the_processor (runner_of host)) host.setting site start)
++    (goal : Goal (runner_of host))
++    (counts : (goal.steps ≤ start.steps) × (goal.instructions ≤ start.instructions)) (offset : ℕ)
++    (is_at : host.chip.program_counter start.cpu.registers ≡ linked.start + offset)
++    (planned : Planned host site start is_entry) where
+   mod _ (entered : Entered host site start is_entry planned) where
+     abbrev this : Activation linked
+     this = activation_of host site start is_entry planned entered
+ 
+     receives : (from : ℕ) (s : Core) (tree : Computation)
+         → let count = length planned.f.parameters in
+-          let last = receiving (receive_all planned.plan count) in
++          let last = receiving host site start is_entry goal counts offset is_at planned (receive_all planned.plan count) in
+           have_types planned.context site.arguments planned.f.parameters ≡ true
+           → Placed.At linked.text (spill_registers count ++ last) from
+           → IsOpen this 0 s
+@@ -255,8 +255,8 @@
+     receives from s _ typed code opened rest =
+         let count = length planned.f.parameters in
+         let order = is_ordered this in
+-        let (command, found) = has_command _ (rest_of code) in
+-        let same = ap receiving found in
++        let (command, found) = has_command host site start is_entry goal counts offset is_at planned _ (rest_of code) in
++        let same = ap (receiving host site start is_entry goal counts offset is_at planned) found in
+         let middle = past (spill_registers count) from in
+         runs_spills this x86 count from s (first_of code) opened λ t now. assume_valid λ valid.
+           let (can_run, frame) = receives_all this typed t now valid.well_formed command found in
+diff -ruN -x build a/rattle/bootstrap/proof/src/Control/Returning.antt b/rattle/bootstrap/proof/src/Control/Returning.antt
+--- a/rattle/bootstrap/proof/src/Control/Returning.antt
++++ b/rattle/bootstrap/proof/src/Control/Returning.antt
+@@ -105,13 +105,13 @@
+         (changes address, is_above, is_theirs, frame.keeps_callers address is_above is_theirs);
+ }
+ 
+-mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip) (goal : Goal (runner_of this.host))
++mod _ {linked : Linked} (this : Activation linked) (goal : Goal (runner_of this.host))
+     (scope : Scope this) (value : Value) (h : Heap)
+     (has_no_blocks : (id : BlockId) → scope.blocks id ≡ none)
+     (exits : (now : State (the_processor (runner_of this.host)))
+       → IsExit (the_processor (runner_of this.host)) this.host.setting this.site this.start now
+       → goal.Holds now) where
+-  limits :
++  pub limits :
+       (this.host.setting.stack.start + 4112 ≤ stack_pointer this)
+       × (stack_pointer this + this.plan.size ≡ frame_pointer this)
+       × (frame_pointer this + 16 ≤ arguments_top this)
+@@ -124,10 +124,10 @@
+       (order.has_reserve, order.has_frame, order.has_return, order.is_low,
+         omega only order.has_plan, scope.has_top.0, omega only (order.has_plan, scope.has_top))
+ 
+-  abbrev signature : Signature
++  abbrev pub signature : Signature
+   signature = signature_for this.host.setting (routine_of this.site) this.site.arguments
+ 
+-  has_passing : signature.result ≡ word_passing this.site.result_type
++  pub has_passing : signature.result ≡ word_passing this.site.result_type
+   has_passing =
+       ap
+         (λ way.
+@@ -135,20 +135,20 @@
+             this.site.arguments).result)
+         this.by_words
+ 
+-  abbrev Reaching : (pc : ℕ) → Core → Type 0
++  abbrev pub Reaching : (pc : ℕ) → Core → Type 0
+   Reaching = From goal (world_at this this.start.frames (pure value) h)
+ 
+-  abbrev HasResult : Passing → Core → Type 0
++  abbrev pub HasResult : Passing → Core → Type 0
+   HasResult passing t =
+       Holds this.host.setting.program.declarations (encoding_in this h.memory) value
+         (result_bytes this.host.setting (record signature { result = passing }) (entry_core this) t)
+ 
+-  abbrev HasGone : (pc : ℕ) → Core → Type 0
++  abbrev pub HasGone : (pc : ℕ) → Core → Type 0
+   HasGone pc t =
+       HasReturned this.host.setting signature (entry_core this) (encoding_in this h.memory) value pc
+         (record t { flags = unknown_flags })
+ 
+-  is_out : (pc : ℕ) (t : Core)
++  pub is_out : (pc : ℕ) (t : Core)
+       → InFrame (the_start this) (Described this) scope.blocks h.memory t.bytes
+       → HasGone pc t
+       → Reaching pc t
+@@ -179,17 +179,17 @@
+             }));
+   }
+ 
+-  record IsLeaving (t : Core) : Type 0 where
+-    registers : HasRegisters this t
+-    in_frame : InFrame (the_start this) (Described this) scope.blocks h.memory t.bytes
+-    has_return_address :
++  pub record IsLeaving (t : Core) : Type 0 where
++    pub registers : HasRegisters this t
++    pub in_frame : InFrame (the_start this) (Described this) scope.blocks h.memory t.bytes
++    pub has_return_address :
+         read_bytes 8 (frame_pointer this + 8) t.bytes
+         ≡ read_bytes 8 (frame_pointer this + 8) this.start.cpu.bytes
+-    saves_rbp : read_bytes 8 (frame_pointer this) t.bytes ≡ (entry_core this).register Rbp
+-    is_hidden :
++    pub saves_rbp : read_bytes 8 (frame_pointer this) t.bytes ≡ (entry_core this).register Rbp
++    pub is_hidden :
+         (address : ℕ) → IsOwn this address → is_private this.host.setting h.memory address ≡ true
+ 
+-  same_result : (t : Core) (top base : ℕ)
++  pub same_result : (t : Core) (top base : ℕ)
+       → HasResult signature.result t
+       → HasResult signature.result
+           (set_register Rsp (top + 8) (set_register Rbp base (set_register Rsp top t)))
+@@ -198,23 +198,29 @@
+         (λ is. let passing = has_passing ∙ passes_word _ is in rw passing (rw passing at it))
+         λ is. let passing = has_passing ∙ passes_address _ is in rw passing (rw passing at it)
+ 
++mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip) (goal : Goal (runner_of this.host))
++    (scope : Scope this) (value : Value) (h : Heap)
++    (has_no_blocks : (id : BlockId) → scope.blocks id ≡ none)
++    (exits : (now : State (the_processor (runner_of this.host)))
++      → IsExit (the_processor (runner_of this.host)) this.host.setting this.site this.start now
++      → goal.Holds now) where
+   leaves : (from : ℕ) (t : Core)
+       → IsAt this leave from
+-      → IsLeaving t
+-      → HasResult signature.result t
+-      → Reaching from t
++      → IsLeaving this goal scope value h has_no_blocks exits t
++      → HasResult this goal scope value h has_no_blocks exits (signature this goal scope value h has_no_blocks exits).result t
++      → Reaching this goal scope value h has_no_blocks exits from t
+   unfolding leave
+   leaves from t code leaving has_result =
+       let top = effective (above Rbp 8) t in
+       let base = effective (above Rbp 0) t in
+-      let is_top : top ≡ frame_pointer this + 8 = omega only (limits, leaving.registers.rbp) in
+-      let is_base : base ≡ frame_pointer this = omega only (limits, leaving.registers.rbp) in
++      let is_top : top ≡ frame_pointer this + 8 = omega only ((limits this goal scope value h has_no_blocks exits), leaving.registers.rbp) in
++      let is_base : base ≡ frame_pointer this = omega only ((limits this goal scope value h has_no_blocks exits), leaving.registers.rbp) in
+       let is_ours = λ (a : ℕ) (low : frame_pointer this ≤ a) (high : a < frame_pointer this + 16).
+-        leaving.is_hidden a (inr (omega only (low, high, limits))) in
++        leaving.is_hidden a (inr (omega only (low, high, (limits this goal scope value h has_no_blocks exits)))) in
+       let is_back =
+         ap (λ a. read_bytes 8 a t.bytes) is_top
+         ∙ leaving.has_return_address
+-        ∙ ap (λ a. read_bytes 8 a this.start.cpu.bytes) (omega only limits) in
++        ∙ ap (λ a. read_bytes 8 a this.start.cpu.bytes) (omega only (limits this goal scope value h has_no_blocks exits)) in
+       step x86 (Lea Rsp (above Rbp 8)) (first_of code) tt tt refl (
+         step x86 (Mov Rbp (Mem (above Rbp 0))) (first_of (rest_of code)) tt
+           (λ a low high.
+@@ -225,196 +231,221 @@
+             (λ a low high.
+               grind_qf only (is_ours a (omega only (low, is_top)) (omega only (high, is_top))))
+             refl
+-            (is_out (read_bytes 8 top t.bytes)
++            (is_out this goal scope value h has_no_blocks exits (read_bytes 8 top t.bytes)
+               (set_register Rsp (top + 8)
+                 (set_register Rbp (read_bytes 8 base t.bytes) (set_register Rsp top t)))
+               leaving.in_frame
+               (record {
+                 has_result =
+-                    same_result t top (read_bytes 8 base t.bytes) has_result;
+-                is_back = (is_back, omega only (is_top, limits));
++                    same_result this goal scope value h has_no_blocks exits t top (read_bytes 8 base t.bytes) has_result;
++                is_back = (is_back, omega only (is_top, (limits this goal scope value h has_no_blocks exits)));
+                 keeps_registers = cc only (leaving.registers.others,
+                     ap (λ a. read_bytes 8 a t.bytes) is_base ∙ leaving.saves_rbp);
+               }))))
+ 
+-  mod _ (pc : ℕ) (s : Core) (it : Returns this scope value h.memory pc s)
+-      (is_typed : has_type this.context value this.f.result ≡ true)
+-      (well_formed : IsWellFormed this.host.setting h.memory s.bytes) where
+-    as_declared : {actual : ℕ → ℕ}
+-        → Holds this.context.declarations (encoding_in this h.memory) value actual
+-        → Holds this.host.setting.program.declarations (encoding_in this h.memory) value actual
+-    as_declared {actual} =
+-        subst (λ own. Holds own (encoding_in this h.memory) value actual) this.same_declarations
+-
+-    is_hidden : (address : ℕ)
+-        → IsOwn this address ⊎ IsScratch this scope address
+-        → is_private this.host.setting h.memory address ≡ true
+-    is_hidden = is_unreachable it.ready.frame.is_laid_out well_formed
+-
+-    by_word :
+-        is_word this.site.result_type ≡ true
+-        → bind (as_word this.context this.plan it.source) (λ own. some (put Rax own ++ leave))
+-          ≡ some it.code
+-        → Reaching pc s
+-    by_word is found =
+-        let (own, is_own, same) = bind_found (as_word this.context this.plan it.source) _ found in
+-        let code = subst⁻¹ (λ c. IsAt this c pc) (some-injective _ _ same) it.is_at in
+-        let frame = it.ready.frame.is_laid_out in
+-        puts_word x86 {scope = scope} Rax it.source own value is_own it.reads (first_of code)
+-          it.ready.registers.rbp it.ready.frame
+-          λ word holds.
+-            leaves _ (set_register Rax word s) (rest_of code)
+-              (record {
+-                registers = record {
+-                  rsp = it.ready.registers.rsp;
+-                  rbp = it.ready.registers.rbp;
+-                  others = it.ready.registers.others;
+-                };
+-                in_frame = frame.in_frame;
+-                has_return_address = frame.has_return_address;
+-                saves_rbp = frame.saves_rbp;
+-                is_hidden = λ a own_it. is_hidden a (inl own_it);
+-              })
+-              (subst⁻¹ (λ passing. HasResult passing (set_register Rax word s))
+-                (has_passing ∙ passes_word _ is) (as_declared holds))
+-
+-    abbrev now : Poised this scope it.locals h s
+-    now = record {
+-      registers = it.ready.registers;
+-      frame = it.ready.frame;
+-      well_formed = well_formed;
+-    }
+-
+-    finds_place :
+-        Is (scene_at now) (load Bits64 (below result_depth)) ((entry_core this).register R11)
+-    unfolding CanCompute value_of
+-    finds_place = record {
+-      can_compute = (omega only limits,
+-          frame_is_readable it.ready.frame.is_laid_out well_formed h refl _ 8 (omega only limits)
+-            λ a low high. inl (inr (omega only (limits, low, high))));
+-      has_value = it.ready.frame.is_laid_out.has_result_address;
+-    }
+-
+-    by_place :
+-        is_word this.site.result_type ≡ false
+-        → bind
+-            (write this.context this.plan this.host.places it.source
+-              (object (load Bits64 (below result_depth)) this.site.result_type))
+-            (λ writes. some (command_code this.host.places writes ++ leave))
+-          ≡ some it.code
+-        → Reaching pc s
+-    by_place is found =
+-        let ty = this.site.result_type in
+-        let setting = this.host.setting in
+-        let to = object (load Bits64 (below result_depth)) ty in
+-        let (command, is_command, same) =
+-          bind_found (write this.context this.plan this.host.places it.source to) _ found in
+-        let code = subst⁻¹ (λ c. IsAt this c pc) (some-injective _ _ same) it.is_at in
+-        let frame = it.ready.frame.is_laid_out in
+-        let is_of = is_of_type this.context value this.f.result ty this.has_result is_typed in
+-        let (layout, _, has_layout, _) = encoding_of this.context.declarations value ty is_of in
+-        let sized = has_size this.context.declarations ty layout has_layout in
+-        let target = (entry_core this).register R11 in
+-        let passing = has_passing ∙ passes_address _ is in
+-        let is_size : type_size setting.program.declarations ty ≡ layout.size =
+-          ap (λ own. type_size own ty) (sym this.same_declarations)
+-          ∙ size_of_layout this.context.declarations ty layout has_layout in
+-        let is_place : result_place setting signature (entry_core this) ty
+-            ≡ range target (padded layout.size) =
+-          ap (λ own. result_place setting (record signature { result = own }) (entry_core this) ty)
+-            passing
+-          ∙ ap (λ n. range target (padded n)) is_size in
+-        let in_caller =
+-          subst (IsInCaller setting signature (entry_core this) _ _) is_place
+-            this.is_entry.is_call.passes.has_result_place in
+-        let is_above : arguments_top this ≤ target = in_caller.is_above.0 in
+-        let inside : (a : ℕ)
+-            → (target ≤ a) × (a < target + layout.size)
+-            → in_range (range target (padded layout.size)) a ≡ true =
+-          λ a within. grind_qf only within in
+-        let is_lent : (a : ℕ)
+-            → (target ≤ a) × (a < target + layout.size)
+-            → (is_private setting h.memory a ≡ true) × ((the_start this).is_lent a ≡ true) =
+-          λ a within.
+-            (stays_private a (omega only (is_above, within)) (in_caller.each a (inside a within)),
+-              ap (λ part. in_range part a) is_place ∙ inside a within) in
+-        let done =
+-          write_writes (view_of now) it.source to command target layout.size value is_command
+-            it.reads is_of sized finds_place
+-            (λ a low high. grind_qf only ((is_lent a (low, high)).0, limits, is_above, low))
+-            λ index home _ is_home. inr (inr
+-                (omega only (limits, is_above, (home_facts this index home is_home).is_inside))) in
+-        let changes : (t : Core)
+-            → ((a : ℕ) → is_temporary this a ≡ false → t.bytes a ≡ _)
+-            → (a : ℕ)
+-            → (t.bytes a ≡ s.bytes a)
+-              ⊎ IsScratch this scope a
+-              ⊎ ((target ≤ a) × (a < target + layout.size)) =
+-          λ t agrees a. elim (temporary_is_scratch now a) [
+-            | inr is_scratch ↦ inr (inl is_scratch)
+-            | inl is_not ↦
+-                let cases : ((a < target) ⊎ (target + layout.size ≤ a))
+-                    ⊎ ((target ≤ a) × (a < target + layout.size)) =
+-                  omega in
+-                elim cases [
+-                  | inl outside ↦ inl (agrees a is_not ∙ done.changes.only a outside)
+-                  | inr within ↦ inr (inr within)
+-                ]
+-          ] in
+-        run_command x86 command frame (first_of code) it.ready.registers frame.has_image
+-          done.changes.can_run
+-          λ t registers agrees.
+-            let keeps : (a : ℕ)
+-                → (frame_pointer this ≤ a) × (a < frame_pointer this + 16)
+-                → t.bytes a ≡ s.bytes a =
+-              λ a within. elim (changes t agrees a) [
+-                | inl kept ↦ kept
+-                | inr other ↦ absurd (omega only (other, within, limits, is_above))
+-              ] in
+-            leaves _ t (rest_of code)
+-              (record {
+-                registers = registers;
+-                in_frame = frame_after_writes frame.in_frame t.bytes λ a.
+-                    elim (changes t agrees a) [
+-                      | inl kept ↦ inl kept
+-                      | inr (inl is_scratch) ↦
+-                          inr (is_hidden a (inr is_scratch), inl (omega only (is_scratch, limits)))
+-                      | inr (inr within) ↦ inr ((is_lent a within).0, inr (is_lent a within).1)
+-                    ];
+-                has_return_address =
+-                    same_load 8 _ t.bytes s.bytes (λ a low high. keeps a (omega only (low, high)))
+-                    ∙ frame.has_return_address;
+-                saves_rbp =
+-                    same_load 8 _ t.bytes s.bytes (λ a low high. keeps a (omega only (low, high)))
+-                    ∙ frame.saves_rbp;
+-                is_hidden = λ a own_it. is_hidden a (inl own_it);
+-              })
+-              (subst⁻¹ (λ own. HasResult own t) passing
+-                (as_declared (
+-                  holds_moves (bytes_from target t.bytes) done.holds
+-                    λ i _. agrees (target + i) (grind_qf only (limits, is_above)))))
+-      where
+-        stays_private : (a : ℕ)
+-            → arguments_top this ≤ a
+-            → is_private this.host.setting this.start.memory a ≡ true
+-            → is_private this.host.setting h.memory a ≡ true
+-        stays_private =
+-            let frame = it.ready.frame.is_laid_out.in_frame in
+-            let unlent : InFrame (record (the_start this) { is_lent = λ _. false; bytes = s.bytes })
+-                (Described this) scope.blocks h.memory s.bytes =
+-              record {
+-                agree = frame.agree;
+-                grows = frame.grows;
+-                blocks = frame.blocks;
+-                are_new = frame.are_new;
+-                keeps_callers = λ _ _ _. refl;
+-              } in
+-            callers_stay_private unlent well_formed
+-
+-    returns : (test : Bool) → is_word this.site.result_type ≡ test → Reaching pc s
+-    unfolding return_code
+-    returns true is = by_word is (rw is at it.is_code)
+-    returns false is = by_place is (rw is at it.is_code)
++mod _ {linked : Linked} (this : Activation linked) (goal : Goal (runner_of this.host))
++    (scope : Scope this) (value : Value) (h : Heap)
++    (has_no_blocks : (id : BlockId) → scope.blocks id ≡ none)
++    (exits : (now : State (the_processor (runner_of this.host)))
++      → IsExit (the_processor (runner_of this.host)) this.host.setting this.site this.start now
++      → goal.Holds now)
++    (pc : ℕ) (s : Core) (it : Returns this scope value h.memory pc s) (is_typed : has_type this.context value this.f.result ≡ true) (well_formed : IsWellFormed this.host.setting h.memory s.bytes) where
++  pub as_declared : {actual : ℕ → ℕ}
++      → Holds this.context.declarations (encoding_in this h.memory) value actual
++      → Holds this.host.setting.program.declarations (encoding_in this h.memory) value actual
++  as_declared {actual} =
++      subst (λ own. Holds own (encoding_in this h.memory) value actual) this.same_declarations
++
++  pub is_hidden : (address : ℕ)
++      → IsOwn this address ⊎ IsScratch this scope address
++      → is_private this.host.setting h.memory address ≡ true
++  is_hidden = is_unreachable it.ready.frame.is_laid_out well_formed
++
++mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip) (goal : Goal (runner_of this.host))
++    (scope : Scope this) (value : Value) (h : Heap)
++    (has_no_blocks : (id : BlockId) → scope.blocks id ≡ none)
++    (exits : (now : State (the_processor (runner_of this.host)))
++      → IsExit (the_processor (runner_of this.host)) this.host.setting this.site this.start now
++      → goal.Holds now)
++    (pc : ℕ) (s : Core) (it : Returns this scope value h.memory pc s) (is_typed : has_type this.context value this.f.result ≡ true) (well_formed : IsWellFormed this.host.setting h.memory s.bytes) where
++  by_word :
++      is_word this.site.result_type ≡ true
++      → bind (as_word this.context this.plan it.source) (λ own. some (put Rax own ++ leave))
++        ≡ some it.code
++      → Reaching this goal scope value h has_no_blocks exits pc s
++  by_word is found =
++      let (own, is_own, same) = bind_found (as_word this.context this.plan it.source) _ found in
++      let code = subst⁻¹ (λ c. IsAt this c pc) (some-injective _ _ same) it.is_at in
++      let frame = it.ready.frame.is_laid_out in
++      puts_word x86 {scope = scope} Rax it.source own value is_own it.reads (first_of code)
++        it.ready.registers.rbp it.ready.frame
++        λ word holds.
++          leaves this x86 goal scope value h has_no_blocks exits _ (set_register Rax word s) (rest_of code)
++            (record {
++              registers = record {
++                rsp = it.ready.registers.rsp;
++                rbp = it.ready.registers.rbp;
++                others = it.ready.registers.others;
++              };
++              in_frame = frame.in_frame;
++              has_return_address = frame.has_return_address;
++              saves_rbp = frame.saves_rbp;
++              is_hidden = λ a own_it. is_hidden this goal scope value h has_no_blocks exits pc s it is_typed well_formed a (inl own_it);
++            })
++            (subst⁻¹ (λ passing. HasResult this goal scope value h has_no_blocks exits passing (set_register Rax word s))
++              ((has_passing this goal scope value h has_no_blocks exits) ∙ passes_word _ is) (as_declared this goal scope value h has_no_blocks exits pc s it is_typed well_formed holds))
++
++mod _ {linked : Linked} (this : Activation linked) (goal : Goal (runner_of this.host))
++    (scope : Scope this) (value : Value) (h : Heap)
++    (has_no_blocks : (id : BlockId) → scope.blocks id ≡ none)
++    (exits : (now : State (the_processor (runner_of this.host)))
++      → IsExit (the_processor (runner_of this.host)) this.host.setting this.site this.start now
++      → goal.Holds now)
++    (pc : ℕ) (s : Core) (it : Returns this scope value h.memory pc s) (is_typed : has_type this.context value this.f.result ≡ true) (well_formed : IsWellFormed this.host.setting h.memory s.bytes) where
++  abbrev pub now : Poised this scope it.locals h s
++  now = record {
++    registers = it.ready.registers;
++    frame = it.ready.frame;
++    well_formed = well_formed;
++  }
++
++  pub finds_place :
++      Is (scene_at now) (load Bits64 (below result_depth)) ((entry_core this).register R11)
++  unfolding CanCompute value_of
++  finds_place = record {
++    can_compute = (omega only (limits this goal scope value h has_no_blocks exits),
++        frame_is_readable it.ready.frame.is_laid_out well_formed h refl _ 8 (omega only (limits this goal scope value h has_no_blocks exits))
++          λ a low high. inl (inr (omega only ((limits this goal scope value h has_no_blocks exits), low, high))));
++    has_value = it.ready.frame.is_laid_out.has_result_address;
++  }
++
++mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip) (goal : Goal (runner_of this.host))
++    (scope : Scope this) (value : Value) (h : Heap)
++    (has_no_blocks : (id : BlockId) → scope.blocks id ≡ none)
++    (exits : (now : State (the_processor (runner_of this.host)))
++      → IsExit (the_processor (runner_of this.host)) this.host.setting this.site this.start now
++      → goal.Holds now)
++    (pc : ℕ) (s : Core) (it : Returns this scope value h.memory pc s) (is_typed : has_type this.context value this.f.result ≡ true) (well_formed : IsWellFormed this.host.setting h.memory s.bytes) where
++  by_place :
++      is_word this.site.result_type ≡ false
++      → bind
++          (write this.context this.plan this.host.places it.source
++            (object (load Bits64 (below result_depth)) this.site.result_type))
++          (λ writes. some (command_code this.host.places writes ++ leave))
++        ≡ some it.code
++      → Reaching this goal scope value h has_no_blocks exits pc s
++  by_place is found =
++      let ty = this.site.result_type in
++      let setting = this.host.setting in
++      let to = object (load Bits64 (below result_depth)) ty in
++      let (command, is_command, same) =
++        bind_found (write this.context this.plan this.host.places it.source to) _ found in
++      let code = subst⁻¹ (λ c. IsAt this c pc) (some-injective _ _ same) it.is_at in
++      let frame = it.ready.frame.is_laid_out in
++      let is_of = is_of_type this.context value this.f.result ty this.has_result is_typed in
++      let (layout, _, has_layout, _) = encoding_of this.context.declarations value ty is_of in
++      let sized = has_size this.context.declarations ty layout has_layout in
++      let target = (entry_core this).register R11 in
++      let passing = (has_passing this goal scope value h has_no_blocks exits) ∙ passes_address _ is in
++      let is_size : type_size setting.program.declarations ty ≡ layout.size =
++        ap (λ own. type_size own ty) (sym this.same_declarations)
++        ∙ size_of_layout this.context.declarations ty layout has_layout in
++      let is_place : result_place setting (signature this goal scope value h has_no_blocks exits) (entry_core this) ty
++          ≡ range target (padded layout.size) =
++        ap (λ own. result_place setting (record (signature this goal scope value h has_no_blocks exits) { result = own }) (entry_core this) ty)
++          passing
++        ∙ ap (λ n. range target (padded n)) is_size in
++      let in_caller =
++        subst (IsInCaller setting (signature this goal scope value h has_no_blocks exits) (entry_core this) _ _) is_place
++          this.is_entry.is_call.passes.has_result_place in
++      let is_above : arguments_top this ≤ target = in_caller.is_above.0 in
++      let inside : (a : ℕ)
++          → (target ≤ a) × (a < target + layout.size)
++          → in_range (range target (padded layout.size)) a ≡ true =
++        λ a within. grind_qf only within in
++      let is_lent : (a : ℕ)
++          → (target ≤ a) × (a < target + layout.size)
++          → (is_private setting h.memory a ≡ true) × ((the_start this).is_lent a ≡ true) =
++        λ a within.
++          (stays_private a (omega only (is_above, within)) (in_caller.each a (inside a within)),
++            ap (λ part. in_range part a) is_place ∙ inside a within) in
++      let done =
++        write_writes (view_of (now this goal scope value h has_no_blocks exits pc s it is_typed well_formed)) it.source to command target layout.size value is_command
++          it.reads is_of sized (finds_place this goal scope value h has_no_blocks exits pc s it is_typed well_formed)
++          (λ a low high. grind_qf only ((is_lent a (low, high)).0, (limits this goal scope value h has_no_blocks exits), is_above, low))
++          λ index home _ is_home. inr (inr
++              (omega only ((limits this goal scope value h has_no_blocks exits), is_above, (home_facts this index home is_home).is_inside))) in
++      let changes : (t : Core)
++          → ((a : ℕ) → is_temporary this a ≡ false → t.bytes a ≡ _)
++          → (a : ℕ)
++          → (t.bytes a ≡ s.bytes a)
++            ⊎ IsScratch this scope a
++            ⊎ ((target ≤ a) × (a < target + layout.size)) =
++        λ t agrees a. elim (temporary_is_scratch (now this goal scope value h has_no_blocks exits pc s it is_typed well_formed) a) [
++          | inr is_scratch ↦ inr (inl is_scratch)
++          | inl is_not ↦
++              let cases : ((a < target) ⊎ (target + layout.size ≤ a))
++                  ⊎ ((target ≤ a) × (a < target + layout.size)) =
++                omega in
++              elim cases [
++                | inl outside ↦ inl (agrees a is_not ∙ done.changes.only a outside)
++                | inr within ↦ inr (inr within)
++              ]
++        ] in
++      run_command x86 command frame (first_of code) it.ready.registers frame.has_image
++        done.changes.can_run
++        λ t registers agrees.
++          let keeps : (a : ℕ)
++              → (frame_pointer this ≤ a) × (a < frame_pointer this + 16)
++              → t.bytes a ≡ s.bytes a =
++            λ a within. elim (changes t agrees a) [
++              | inl kept ↦ kept
++              | inr other ↦ absurd (omega only (other, within, (limits this goal scope value h has_no_blocks exits), is_above))
++            ] in
++          leaves this x86 goal scope value h has_no_blocks exits _ t (rest_of code)
++            (record {
++              registers = registers;
++              in_frame = frame_after_writes frame.in_frame t.bytes λ a.
++                  elim (changes t agrees a) [
++                    | inl kept ↦ inl kept
++                    | inr (inl is_scratch) ↦
++                        inr (is_hidden this goal scope value h has_no_blocks exits pc s it is_typed well_formed a (inr is_scratch), inl (omega only (is_scratch, (limits this goal scope value h has_no_blocks exits))))
++                    | inr (inr within) ↦ inr ((is_lent a within).0, inr (is_lent a within).1)
++                  ];
++              has_return_address =
++                  same_load 8 _ t.bytes s.bytes (λ a low high. keeps a (omega only (low, high)))
++                  ∙ frame.has_return_address;
++              saves_rbp =
++                  same_load 8 _ t.bytes s.bytes (λ a low high. keeps a (omega only (low, high)))
++                  ∙ frame.saves_rbp;
++              is_hidden = λ a own_it. is_hidden this goal scope value h has_no_blocks exits pc s it is_typed well_formed a (inl own_it);
++            })
++            (subst⁻¹ (λ own. HasResult this goal scope value h has_no_blocks exits own t) passing
++              (as_declared this goal scope value h has_no_blocks exits pc s it is_typed well_formed (
++                holds_moves (bytes_from target t.bytes) done.holds
++                  λ i _. agrees (target + i) (grind_qf only ((limits this goal scope value h has_no_blocks exits), is_above)))))
++    where
++      stays_private : (a : ℕ)
++          → arguments_top this ≤ a
++          → is_private this.host.setting this.start.memory a ≡ true
++          → is_private this.host.setting h.memory a ≡ true
++      stays_private =
++          let frame = it.ready.frame.is_laid_out.in_frame in
++          let unlent : InFrame (record (the_start this) { is_lent = λ _. false; bytes = s.bytes })
++              (Described this) scope.blocks h.memory s.bytes =
++            record {
++              agree = frame.agree;
++              grows = frame.grows;
++              blocks = frame.blocks;
++              are_new = frame.are_new;
++              keeps_callers = λ _ _ _. refl;
++            } in
++          callers_stay_private unlent well_formed
++
++  returns : (test : Bool) → is_word this.site.result_type ≡ test → Reaching this goal scope value h has_no_blocks exits pc s
++  unfolding return_code
++  returns true is = by_word this x86 goal scope value h has_no_blocks exits pc s it is_typed well_formed is (rw is at it.is_code)
++  returns false is = by_place is (rw is at it.is_code)
+ 
+ pub return_runs :
+     {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip) (goal : Goal (runner_of this.host))
+diff -ruN -x build a/rattle/bootstrap/proof/src/Control/Routines/Calling.antt b/rattle/bootstrap/proof/src/Control/Routines/Calling.antt
+--- a/rattle/bootstrap/proof/src/Control/Routines/Calling.antt
++++ b/rattle/bootstrap/proof/src/Control/Routines/Calling.antt
+@@ -200,9 +200,9 @@
+     → leb top address && not (in_range (range top 0) address) ≡ true
+ is_past top address is_above = grind_qf only is_above
+ 
+-mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip) (goal : Goal (runner_of this.host))
++mod _ {linked : Linked} (this : Activation linked) (goal : Goal (runner_of this.host))
+     (scope : Scope this) (locals : Locals) (h : Heap) where
+-  limits :
++  pub limits :
+       (this.host.setting.stack.start + 4112 ≤ stack_pointer this)
+       × (stack_pointer this + this.plan.size ≡ frame_pointer this)
+       × (frame_pointer this + 16 ≤ arguments_top this)
+@@ -216,7 +216,7 @@
+       (order.has_reserve, order.has_frame, order.has_return, order.is_inside, order.is_low,
+         omega only order.has_plan, scope.has_top.0, omega only (order.has_plan, scope.has_top))
+ 
+-  blocks_are_above : {bytes : ℕ → ℕ}
++  pub blocks_are_above : {bytes : ℕ → ℕ}
+       → IsFrame this scope locals h.memory bytes
+       → (id : BlockId) (part : Block) → own_part this.host.setting h.memory id ≡ some part
+       → lies_on
+@@ -234,208 +234,212 @@
+               ((the_start this).stack_is_free id part is_theirs)
+       ]
+ 
+-  mod _ (o : Builtin) (routine : Routine) (arguments : List Value)
+-      (is_routine : IsRoutine o routine arguments) (children : BuiltinAnswer o → Computation)
+-      (same_frames : frames_after (at_builtin o children this.site.callers) scope.frames
+-        ≡ scope.frames) where
+-    abbrev Reaching : (pc : ℕ) → Core → Type 0
+-    Reaching = From goal (world_on this scope.frames (at_builtin o children this.site.callers) h)
++mod _ {linked : Linked} (this : Activation linked) (goal : Goal (runner_of this.host))
++    (scope : Scope this) (locals : Locals) (h : Heap)
++    (o : Builtin) (routine : Routine) (arguments : List Value) (is_routine : IsRoutine o routine arguments) (children : BuiltinAnswer o → Computation) (same_frames : frames_after (at_builtin o children this.site.callers) scope.frames ≡ scope.frames) where
++  abbrev pub Reaching : (pc : ℕ) → Core → Type 0
++  Reaching = From goal (world_on this scope.frames (at_builtin o children this.site.callers) h)
+ 
+-    abbrev Answered : (back : ℕ) → Type 0
+-    Answered back =
+-        (answer : BuiltinAnswer o) (later : Heap) (u : Core)
+-        → Ready this scope locals later.memory u
+-        → IsInWord this later.memory (routine_result o answer) (u.register Rax)
+-        → At this goal scope.frames (children answer) later back u
++  abbrev pub Answered : (back : ℕ) → Type 0
++  Answered back =
++      (answer : BuiltinAnswer o) (later : Heap) (u : Core)
++      → Ready this scope locals later.memory u
++      → IsInWord this later.memory (routine_result o answer) (u.register Rax)
++      → At this goal scope.frames (children answer) later back u
+ 
+-    -- The call has pushed its return address.
+-    enters : (address back place : ℕ) (s : Core)
+-        → this.host.setting.image.entry routine ≡ some address
+-        → IsUserAddress back
+-        → HasRegisters this s
+-        → IsFrame this scope locals h.memory (push back (set_register R11 place s)).bytes
+-        → InRegisters this h.memory s.register 0 arguments
+-        → Answered back
+-        → Reaching address (push back (set_register R11 place s))
+-    enters address back place s is_entry is_low has frame are_given answered =
+-        let setting = this.host.setting in
+-        let rsp = s.register Rsp in
+-        let t = set_flags unknown_flags (push back (set_register R11 place s)) in
+-        let signature = signature_by word_passing arguments (scalar Ty.unit) in
+-        let (has_arguments, no_stack) =
+-          passes_words this h.memory signature t (is_private setting h.memory) arguments 0
+-            (still_in_registers this h.memory back place s arguments 0 are_given) in
+-        let has_top : arguments_end setting signature t ≡ stack_pointer this =
+-          omega only (no_stack, limits, has.rsp) in
+-        let goes_back : return_address setting signature t ≡ back =
+-          omega only (load-stored 8 (rsp - 8) back s.bytes, is_low) in
+-        let has_limit : s.register R15 ≡ (entry_core this).register R15 =
+-          ap (λ others. get_or others 4 0) has.others in
+-        let entered = this.is_entry.is_call.passes in
+-        let nobody : RattleLanguage.Value.Callee = record { id = 0; generic_args = [] } in
+-        let is_start : IsStart setting signature t (encoding_in this h.memory)
+-            (is_private setting h.memory) (any_view nobody) nobody arguments (scalar Ty.unit) =
+-          record {
+-            has_arguments = has_arguments;
+-            has_descriptor = λ _ _. refl;
+-            has_result_place = record {
+-              is_above = omega only (has_top, limits);
+-              each = λ a inside. absurd (not_in_empty _ a inside);
+-            };
+-            can_return = subst⁻¹ IsUserAddress goes_back is_low;
+-            is_aligned =
+-                omega only (limits, has.rsp, entered.is_aligned, this.is_planned.is_ordered);
+-            has_thread_pointer =
+-                ap (λ others. get_or others 3 0) has.others ∙ entered.has_thread_pointer;
+-            has_limit = omega only (has_limit, entered.has_limit);
+-            is_above_limit = omega only (has_limit, entered.has_limit, limits, has.rsp);
+-          } in
++  -- The call has pushed its return address.
++  pub enters : (address back place : ℕ) (s : Core)
++      → this.host.setting.image.entry routine ≡ some address
++      → IsUserAddress back
++      → HasRegisters this s
++      → IsFrame this scope locals h.memory (push back (set_register R11 place s)).bytes
++      → InRegisters this h.memory s.register 0 arguments
++      → Answered back
++      → Reaching address (push back (set_register R11 place s))
++  enters address back place s is_entry is_low has frame are_given answered =
++      let setting = this.host.setting in
++      let rsp = s.register Rsp in
++      let t = set_flags unknown_flags (push back (set_register R11 place s)) in
++      let signature = signature_by word_passing arguments (scalar Ty.unit) in
++      let (has_arguments, no_stack) =
++        passes_words this h.memory signature t (is_private setting h.memory) arguments 0
++          (still_in_registers this h.memory back place s arguments 0 are_given) in
++      let has_top : arguments_end setting signature t ≡ stack_pointer this =
++        omega only (no_stack, (limits this goal scope locals h), has.rsp) in
++      let goes_back : return_address setting signature t ≡ back =
++        omega only (load-stored 8 (rsp - 8) back s.bytes, is_low) in
++      let has_limit : s.register R15 ≡ (entry_core this).register R15 =
++        ap (λ others. get_or others 4 0) has.others in
++      let entered = this.is_entry.is_call.passes in
++      let nobody : RattleLanguage.Value.Callee = record { id = 0; generic_args = [] } in
++      let is_start : IsStart setting signature t (encoding_in this h.memory)
++          (is_private setting h.memory) (any_view nobody) nobody arguments (scalar Ty.unit) =
+         record {
+-          reaches = λ registers steps count shows counts. assumes λ valid.
+-              let now =
+-                state_of (world_on this scope.frames (at_builtin o children this.site.callers) h)
+-                  registers t.bytes steps count in
+-              let is_core : core_of this.host.chip now.cpu ≡ t = λ i. record t {
+-                register = shows.register i;
+-                xmm = shows.xmm i;
+-                wide = shows.wide i;
+-              } in
+-              let is_top : arguments_end setting signature (core_of this.host.chip now.cpu)
+-                  ≡ stack_pointer this =
+-                ap (arguments_end setting signature) is_core ∙ has_top in
+-              by_routine refl is_routine
+-                (as_call this.host now is_routine
+-                  (is_entry ∙ ap some (sym shows.is_at), frame.is_laid_out.in_frame.agree)
+-                  (subst⁻¹
+-                      (λ it.
+-                        IsStart setting signature it (encoding_in this h.memory)
+-                          (is_private setting h.memory) (any_view nobody) nobody arguments
+-                          (scalar Ty.unit))
+-                      is_core is_start,
+-                    λ id part is_own.
++          has_arguments = has_arguments;
++          has_descriptor = λ _ _. refl;
++          has_result_place = record {
++            is_above = omega only (has_top, (limits this goal scope locals h));
++            each = λ a inside. absurd (not_in_empty _ a inside);
++          };
++          can_return = subst⁻¹ IsUserAddress goes_back is_low;
++          is_aligned =
++              omega only ((limits this goal scope locals h), has.rsp, entered.is_aligned, this.is_planned.is_ordered);
++          has_thread_pointer =
++              ap (λ others. get_or others 3 0) has.others ∙ entered.has_thread_pointer;
++          has_limit = omega only (has_limit, entered.has_limit);
++          is_above_limit = omega only (has_limit, entered.has_limit, (limits this goal scope locals h), has.rsp);
++        } in
++      record {
++        reaches = λ registers steps count shows counts. assumes λ valid.
++            let now =
++              state_of (world_on this scope.frames (at_builtin o children this.site.callers) h)
++                registers t.bytes steps count in
++            let is_core : core_of this.host.chip now.cpu ≡ t = λ i. record t {
++              register = shows.register i;
++              xmm = shows.xmm i;
++              wide = shows.wide i;
++            } in
++            let is_top : arguments_end setting signature (core_of this.host.chip now.cpu)
++                ≡ stack_pointer this =
++              ap (arguments_end setting signature) is_core ∙ has_top in
++            by_routine refl is_routine
++              (as_call this.host now is_routine
++                (is_entry ∙ ap some (sym shows.is_at), frame.is_laid_out.in_frame.agree)
++                (subst⁻¹
++                    (λ it.
++                      IsStart setting signature it (encoding_in this h.memory)
++                        (is_private setting h.memory) (any_view nobody) nobody arguments
++                        (scalar Ty.unit))
++                    is_core is_start,
++                  λ id part is_own.
++                    subst⁻¹
++                      (λ top.
++                        lies_on (range top (end_of setting.stack - top)) part.addresses ≡ true)
++                      is_top (blocks_are_above this goal scope locals h frame id part is_own)))
++              λ answer later is_return.
++                let it = as_return this.host now is_routine _ later is_return in
++                let u = core_of this.host.chip later.cpu in
++                let hidden = is_hidden frame.is_laid_out valid.0 in
++                let keeps = λ (a : ℕ) (is_above : stack_pointer this ≤ a).
++                  is_past (arguments_end setting signature (core_of this.host.chip now.cpu)) a
++                    (omega only (is_above, is_top)) in
++                let has_returned =
++                  subst
++                    (λ start.
++                      HasReturned setting signature start (encoding _ setting later)
++                        (routine_result o answer)
++                        (this.host.chip.program_counter later.cpu.registers) u)
++                    is_core it.returns in
++                let ready : Ready this scope locals later.memory u = record {
++                  registers = record {
++                    rsp = omega only (has_returned.is_back.1, (limits this goal scope locals h), has.rsp);
++                    rbp = ap (λ saved. get_or saved 1 0) has_returned.keeps_registers ∙ has.rbp;
++                    others =
++                        ap (λ saved. get_or saved 0 0 ∷ drop 2 saved) has_returned.keeps_registers
++                        ∙ has.others;
++                  };
++                  frame =
++                      with_others_changes frame later.memory u.bytes
++                        (record { keeps = it.memory.same_addresses })
++                        (frame_after_others frame.is_laid_out.in_frame (Described this)
++                          hidden.callers it.memory
++                          (λ a is_above _. keeps a (omega only (is_above, (limits this goal scope locals h)))) it.in_sync)
++                        λ a is_own.
++                          it.memory.same_private_bytes a (keeps a (omega only (is_own, (limits this goal scope locals h))))
++                            (hidden.ours a (inl is_own));
++                } in
++                let goes_on : At this goal scope.frames (children answer) (afresh later.memory)
++                    (this.host.chip.program_counter later.cpu.registers) u =
++                  at_address (sym (has_returned.is_back.0 ∙ goes_back)) (
++                    answered answer (afresh later.memory) u ready (
+                       subst⁻¹
+-                        (λ top.
+-                          lies_on (range top (end_of setting.stack - top)) part.addresses ≡ true)
+-                        is_top (blocks_are_above frame id part is_own)))
+-                λ answer later is_return.
+-                  let it = as_return this.host now is_routine _ later is_return in
+-                  let u = core_of this.host.chip later.cpu in
+-                  let hidden = is_hidden frame.is_laid_out valid.0 in
+-                  let keeps = λ (a : ℕ) (is_above : stack_pointer this ≤ a).
+-                    is_past (arguments_end setting signature (core_of this.host.chip now.cpu)) a
+-                      (omega only (is_above, is_top)) in
+-                  let has_returned =
+-                    subst
+-                      (λ start.
+-                        HasReturned setting signature start (encoding _ setting later)
+-                          (routine_result o answer)
+-                          (this.host.chip.program_counter later.cpu.registers) u)
+-                      is_core it.returns in
+-                  let ready : Ready this scope locals later.memory u = record {
+-                    registers = record {
+-                      rsp = omega only (has_returned.is_back.1, limits, has.rsp);
+-                      rbp = ap (λ saved. get_or saved 1 0) has_returned.keeps_registers ∙ has.rbp;
+-                      others =
+-                          ap (λ saved. get_or saved 0 0 ∷ drop 2 saved) has_returned.keeps_registers
+-                          ∙ has.others;
+-                    };
+-                    frame =
+-                        with_others_changes frame later.memory u.bytes
+-                          (record { keeps = it.memory.same_addresses })
+-                          (frame_after_others frame.is_laid_out.in_frame (Described this)
+-                            hidden.callers it.memory
+-                            (λ a is_above _. keeps a (omega only (is_above, limits))) it.in_sync)
+-                          λ a is_own.
+-                            it.memory.same_private_bytes a (keeps a (omega only (is_own, limits)))
+-                              (hidden.ours a (inl is_own));
+-                  } in
+-                  let goes_on : At this goal scope.frames (children answer) (afresh later.memory)
+-                      (this.host.chip.program_counter later.cpu.registers) u =
+-                    at_address (sym (has_returned.is_back.0 ∙ goes_back)) (
+-                      answered answer (afresh later.memory) u ready (
+-                        subst⁻¹
+-                          (λ own.
+-                            Holds own (encoding_in this later.memory) (routine_result o answer)
+-                              (word_bytes (u.register Rax)))
+-                          this.same_declarations has_returned.has_result)) in
+-                  let last = λ (frames : List Frame).
+-                    state_of (world_at this frames (children answer) (afresh later.memory))
+-                      later.cpu.registers later.cpu.bytes (suc steps) count in
+-                  subst⁻¹
+-                    (λ frames.
+-                      Reaches (the_processor (runner_of this.host)) setting goal.Holds
+-                        (last frames))
+-                    same_frames
+-                    (from_state goal (last scope.frames) (omega only counts) goes_on.from);
+-        }
++                        (λ own.
++                          Holds own (encoding_in this later.memory) (routine_result o answer)
++                            (word_bytes (u.register Rax)))
++                        this.same_declarations has_returned.has_result)) in
++                let last = λ (frames : List Frame).
++                  state_of (world_at this frames (children answer) (afresh later.memory))
++                    later.cpu.registers later.cpu.bytes (suc steps) count in
++                subst⁻¹
++                  (λ frames.
++                    Reaches (the_processor (runner_of this.host)) setting goal.Holds
++                      (last frames))
++                  same_frames
++                  (from_state goal (last scope.frames) (omega only counts) goes_on.from);
++      }
+ 
+-    calls : (symbol : Runtime) (passed : List Passed) (home : Home) (from : ℕ) (s : Core)
+-        → let code =
+-            call_code this.host.places this.plan (address_of (routine_item symbol)) passed home in
+-          item_for routine ≡ some (routine_item symbol)
+-          → length arguments ≤ 6
+-          → IsAt this code from
+-          → Ready this scope locals h.memory s
+-          → ((bytes : ℕ → ℕ)
+-              → IsFrame this scope locals h.memory bytes
+-              → ((a : ℕ) → bytes a < 256)
+-              → AreWords this h.memory bytes passed arguments)
+-          → Answered (past code from)
+-          → Reaching from s
+-    unfolding call_code CanCompute
+-    calls symbol passed home from s has_item are_few code ready words answered =
+-        let item = routine_item symbol in
+-        let target = word_code this.host.places (address_of item) 0 in
+-        let test = leb (this.plan.limit + 8 * (length passed - 6)) this.plan.size in
+-        let same = (was_given test target (first_of code)).1 in
+-        let first = given_code test target (first_of code) in
+-        let tail = assemble [ Lea R11 (below Rbp home.depth), CallIndirect Rax ] in
+-        let others =
+-          subst (λ c. IsAt this (pass_all 0 passed ++ tail) (past c from)) same (rest_of code) in
+-        let placed =
+-          has_place x86 {goal = goal} {frames = scope.frames}
+-            {thread = at_builtin o children this.site.callers} {h = h} {from = from} ready item
+-            first in
+-        run_word x86 ready (address_of item) first tt λ t has still _.
+-          assume_valid {runner = runner_of this.host} λ valid.
+-            passes_all x86 still.frame.is_laid_out passed arguments 0 _ t (omega only are_few)
+-              (words t.bytes still.frame valid.well_formed.has_bytes) (first_of others)
+-              still.registers.rbp
+-              λ u set given_all.
+-                let registers = still_has_registers still.registers set.saved in
+-                let frame = subst⁻¹ (IsFrame this scope locals h.memory) set.bytes still.frame in
+-                let place = effective (below Rbp home.depth) u in
+-                let last = first_of (rest_of (rest_of others)) in
+-                let back = past (emit (CallIndirect Rax)) _ in
+-                let is_target : u.register Rax < 2 ^ 47 =
+-                  omega only
+-                    (set.rax, has, placed.2, this.host.places_fit item placed.0 placed.1) in
+-                step x86 (Lea R11 (below Rbp home.depth)) (first_of (rest_of others)) tt tt refl (
+-                  step x86 (CallIndirect Rax) last (is_target, omega only (limits, registers.rsp))
+-                    (λ a low high. grind_qf only (
+-                      is_unreachable frame.is_laid_out valid.well_formed a
+-                        (inr (inl (omega only (low, high, limits, registers.rsp))))))
+-                    refl
+-                    (enters (u.register Rax) back place u
+-                      (this.host.entry routine item _ has_item placed
+-                        ∙ ap some (sym (set.rax ∙ has)))
+-                      (ends_low last) registers
+-                      (with_scratch frame valid.well_formed _ λ a.
+-                        by_test (in_range (range (u.register Rsp - 8) 8) a)
+-                          (λ inside. inr (inl (grind_qf only (inside, limits, registers.rsp))))
+-                          λ outside. inl (
+-                            stored_elsewhere 8 (u.register Rsp - 8) back u.bytes a
+-                              (grind_qf only outside)))
+-                      given_all
+-                      (subst Answered
+-                        (omega only (ap size_of same,
+-                          size_of-join (given test target) (pass_all 0 passed ++ tail),
+-                          size_of-join (pass_all 0 passed) tail,
+-                          size_of-join (emit (Lea R11 (below Rbp home.depth)))
+-                            (emit (CallIndirect Rax) ++ nothing),
+-                          size_of-join (emit (CallIndirect Rax)) nothing, size_of-nothing))
+-                        answered)))
++mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip) (goal : Goal (runner_of this.host))
++    (scope : Scope this) (locals : Locals) (h : Heap)
++    (o : Builtin) (routine : Routine) (arguments : List Value) (is_routine : IsRoutine o routine arguments) (children : BuiltinAnswer o → Computation) (same_frames : frames_after (at_builtin o children this.site.callers) scope.frames ≡ scope.frames) where
++  calls : (symbol : Runtime) (passed : List Passed) (home : Home) (from : ℕ) (s : Core)
++      → let code =
++          call_code this.host.places this.plan (address_of (routine_item symbol)) passed home in
++        item_for routine ≡ some (routine_item symbol)
++        → length arguments ≤ 6
++        → IsAt this code from
++        → Ready this scope locals h.memory s
++        → ((bytes : ℕ → ℕ)
++            → IsFrame this scope locals h.memory bytes
++            → ((a : ℕ) → bytes a < 256)
++            → AreWords this h.memory bytes passed arguments)
++        → Answered this goal scope locals h o routine arguments is_routine children same_frames (past code from)
++        → Reaching this goal scope locals h o routine arguments is_routine children same_frames from s
++  unfolding call_code CanCompute
++  calls symbol passed home from s has_item are_few code ready words answered =
++      let item = routine_item symbol in
++      let target = word_code this.host.places (address_of item) 0 in
++      let test = leb (this.plan.limit + 8 * (length passed - 6)) this.plan.size in
++      let same = (was_given test target (first_of code)).1 in
++      let first = given_code test target (first_of code) in
++      let tail = assemble [ Lea R11 (below Rbp home.depth), CallIndirect Rax ] in
++      let others =
++        subst (λ c. IsAt this (pass_all 0 passed ++ tail) (past c from)) same (rest_of code) in
++      let placed =
++        has_place x86 {goal = goal} {frames = scope.frames}
++          {thread = at_builtin o children this.site.callers} {h = h} {from = from} ready item
++          first in
++      run_word x86 ready (address_of item) first tt λ t has still _.
++        assume_valid {runner = runner_of this.host} λ valid.
++          passes_all x86 still.frame.is_laid_out passed arguments 0 _ t (omega only are_few)
++            (words t.bytes still.frame valid.well_formed.has_bytes) (first_of others)
++            still.registers.rbp
++            λ u set given_all.
++              let registers = still_has_registers still.registers set.saved in
++              let frame = subst⁻¹ (IsFrame this scope locals h.memory) set.bytes still.frame in
++              let place = effective (below Rbp home.depth) u in
++              let last = first_of (rest_of (rest_of others)) in
++              let back = past (emit (CallIndirect Rax)) _ in
++              let is_target : u.register Rax < 2 ^ 47 =
++                omega only
++                  (set.rax, has, placed.2, this.host.places_fit item placed.0 placed.1) in
++              step x86 (Lea R11 (below Rbp home.depth)) (first_of (rest_of others)) tt tt refl (
++                step x86 (CallIndirect Rax) last (is_target, omega only ((limits this goal scope locals h), registers.rsp))
++                  (λ a low high. grind_qf only (
++                    is_unreachable frame.is_laid_out valid.well_formed a
++                      (inr (inl (omega only (low, high, (limits this goal scope locals h), registers.rsp))))))
++                  refl
++                  (enters this goal scope locals h o routine arguments is_routine children same_frames (u.register Rax) back place u
++                    (this.host.entry routine item _ has_item placed
++                      ∙ ap some (sym (set.rax ∙ has)))
++                    (ends_low last) registers
++                    (with_scratch frame valid.well_formed _ λ a.
++                      by_test (in_range (range (u.register Rsp - 8) 8) a)
++                        (λ inside. inr (inl (grind_qf only (inside, (limits this goal scope locals h), registers.rsp))))
++                        λ outside. inl (
++                          stored_elsewhere 8 (u.register Rsp - 8) back u.bytes a
++                            (grind_qf only outside)))
++                    given_all
++                    (subst (Answered this goal scope locals h o routine arguments is_routine children same_frames)
++                      (omega only (ap size_of same,
++                        size_of-join (given test target) (pass_all 0 passed ++ tail),
++                        size_of-join (pass_all 0 passed) tail,
++                        size_of-join (emit (Lea R11 (below Rbp home.depth)))
++                          (emit (CallIndirect Rax) ++ nothing),
++                        size_of-join (emit (CallIndirect Rax)) nothing, size_of-nothing))
++                      answered)))
+ 
++mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip) (goal : Goal (runner_of this.host))
++    (scope : Scope this) (locals : Locals) (h : Heap) where
+   pub calling :
+       (o : Builtin) (routine : Routine) (symbol : Runtime) (arguments : List Value)
+       (result : BuiltinAnswer o → Option Value) (passed : List Passed) (target : Local)
+@@ -467,7 +471,7 @@
+         finish_with this.context (local_types this.f) locals target value >>= rest in
+       let children = λ (answer : BuiltinAnswer o). or_fault (result answer) >>= next in
+       performing next o result (
+-        calls o routine arguments is_routine children (same_frames children) symbol passed home from
++        calls this x86 goal scope locals h o routine arguments is_routine children (same_frames children) symbol passed home from
+           s has_item are_few (first_of code) ready words
+           λ answer later u still holds.
+             along
+diff -ruN -x build a/rattle/bootstrap/proof/src/Control/Routines.antt b/rattle/bootstrap/proof/src/Control/Routines.antt
+--- a/rattle/bootstrap/proof/src/Control/Routines.antt
++++ b/rattle/bootstrap/proof/src/Control/Routines.antt
+@@ -143,19 +143,19 @@
+     first_is_number bytes (it ∷ _) pointer _ words =
+         ((words.0.0, address_is_number pointer _ (is_a_word bytes it) words.0.1, refl), words.1)
+ 
+-mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip) (goal : Goal (runner_of this.host))
++mod _ {linked : Linked} (this : Activation linked) (goal : Goal (runner_of this.host))
+     (scope : Scope this) (locals : Locals) (h : Heap) (target : Local) (home : Home)
+     (is_home : this.plan.home target ≡ some home) (rest : Flow → Computation) (from : ℕ) (s : Core)
+     (ready : Ready this scope locals h.memory s) where
+-  abbrev next : Value → Computation
++  abbrev pub next : Value → Computation
+   next value = finish_with this.context (local_types this.f) locals target value >>= rest
+ 
+-  abbrev Operates : Intrinsic → List Value → Type 0
++  abbrev pub Operates : Intrinsic → List Value → Type 0
+   Operates name values =
+       At this goal scope.frames (run_action (intrinsic_action this.context name values) >>= next) h
+         from s
+ 
+-  abbrev Gives : List Passed → List Value → Type 0
++  abbrev pub Gives : List Passed → List Value → Type 0
+   Gives passed values =
+       (bytes : ℕ → ℕ)
+       → IsFrame this scope locals h.memory bytes
+@@ -163,58 +163,62 @@
+       → AreWords this h.memory bytes passed values
+ 
+   -- The code calls this routine, with these values.
+-  record Calls (symbol : Runtime) (values : List Value) : Type 0 where
+-    passed : List Passed
+-    is_at : IsAt this (routine_call this.context this.plan this.host.places symbol passed home) from
+-    goes_on :
++  pub record Calls (symbol : Runtime) (values : List Value) : Type 0 where
++    pub passed : List Passed
++    pub is_at : IsAt this (routine_call this.context this.plan this.host.places symbol passed home) from
++    pub goes_on :
+         GoesOn this goal scope
+           (past (routine_call this.context this.plan this.host.places symbol passed home) from)
+           rest
+-    gives : Gives passed values
++    pub gives : Gives passed values
+ 
+-  maps_pages : (values : List Value) → Calls Runtime.MapPages values → Operates map_pages values
+-  maps_pages [ value ] it = if_found next (as_usize this.context value) _ λ size found.
++mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip) (goal : Goal (runner_of this.host))
++    (scope : Scope this) (locals : Locals) (h : Heap) (target : Local) (home : Home)
++    (is_home : this.plan.home target ≡ some home) (rest : Flow → Computation) (from : ℕ) (s : Core)
++    (ready : Ready this scope locals h.memory s) where
++  maps_pages : (values : List Value) → Calls this goal scope locals h target home is_home rest from s ready Runtime.MapPages values → Operates this goal scope locals h target home is_home rest from s ready map_pages values
++  maps_pages [ value ] it = if_found (next this goal scope locals h target home is_home rest from s ready) (as_usize this.context value) _ λ size found.
+       calling this x86 goal scope locals h (on_memory (MemoryOp.map_pages size)) Routine.map_pages
+         Runtime.MapPages [ int u64 (pos size) ] _ it.passed target home rest from s maps refl
+         (λ _. refl) (elim [ some _ ↦ (refl, refl) | none ↦ (refl, refl) ]) omega is_home it.is_at
+-        ready (subst (λ a. Gives it.passed [ a ]) (usize_found this value size found) it.gives)
++        ready (subst (λ a. Gives this goal scope locals h target home is_home rest from s ready it.passed [ a ]) (usize_found this value size found) it.gives)
+         it.goes_on
+-  maps_pages _ _ = no_action next
++  maps_pages _ _ = no_action (next this goal scope locals h target home is_home rest from s ready)
+ 
+   unmaps_pages :
+-      (values : List Value) → Calls Runtime.UnmapPages values → Operates unmap_pages values
++      (values : List Value) → Calls this goal scope locals h target home is_home rest from s ready Runtime.UnmapPages values → Operates this goal scope locals h target home is_home rest from s ready unmap_pages values
+   unmaps_pages [ ptr pointer, value ] it =
+-      if_found next (as_usize this.context value) _ λ size found.
++      if_found (next this goal scope locals h target home is_home rest from s ready) (as_usize this.context value) _ λ size found.
+         calling this x86 goal scope locals h (on_memory (MemoryOp.unmap_pages pointer size))
+           Routine.unmap_pages Runtime.UnmapPages [ ptr pointer, int u64 (pos size) ]
+           (λ _. some unit) it.passed target home rest from s unmaps refl (λ _. refl)
+           (λ _. (refl, refl)) omega is_home it.is_at ready
+-          (subst (λ a. Gives it.passed [ ptr pointer, a ]) (usize_found this value size found)
++          (subst (λ a. Gives this goal scope locals h target home is_home rest from s ready it.passed [ ptr pointer, a ]) (usize_found this value size found)
+             it.gives)
+           it.goes_on
+-  unmaps_pages _ _ = no_action next
++  unmaps_pages _ _ = no_action (next this goal scope locals h target home is_home rest from s ready)
+ 
+   remaps_pages :
+-      (values : List Value) → Calls Runtime.RemapPages values → Operates remap_pages values
++      (values : List Value) → Calls this goal scope locals h target home is_home rest from s ready Runtime.RemapPages values → Operates this goal scope locals h target home is_home rest from s ready remap_pages values
+   remaps_pages [ ptr pointer, old, new ] it =
+-      if_found next (as_usize this.context old) _ λ size is_size.
+-        if_found next (as_usize this.context new) _ λ new_size is_new.
++      if_found (next this goal scope locals h target home is_home rest from s ready) (as_usize this.context old) _ λ size is_size.
++        if_found (next this goal scope locals h target home is_home rest from s ready) (as_usize this.context new) _ λ new_size is_new.
+           calling this x86 goal scope locals h (on_world (Request.remap_pages pointer size new_size))
+             Routine.remap_pages Runtime.RemapPages
+             [ ptr pointer, int u64 (pos size), int u64 (pos new_size) ] _ it.passed target home rest
+             from s remaps refl (λ _. refl) (elim [ some _ ↦ (refl, refl) | none ↦ (refl, refl) ])
+             omega is_home it.is_at ready
+-            (subst (λ a. Gives it.passed [ ptr pointer, int u64 (pos size), a ])
++            (subst (λ a. Gives this goal scope locals h target home is_home rest from s ready it.passed [ ptr pointer, int u64 (pos size), a ])
+               (usize_found this new new_size is_new)
+-              (subst (λ a. Gives it.passed [ ptr pointer, a, new ])
++              (subst (λ a. Gives this goal scope locals h target home is_home rest from s ready it.passed [ ptr pointer, a, new ])
+                 (usize_found this old size is_size) it.gives))
+             it.goes_on
+-  remaps_pages _ _ = no_action next
++  remaps_pages _ _ = no_action (next this goal scope locals h target home is_home rest from s ready)
+ 
+-  spawns_thread : (values : List Value) → Calls Runtime.Spawn values → Operates spawn values
++  spawns_thread : (values : List Value) → Calls this goal scope locals h target home is_home rest from s ready Runtime.Spawn values → Operates this goal scope locals h target home is_home rest from s ready spawn values
+   spawns_thread [ entry, ptr argument, value ] it =
+-      if_found next (as_callee entry) _ λ callee found.
+-        if_found next (as_number u64 value) _ λ size is_size.
++      if_found (next this goal scope locals h target home is_home rest from s ready) (as_callee entry) _ λ callee found.
++        if_found (next this goal scope locals h target home is_home rest from s ready) (as_number u64 value) _ λ size is_size.
+           let (origin, is_entry) = callee_found entry callee found in
+           let own = ptr (record { address = origin; provenance = to_function origin callee }) in
+           calling this x86 goal scope locals h
+@@ -222,45 +226,45 @@
+             Routine.spawn Runtime.Spawn [ own, ptr argument, int u64 (pos size) ]
+             (λ started. some (bool started)) it.passed target home rest from s spawns refl
+             (λ _. refl) (λ _. (refl, refl)) omega is_home it.is_at ready
+-            (subst (λ a. Gives it.passed [ own, ptr argument, a ])
++            (subst (λ a. Gives this goal scope locals h target home is_home rest from s ready it.passed [ own, ptr argument, a ])
+               (number_found u64 value size is_size)
+-              (subst (λ a. Gives it.passed [ a, ptr argument, value ]) is_entry it.gives))
++              (subst (λ a. Gives this goal scope locals h target home is_home rest from s ready it.passed [ a, ptr argument, value ]) is_entry it.gives))
+             it.goes_on
+-  spawns_thread _ _ = no_action next
++  spawns_thread _ _ = no_action (next this goal scope locals h target home is_home rest from s ready)
+ 
+   waits_with : (pointer : Pointer) (value : Value) (has_timeout : Bool) (time : ℕ)
+-      → Calls Runtime.Wait [ ptr pointer, value, bool has_timeout, int u64 (pos time) ]
++      → Calls this goal scope locals h target home is_home rest from s ready Runtime.Wait [ ptr pointer, value, bool has_timeout, int u64 (pos time) ]
+       → At this goal scope.frames
+           (run_action (RattleDenotation.Intrinsics.waiting this.context pointer value has_timeout)
+-            >>= next)
++            >>= next this goal scope locals h target home is_home rest from s ready)
+           h from s
+   waits_with pointer value has_timeout time it =
+-      if_found next (as_number u32 value) _ λ expected found.
++      if_found (next this goal scope locals h target home is_home rest from s ready) (as_number u32 value) _ λ expected found.
+         calling this x86 goal scope locals h (on_world (Request.wait pointer expected has_timeout))
+           Routine.wait Runtime.Wait
+           [ ptr pointer, int u32 (pos expected), bool has_timeout, int u64 (pos time) ]
+           (λ _. some unit) it.passed target home rest from s waits refl (λ _. refl)
+           (λ _. (refl, refl)) omega is_home it.is_at ready
+-          (subst (λ a. Gives it.passed [ ptr pointer, a, bool has_timeout, int u64 (pos time) ])
++          (subst (λ a. Gives this goal scope locals h target home is_home rest from s ready it.passed [ ptr pointer, a, bool has_timeout, int u64 (pos time) ])
+             (number_found u32 value expected found) it.gives)
+           it.goes_on
+ 
+   waits_forever : (a b : Value)
+-      → Calls Runtime.Wait [ a, b, bool false, int u64 (pos 0) ]
+-      → Operates wait [ a, b ]
++      → Calls this goal scope locals h target home is_home rest from s ready Runtime.Wait [ a, b, bool false, int u64 (pos 0) ]
++      → Operates this goal scope locals h target home is_home rest from s ready wait [ a, b ]
+   waits_forever (ptr pointer) value it = waits_with pointer value false 0 it
+-  waits_forever _ _ _ = no_action next
++  waits_forever _ _ _ = no_action (next this goal scope locals h target home is_home rest from s ready)
+ 
+   waits_a_while :
+-      (a b c : Value) → Calls Runtime.Wait [ a, b, bool true, c ] → Operates wait [ a, b, c ]
+-  waits_a_while (ptr pointer) value time it = if_found next (as_number u64 time) _ λ n found.
++      (a b c : Value) → Calls this goal scope locals h target home is_home rest from s ready Runtime.Wait [ a, b, bool true, c ] → Operates this goal scope locals h target home is_home rest from s ready wait [ a, b, c ]
++  waits_a_while (ptr pointer) value time it = if_found (next this goal scope locals h target home is_home rest from s ready) (as_number u64 time) _ λ n found.
+       waits_with pointer value true n (
+-        subst (λ c. Calls Runtime.Wait [ ptr pointer, value, bool true, c ])
++        subst (λ c. Calls this goal scope locals h target home is_home rest from s ready Runtime.Wait [ ptr pointer, value, bool true, c ])
+           (number_found u64 time n found) it)
+-  waits_a_while _ _ _ _ = no_action next
++  waits_a_while _ _ _ _ = no_action (next this goal scope locals h target home is_home rest from s ready)
+ 
+   wakes_all :
+-      (a : Value) → Calls Runtime.Wake [ a, int u32 (pos (2 ^ 32 - 1)) ] → Operates wake [ a ]
++      (a : Value) → Calls this goal scope locals h target home is_home rest from s ready Runtime.Wake [ a, int u32 (pos (2 ^ 32 - 1)) ] → Operates this goal scope locals h target home is_home rest from s ready wake [ a ]
+   wakes_all (ptr pointer) it =
+       calling this x86 goal scope locals h (on_world (Request.wake pointer.address none)) Routine.wake
+         Runtime.Wake [ int u64 (pos pointer.address), int u32 (pos (2 ^ 32 - 1)) ] (λ _. some unit)
+@@ -269,23 +273,23 @@
+         (λ bytes frame are_bytes.
+           first_is_number this h.memory bytes it.passed pointer _ (it.gives bytes frame are_bytes))
+         it.goes_on
+-  wakes_all _ _ = no_action next
++  wakes_all _ _ = no_action (next this goal scope locals h target home is_home rest from s ready)
+ 
+-  wakes_some : (a b : Value) → Calls Runtime.Wake [ a, b ] → Operates wake [ a, b ]
+-  wakes_some (ptr pointer) value it = if_found next (as_number u32 value) _ λ count found.
++  wakes_some : (a b : Value) → Calls this goal scope locals h target home is_home rest from s ready Runtime.Wake [ a, b ] → Operates this goal scope locals h target home is_home rest from s ready wake [ a, b ]
++  wakes_some (ptr pointer) value it = if_found (next this goal scope locals h target home is_home rest from s ready) (as_number u32 value) _ λ count found.
+       calling this x86 goal scope locals h (on_world (Request.wake pointer.address (some count)))
+         Routine.wake Runtime.Wake [ int u64 (pos pointer.address), int u32 (pos count) ]
+         (λ _. some unit) it.passed target home rest from s wakes refl (λ _. refl)
+         (λ _. (refl, refl)) omega is_home it.is_at ready
+         (λ bytes frame are_bytes. first_is_number this h.memory bytes it.passed pointer _ (
+-          subst (λ b. Gives it.passed [ ptr pointer, b ]) (number_found u32 value count found)
++          subst (λ b. Gives this goal scope locals h target home is_home rest from s ready it.passed [ ptr pointer, b ]) (number_found u32 value count found)
+             it.gives bytes frame are_bytes))
+         it.goes_on
+-  wakes_some _ _ _ = no_action next
++  wakes_some _ _ _ = no_action (next this goal scope locals h target home is_home rest from s ready)
+ 
+   calls_linux : (name : String) (values : List Value)
+-      → Calls (routine_named name) (take 6 values)
+-      → Operates (system_call name) values
++      → Calls this goal scope locals h target home is_home rest from s ready (routine_named name) (take 6 values)
++      → Operates this goal scope locals h target home is_home rest from s ready (system_call name) values
+   calls_linux name values it =
+       calling this x86 goal scope locals h (Builtin.system_call name values) (Routine.system_call name)
+         (routine_named name) (take 6 values) _ it.passed target home rest from s
+@@ -294,144 +298,152 @@
+           (ap (λ own. some (int (signed_word own) answer)) (context_is_for_x86 this), refl))
+         (take_is_short 6 values) is_home it.is_at ready it.gives it.goes_on
+ 
+-  mod _ (code : Code) (is_at : IsAt this code from)
+-      (goes_on : GoesOn this goal scope (past code from) rest) where
+-    calls_with :
+-        (symbol : Runtime) (operands : List Operand) (more : List Passed)
+-        (values extra : List Value)
+-        → in_words this.host.places this.context this.plan this.site.result_type symbol operands
+-            more home
+-          ≡ some code
+-        → traverse (read this.context locals) operands ≡ some values
+-        → ((bytes : ℕ → ℕ) → AreWords this h.memory bytes more extra)
+-        → Calls symbol (append values extra)
+-    unfolding in_words
+-    calls_with symbol operands more values extra found are_read are_more =
+-        let (passed, are_words, same) =
+-          bind_found (traverse (as_word this.context this.plan) operands) _ found in
+-        let is_code = some-injective _ code same in
+-        record {
+-          passed = append passed more;
+-          is_at = subst⁻¹ (λ c. IsAt this c from) is_code is_at;
+-          goes_on = subst⁻¹ (λ c. GoesOn this goal scope (past c from) rest) is_code goes_on;
+-          gives = λ bytes frame are_bytes.
+-              with_more this h.memory passed more values extra
+-                (words_found this h.memory operands passed values are_words are_read frame
+-                  are_bytes)
+-                (are_more bytes);
+-        }
+-
+-    calls_just : (symbol : Runtime) (operands : List Operand) (values : List Value)
+-        → in_words this.host.places this.context this.plan this.site.result_type symbol operands []
+-            home
+-          ≡ some code
+-        → traverse (read this.context locals) operands ≡ some values
+-        → Calls symbol values
+-    calls_just symbol operands values found are_read =
+-        subst (Calls symbol) (no_more values)
+-          (calls_with symbol operands [] values [] found are_read λ _. tt)
+-
+-    abbrev Evaluates : Intrinsic → List Operand → Type 0
+-    Evaluates name operands =
+-        At this goal scope.frames
+-          (run_action (evaluate this.context locals (intrinsic name operands)) >>= next) h from s
+-
+-    with_values : (name : Intrinsic) (operands : List Operand)
+-        → ((values : List Value)
+-            → traverse (read this.context locals) operands ≡ some values
+-            → Operates name values)
+-        → Evaluates name operands
+-    with_values name operands operates =
+-        if_passes next (has_intrinsic this.context.declarations.target name) _ λ _.
+-          if_found next (traverse (read this.context locals) operands)
+-            (intrinsic_action this.context name) operates
+-
+-    with_one : (name : Intrinsic) (a : Operand)
+-        → ((x : Value) → read this.context locals a ≡ some x → Operates name [ x ])
+-        → Evaluates name [ a ]
+-    with_one name a operates = with_values name [ a ] λ values are_read.
+-        let (x, is_x, same) = bind_found (read this.context locals a) _ are_read in
+-        subst (Operates name) (some-injective [ x ] values same) (operates x is_x)
+-
+-    with_two : (name : Intrinsic) (a b : Operand)
+-        → ((x y : Value)
+-            → read this.context locals a ≡ some x
+-            → read this.context locals b ≡ some y
+-            → Operates name [ x, y ])
+-        → Evaluates name [ a, b ]
+-    with_two name a b operates = with_values name [ a, b ] λ values are_read.
+-        let (x, is_x, more) = bind_found (read this.context locals a) _ are_read in
+-        let (others, are_others, same) =
+-          bind_found (traverse (read this.context locals) [ b ]) _ more in
+-        let (y, is_y, last) = bind_found (read this.context locals b) _ are_others in
+-        subst (Operates name)
+-          (ap (λ it. x ∷ it) (some-injective [ y ] others last) ∙ some-injective _ values same)
+-          (operates x y is_x is_y)
+-
+-    with_three : (name : Intrinsic) (a b c : Operand)
+-        → ((x y z : Value)
+-            → read this.context locals a ≡ some x
+-            → read this.context locals b ≡ some y
+-            → read this.context locals c ≡ some z
+-            → Operates name [ x, y, z ])
+-        → Evaluates name [ a, b, c ]
+-    with_three name a b c operates = with_values name [ a, b, c ] λ values are_read.
+-        let (x, is_x, more) = bind_found (read this.context locals a) _ are_read in
+-        let (others, are_others, same) =
+-          bind_found (traverse (read this.context locals) [ b, c ]) _ more in
+-        let (y, is_y, later) = bind_found (read this.context locals b) _ are_others in
+-        let (last, is_last, equal) =
+-          bind_found (traverse (read this.context locals) [ c ]) _ later in
+-        let (z, is_z, final) = bind_found (read this.context locals c) _ is_last in
+-        subst (Operates name)
+-          (ap (λ it. x ∷ it)
+-              (ap (λ it. y ∷ it) (some-injective [ z ] last final) ∙ some-injective _ others equal)
+-            ∙ some-injective _ values same)
+-          (operates x y z is_x is_y is_z)
+-
+-    true_is_read : read this.context locals (constant Ty.bool 1) ≡ some (bool true)
+-    true_is_read = refl
+-
+-    evaluates : (name : Intrinsic) (operands : List Operand)
+-        → IsRoutine name
+-        → intrinsic_code this.host.places this.context this.plan this.site.result_type name operands
+-            home scope.top
+-          ≡ some code
+-        → Evaluates name operands
+-    evaluates map_pages [ a ] _ found =
+-        with_values map_pages [ a ]
+-          λ values are_read. maps_pages values (calls_just _ _ values found are_read)
+-    evaluates unmap_pages [ a, b ] _ found =
+-        with_values unmap_pages [ a, b ]
+-          λ values are_read. unmaps_pages values (calls_just _ _ values found are_read)
+-    evaluates remap_pages [ a, b, c ] _ found =
+-        with_values remap_pages [ a, b, c ]
+-          λ values are_read. remaps_pages values (calls_just _ _ values found are_read)
+-    evaluates spawn [ a, b, c ] _ found =
+-        with_values spawn [ a, b, c ]
+-          λ values are_read. spawns_thread values (calls_just _ _ values found are_read)
+-    evaluates wait [ a, b ] _ found = with_two wait a b λ x y is_x is_y.
+-        waits_forever x y
+-          (calls_with _ _ _ [ x, y ] _ found (rw (is_x, is_y)) (no_timeout this h.memory))
+-    evaluates wait [ a, b, c ] _ found = with_three wait a b c λ x y z is_x is_y is_z.
+-        waits_a_while x y z (calls_just _ _ [ x, y, bool true, z ] found (rw (is_x, is_y, is_z)))
+-    evaluates wake [ a ] _ found =
+-        with_one wake a λ x is_x.
+-          wakes_all x (calls_with _ _ _ [ x ] _ found (rw is_x) (all_of_them this h.memory))
+-    evaluates wake [ a, b ] _ found =
+-        with_two wake a b
+-          λ x y is_x is_y. wakes_some x y (calls_just _ _ [ x, y ] found (rw (is_x, is_y)))
+-    evaluates (system_call name) operands _ found =
+-        with_values (system_call name) operands λ values are_read. calls_linux name values (
+-          calls_just _ _ _ found
+-            (traverse-take (read this.context locals) 6 operands values are_read))
+-    evaluates map_pages _ _ found = absurd (cc only found)
+-    evaluates unmap_pages _ _ found = absurd (cc only found)
+-    evaluates remap_pages _ _ found = absurd (cc only found)
+-    evaluates spawn _ _ found = absurd (cc only found)
+-    evaluates wait _ _ found = absurd (cc only found)
+-    evaluates wake _ _ found = absurd (cc only found)
+-    evaluates _ _ never _ = absurd never
++mod _ {linked : Linked} (this : Activation linked) (goal : Goal (runner_of this.host))
++    (scope : Scope this) (locals : Locals) (h : Heap) (target : Local) (home : Home)
++    (is_home : this.plan.home target ≡ some home) (rest : Flow → Computation) (from : ℕ) (s : Core)
++    (ready : Ready this scope locals h.memory s)
++    (code : Code) (is_at : IsAt this code from) (goes_on : GoesOn this goal scope (past code from) rest) where
++  pub calls_with :
++      (symbol : Runtime) (operands : List Operand) (more : List Passed)
++      (values extra : List Value)
++      → in_words this.host.places this.context this.plan this.site.result_type symbol operands
++          more home
++        ≡ some code
++      → traverse (read this.context locals) operands ≡ some values
++      → ((bytes : ℕ → ℕ) → AreWords this h.memory bytes more extra)
++      → Calls this goal scope locals h target home is_home rest from s ready symbol (append values extra)
++  unfolding in_words
++  calls_with symbol operands more values extra found are_read are_more =
++      let (passed, are_words, same) =
++        bind_found (traverse (as_word this.context this.plan) operands) _ found in
++      let is_code = some-injective _ code same in
++      record {
++        passed = append passed more;
++        is_at = subst⁻¹ (λ c. IsAt this c from) is_code is_at;
++        goes_on = subst⁻¹ (λ c. GoesOn this goal scope (past c from) rest) is_code goes_on;
++        gives = λ bytes frame are_bytes.
++            with_more this h.memory passed more values extra
++              (words_found this h.memory operands passed values are_words are_read frame
++                are_bytes)
++              (are_more bytes);
++      }
++
++  pub calls_just : (symbol : Runtime) (operands : List Operand) (values : List Value)
++      → in_words this.host.places this.context this.plan this.site.result_type symbol operands []
++          home
++        ≡ some code
++      → traverse (read this.context locals) operands ≡ some values
++      → Calls this goal scope locals h target home is_home rest from s ready symbol values
++  calls_just symbol operands values found are_read =
++      subst (Calls this goal scope locals h target home is_home rest from s ready symbol) (no_more values)
++        (calls_with symbol operands [] values [] found are_read λ _. tt)
++
++  abbrev pub Evaluates : Intrinsic → List Operand → Type 0
++  Evaluates name operands =
++      At this goal scope.frames
++        (run_action (evaluate this.context locals (intrinsic name operands)) >>= next this goal scope locals h target home is_home rest from s ready) h from s
++
++  pub with_values : (name : Intrinsic) (operands : List Operand)
++      → ((values : List Value)
++          → traverse (read this.context locals) operands ≡ some values
++          → Operates this goal scope locals h target home is_home rest from s ready name values)
++      → Evaluates name operands
++  with_values name operands operates =
++      if_passes (next this goal scope locals h target home is_home rest from s ready) (has_intrinsic this.context.declarations.target name) _ λ _.
++        if_found (next this goal scope locals h target home is_home rest from s ready) (traverse (read this.context locals) operands)
++          (intrinsic_action this.context name) operates
++
++  pub with_one : (name : Intrinsic) (a : Operand)
++      → ((x : Value) → read this.context locals a ≡ some x → Operates this goal scope locals h target home is_home rest from s ready name [ x ])
++      → Evaluates name [ a ]
++  with_one name a operates = with_values name [ a ] λ values are_read.
++      let (x, is_x, same) = bind_found (read this.context locals a) _ are_read in
++      subst (Operates this goal scope locals h target home is_home rest from s ready name) (some-injective [ x ] values same) (operates x is_x)
++
++  pub with_two : (name : Intrinsic) (a b : Operand)
++      → ((x y : Value)
++          → read this.context locals a ≡ some x
++          → read this.context locals b ≡ some y
++          → Operates this goal scope locals h target home is_home rest from s ready name [ x, y ])
++      → Evaluates name [ a, b ]
++  with_two name a b operates = with_values name [ a, b ] λ values are_read.
++      let (x, is_x, more) = bind_found (read this.context locals a) _ are_read in
++      let (others, are_others, same) =
++        bind_found (traverse (read this.context locals) [ b ]) _ more in
++      let (y, is_y, last) = bind_found (read this.context locals b) _ are_others in
++      subst (Operates this goal scope locals h target home is_home rest from s ready name)
++        (ap (λ it. x ∷ it) (some-injective [ y ] others last) ∙ some-injective _ values same)
++        (operates x y is_x is_y)
++
++  pub with_three : (name : Intrinsic) (a b c : Operand)
++      → ((x y z : Value)
++          → read this.context locals a ≡ some x
++          → read this.context locals b ≡ some y
++          → read this.context locals c ≡ some z
++          → Operates this goal scope locals h target home is_home rest from s ready name [ x, y, z ])
++      → Evaluates name [ a, b, c ]
++  with_three name a b c operates = with_values name [ a, b, c ] λ values are_read.
++      let (x, is_x, more) = bind_found (read this.context locals a) _ are_read in
++      let (others, are_others, same) =
++        bind_found (traverse (read this.context locals) [ b, c ]) _ more in
++      let (y, is_y, later) = bind_found (read this.context locals b) _ are_others in
++      let (last, is_last, equal) =
++        bind_found (traverse (read this.context locals) [ c ]) _ later in
++      let (z, is_z, final) = bind_found (read this.context locals c) _ is_last in
++      subst (Operates this goal scope locals h target home is_home rest from s ready name)
++        (ap (λ it. x ∷ it)
++            (ap (λ it. y ∷ it) (some-injective [ z ] last final) ∙ some-injective _ others equal)
++          ∙ some-injective _ values same)
++        (operates x y z is_x is_y is_z)
++
++  pub true_is_read : read this.context locals (constant Ty.bool 1) ≡ some (bool true)
++  true_is_read = refl
++
++mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip) (goal : Goal (runner_of this.host))
++    (scope : Scope this) (locals : Locals) (h : Heap) (target : Local) (home : Home)
++    (is_home : this.plan.home target ≡ some home) (rest : Flow → Computation) (from : ℕ) (s : Core)
++    (ready : Ready this scope locals h.memory s)
++    (code : Code) (is_at : IsAt this code from) (goes_on : GoesOn this goal scope (past code from) rest) where
++  evaluates : (name : Intrinsic) (operands : List Operand)
++      → IsRoutine name
++      → intrinsic_code this.host.places this.context this.plan this.site.result_type name operands
++          home scope.top
++        ≡ some code
++      → Evaluates this goal scope locals h target home is_home rest from s ready code is_at goes_on name operands
++  evaluates map_pages [ a ] _ found =
++      with_values this goal scope locals h target home is_home rest from s ready code is_at goes_on map_pages [ a ]
++        λ values are_read. maps_pages this x86 goal scope locals h target home is_home rest from s ready values (calls_just this goal scope locals h target home is_home rest from s ready code is_at goes_on _ _ values found are_read)
++  evaluates unmap_pages [ a, b ] _ found =
++      with_values this goal scope locals h target home is_home rest from s ready code is_at goes_on unmap_pages [ a, b ]
++        λ values are_read. unmaps_pages this x86 goal scope locals h target home is_home rest from s ready values (calls_just this goal scope locals h target home is_home rest from s ready code is_at goes_on _ _ values found are_read)
++  evaluates remap_pages [ a, b, c ] _ found =
++      with_values this goal scope locals h target home is_home rest from s ready code is_at goes_on remap_pages [ a, b, c ]
++        λ values are_read. remaps_pages this x86 goal scope locals h target home is_home rest from s ready values (calls_just this goal scope locals h target home is_home rest from s ready code is_at goes_on _ _ values found are_read)
++  evaluates spawn [ a, b, c ] _ found =
++      with_values this goal scope locals h target home is_home rest from s ready code is_at goes_on spawn [ a, b, c ]
++        λ values are_read. spawns_thread this x86 goal scope locals h target home is_home rest from s ready values (calls_just this goal scope locals h target home is_home rest from s ready code is_at goes_on _ _ values found are_read)
++  evaluates wait [ a, b ] _ found = with_two this goal scope locals h target home is_home rest from s ready code is_at goes_on wait a b λ x y is_x is_y.
++      waits_forever this x86 goal scope locals h target home is_home rest from s ready x y
++        (calls_with this goal scope locals h target home is_home rest from s ready code is_at goes_on _ _ _ [ x, y ] _ found (rw (is_x, is_y)) (no_timeout this h.memory))
++  evaluates wait [ a, b, c ] _ found = with_three this goal scope locals h target home is_home rest from s ready code is_at goes_on wait a b c λ x y z is_x is_y is_z.
++      waits_a_while this x86 goal scope locals h target home is_home rest from s ready x y z (calls_just this goal scope locals h target home is_home rest from s ready code is_at goes_on _ _ [ x, y, bool true, z ] found (rw (is_x, is_y, is_z)))
++  evaluates wake [ a ] _ found =
++      with_one this goal scope locals h target home is_home rest from s ready code is_at goes_on wake a λ x is_x.
++        wakes_all this x86 goal scope locals h target home is_home rest from s ready x (calls_with this goal scope locals h target home is_home rest from s ready code is_at goes_on _ _ _ [ x ] _ found (rw is_x) (all_of_them this h.memory))
++  evaluates wake [ a, b ] _ found =
++      with_two this goal scope locals h target home is_home rest from s ready code is_at goes_on wake a b
++        λ x y is_x is_y. wakes_some this x86 goal scope locals h target home is_home rest from s ready x y (calls_just this goal scope locals h target home is_home rest from s ready code is_at goes_on _ _ [ x, y ] found (rw (is_x, is_y)))
++  evaluates (system_call name) operands _ found =
++      with_values this goal scope locals h target home is_home rest from s ready code is_at goes_on (system_call name) operands λ values are_read. calls_linux this x86 goal scope locals h target home is_home rest from s ready name values (
++        calls_just this goal scope locals h target home is_home rest from s ready code is_at goes_on _ _ _ found
++          (traverse-take (read this.context locals) 6 operands values are_read))
++  evaluates map_pages _ _ found = absurd (cc only found)
++  evaluates unmap_pages _ _ found = absurd (cc only found)
++  evaluates remap_pages _ _ found = absurd (cc only found)
++  evaluates spawn _ _ found = absurd (cc only found)
++  evaluates wait _ _ found = absurd (cc only found)
++  evaluates wake _ _ found = absurd (cc only found)
++  evaluates _ _ never _ = absurd never
+ 
+ pub routine_runs :
+     {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip) (scope : Scope this) (target : Local) (home : Home)
+@@ -450,7 +462,7 @@
+   where
+     by_name : (own : Intrinsic)
+         → IsRoutine own
+-        → Evaluates this x86 goal scope locals h target home is_home rest from s ready code is_at
++        → Evaluates this goal scope locals h target home is_home rest from s ready code is_at
+             goes_on own operands
+         → At this goal scope.frames
+             (statement_tree this (assign target (intrinsic own operands)) locals >>= rest)
+diff -ruN -x build a/rattle/bootstrap/proof/src/Control/Statements.antt b/rattle/bootstrap/proof/src/Control/Statements.antt
+--- a/rattle/bootstrap/proof/src/Control/Statements.antt
++++ b/rattle/bootstrap/proof/src/Control/Statements.antt
+@@ -80,8 +80,8 @@
+ from std.Option use Option, none, some, some-injective
+ from std.Path use ap, fun_ext, refl, subst, subst⁻¹, ◌∙◌, ◌≡◌
+ 
+-mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip) where
+-  valid_code : (found : Option Code) {from : ℕ}
++mod _ {linked : Linked} (this : Activation linked) where
++  pub valid_code : (found : Option Code) {from : ℕ}
+       → IsAt this (or_invalid found) from
+       → (code : Code) × (found ≡ some code)
+   valid_code (some code) _ = (code, refl)
+@@ -89,7 +89,7 @@
+ 
+   -- ## Code that runs from its start to its end
+ 
+-  which_intrinsic :
++  pub which_intrinsic :
+       (name : Intrinsic) (operands : List Operand) (home : Home) (top : ℕ) (code : Code)
+       → intrinsic_code this.host.places this.context this.plan this.site.result_type name operands
+           home top
+@@ -110,13 +110,14 @@
+   which_intrinsic Intrinsic.fence _ _ _ _ _ = inr tt
+   which_intrinsic _ _ _ _ _ never = absurd (cc only never)
+ 
++mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip) where
+   special_runs : (scope : Scope this) (target : Local) (home : Home) (rvalue : Rvalue) (code : Code)
+       → this.plan.home target ≡ some home
+       → special this.host.places this.context this.plan this.site.result_type rvalue home scope.top
+         ≡ some code
+       → IsRunBy this scope (assign target rvalue) code
+   special_runs scope target home (intrinsic name operands) code is_home found =
+-      elim (which_intrinsic name operands home scope.top code found) [
++      elim (which_intrinsic this name operands home scope.top code found) [
+         | inl it ↦ routine_runs this x86 scope target home name operands code it is_home found
+         | inr it ↦ atomic_runs this x86 scope target home name operands code it is_home found
+       ]
+@@ -143,7 +144,7 @@
+               from = run_owed x86 command code owed λ t still. (goes_on changed later t still).from;
+             }
+       by_command none _ = λ goal locals h from s rest code.
+-          let (own, same) = valid_code (other tt) code in
++          let (own, same) = valid_code this (other tt) code in
+           subst⁻¹ (λ found. IsRunBy this scope statement (or_invalid found)) same (runs own same)
+             goal locals h from s rest code
+ 
+@@ -170,7 +171,8 @@
+           run_go_to x86 ready _ code λ address _ is_at.
+             has_trapped kind refl (this.host.entry overflow _ address refl is_at)))
+ 
+-  still_has_bits :
++mod _ {linked : Linked} (this : Activation linked) where
++  pub still_has_bits :
+       (h : Heap) {old new : ℕ → ℕ} {was : (address : ℕ) → old address < 256}
+       (now : (address : ℕ) → new address < 256) {is_long : Bool} {it : Number} {n : ℕ}
+       → AgreeOutside this new old
+@@ -193,7 +195,7 @@
+ 
+ mod _ {linked : Linked} (this : Activation linked)
+     (origin : State (the_processor (runner_of this.host))) where
+-  abbrev the_goal : Goal (runner_of this.host)
++  abbrev pub the_goal : Goal (runner_of this.host)
+   the_goal = goal_from this origin
+ 
+   abbrev pub Runs : Position this → (from position : ℕ) → (Locals → Tree (Op ⊕ Call) Flow) → Type 0
+@@ -216,28 +218,28 @@
+       → Spans this here (body_code this here body position) from position
+       → Runs here from position (body_tree this body)
+ 
+-mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip)
+-    (origin : State (the_processor (runner_of this.host))) where
+-  abbrev CorrectArms : Arms → Type 0
++  abbrev pub CorrectArms : Arms → Type 0
+   CorrectArms arms =
+       (here : Position this) (is_long : Bool) (bits : Number) (n from position : ℕ)
+       → Spans this here (arms_code this here arms is_long bits position) from position
+       → (rest : Flow → Computation) → Continuation this here position rest
+-      → Continues this (the_goal this origin) here position rest
++      → Continues this the_goal here position rest
+       → (locals : Locals) (h : Heap) (s : Core) (are_bytes : (address : ℕ) → s.bytes address < 256)
+       → Ready this here.scope locals h.memory s
+       → HasBits (scene_of this h s.bytes are_bytes) is_long bits n
+-      → At this (the_goal this origin) here.scope.frames
++      → At this the_goal here.scope.frames
+           (Trees.run_arms this.context (local_types this.f) arms n locals >>= rest) h from s
+ 
+-  straight : (here : Position this) (from position : ℕ) (statement : Statement) (code : Code)
++  pub straight : (here : Position this) (from position : ℕ) (statement : Statement) (code : Code)
+       → IsRunBy this here.scope statement code
+       → Spans this here code from position
+-      → Runs this origin here from position (statement_tree this statement)
++      → Runs here from position (statement_tree this statement)
+   straight here from _ _ _ runs code rest _ continues locals h s ready =
+-      runs (the_goal this origin) locals h from s rest code.is_at ready
++      runs the_goal locals h from s rest code.is_at ready
+         λ changed later t still. continues (normally changed) later _ t (code.ends, still)
+ 
++mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip)
++    (origin : State (the_processor (runner_of this.host))) where
+   -- The first branch is a body, and the caller deals with the second.
+   branches :
+       (here : Position this) (from position : ℕ) (test : Word) (body : Body) (second : Code)
+@@ -301,7 +303,7 @@
+       → CorrectStatement this origin (call target name arguments)
+   unfolding run_statement
+   call_correct target name arguments here from position spans rest after _ locals h s ready =
+-      let (code, found) = valid_code this x86 _ spans.is_at in
++      let (code, found) = valid_code this _ spans.is_at in
+       let same = ap or_invalid found in
+       before_call this x86 (the_goal this origin) here.scope rest target name arguments code locals h from s found
+         (subst (λ it. IsAt this it from) same spans.is_at) ready
+@@ -343,10 +345,12 @@
+                     (target, is_exit, omega only ends, ready)).from;
+           }
+ 
+-  return_correct : (source : Operand) → CorrectStatement this origin (return source)
++mod _ {linked : Linked} (this : Activation linked)
++    (origin : State (the_processor (runner_of this.host))) where
++  pub return_correct : (source : Operand) → CorrectStatement this origin (return source)
+   unfolding run_statement
+   return_correct source here from _ spans rest _ continues locals h s ready =
+-      let (code, found) = valid_code this x86 _ spans.is_at in
++      let (code, found) = valid_code this _ spans.is_at in
+       unless_fault _ λ flow gives.
+         let (it, is_read, is_flow) = bind_found (Mir.read this.context locals source) _ gives in
+         let same : flow ≡ returning it = cc only is_flow in
+@@ -361,10 +365,12 @@
+             ready = ready;
+           }))
+ 
+-  is_bool : (it : Value) (b : Bool) → as_bool it ≡ some b → it ≡ bool b
++  pub is_bool : (it : Value) (b : Bool) → as_bool it ≡ some b → it ≡ bool b
+   is_bool (bool own) b same = ap bool (some-injective own b same)
+   is_bool _ _ never = absurd (cc only never)
+ 
++mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip)
++    (origin : State (the_processor (runner_of this.host))) where
+   cond_correct : (condition : Operand) (on_true on_false : Body)
+       → CorrectBody this origin on_true
+       → CorrectBody this origin on_false
+@@ -406,14 +412,16 @@
+             } in
+             let (is_word, _) =
+               read_word_is (view_of now) condition test.low (bool b) _ (rw is_test)
+-                (is_read ∙ ap some (is_bool it b as_b)) refl in
+-            branches here from position test.low on_true _ rest locals h s b _ first code after
++                (is_read ∙ ap some (is_bool this origin it b as_b)) refl in
++            branches this x86 origin here from position test.low on_true _ rest locals h s b _ first code after
+               continues ready is_word.can_compute (grind_qf only is_word.has_value)
+               λ at t spans_second still _.
+                 second here at position spans_second rest after continues locals h t still)
+ 
+-  switch_correct :
+-      (source : Operand) (arms : Arms) → CorrectArms arms → CorrectStatement this origin (switch source arms)
++mod _ {linked : Linked} (this : Activation linked)
++    (origin : State (the_processor (runner_of this.host))) where
++  pub switch_correct :
++      (source : Operand) (arms : Arms) → CorrectArms this origin arms → CorrectStatement this origin (switch source arms)
+   unfolding run_statement
+   switch_correct source arms correct here from position spans rest after continues locals h s
+         ready =
+@@ -445,28 +453,32 @@
+               well_formed.has_bytes ready
+               (bits_found (view_of now) source bits it n is_found is_read as_n))
+ 
++mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip)
++    (origin : State (the_processor (runner_of this.host))) where
+   arm_correct : (keys : List ℕ) (body : Body) (others : Arms)
+       → CorrectBody this origin body
+-      → CorrectArms others
+-      → CorrectArms (arm keys body others)
++      → CorrectArms this origin others
++      → CorrectArms this origin (arm keys body others)
+   unfolding run_arms
+   arm_correct keys body others first second here is_long bits n from position code rest after
+         continues locals h s _ ready has =
+       let test = tests_keys is_long has keys in
+-      branches here from position (is_one_of is_long bits keys) body _ rest locals h s
++      branches this x86 origin here from position (is_one_of is_long bits keys) body _ rest locals h s
+         (is_some (find (eqb n) keys)) _ first code after continues ready test.can_compute
+         test.has_value
+         λ at t spans still same. assuming λ well_formed _.
+           second here is_long bits n at position spans rest after continues locals h t
+-            well_formed.has_bytes still (still_has_bits this x86 h well_formed.has_bytes same has)
++            well_formed.has_bytes still (still_has_bits this h well_formed.has_bytes same has)
+ 
+-  otherwise_correct : (body : Body) → CorrectBody this origin body → CorrectArms (otherwise body)
++mod _ {linked : Linked} (this : Activation linked)
++    (origin : State (the_processor (runner_of this.host))) where
++  pub otherwise_correct : (body : Body) → CorrectBody this origin body → CorrectArms this origin (otherwise body)
+   unfolding run_arms
+   otherwise_correct _ correct here _ _ _ from position code rest after continues locals h s _ ready
+         _ =
+       correct here from position code rest after continues locals h s ready
+ 
+-  block_correct : (body : Body) → CorrectBody this origin body → CorrectStatement this origin (block body)
++  pub block_correct : (body : Body) → CorrectBody this origin body → CorrectStatement this origin (block body)
+   unfolding run_statement
+   block_correct _ correct here from position code rest after continues locals h s ready =
+       regrouped _ _ rest (
+@@ -474,6 +486,8 @@
+           (record { is_at = code.is_at; ends = code.ends }) _ (block_ends here position rest after)
+           (continues_in_block this (the_goal this origin) here position rest continues) locals h s ready)
+ 
++mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip)
++    (origin : State (the_processor (runner_of this.host))) where
+   loop_correct : (body : Body) → CorrectBody this origin body → CorrectStatement this origin (loop body)
+   loop_correct body correct here from position code rest after continues locals h s ready =
+       let turn = turn_of this body in
+@@ -571,49 +585,53 @@
+                 correct_others here _ position follows rest after continues now later_heap t still))
+             locals h s ready
+ 
+-  does_nothing : (here : Position this) (from position : ℕ)
++mod _ {linked : Linked} (this : Activation linked)
++    (origin : State (the_processor (runner_of this.host))) where
++  pub does_nothing : (here : Position this) (from position : ℕ)
+       → Spans this here RattleMini.Code.nothing from position
+       → Runs this origin here from position λ locals. RattleTrees.Tree.pure (normally locals)
+   does_nothing here from position code rest _ continues locals h s ready =
+       leave this (the_goal this origin) here position rest continues (normally locals) h from s
+         (omega only (code.ends, size_of-nothing), ready)
+ 
++mod _ {linked : Linked} (this : Activation linked) (x86 : RunsX86 this.host.chip)
++    (origin : State (the_processor (runner_of this.host))) where
+   mutual
+     unfolding run_statement run_body
+ 
+     pub statement_correct : (statement : Statement) → CorrectStatement this origin statement
+     statement_correct (assign target rvalue) = λ here from position.
+-        straight here from position (assign target rvalue) _ (
++        straight this origin here from position (assign target rvalue) _ (
+           simply_runs this x86 here.scope (assign target rvalue) _ λ code found.
+             let (home, is_home, is_code) = bind_found (this.plan.home target) _ found in
+             special_runs this x86 here.scope target home rvalue code is_home is_code)
+-    statement_correct (call target name arguments) = call_correct target name arguments
++    statement_correct (call target name arguments) = call_correct this x86 origin target name arguments
+     statement_correct (with_storage pointer ty body) =
+-        storage_correct pointer ty body (body_correct body)
++        storage_correct this x86 origin pointer ty body (body_correct body)
+     statement_correct (with_witness _ _ _ _ _) = λ _ _ _ code rest _ _ _ _ _ ready.
+         regrouped _ _ rest
+           (unless_fault _ λ _ _. along (node-bind _ rest) (runs_out this x86 ready _ code.is_at))
+     statement_correct (Statement.cond condition on_true on_false) =
+-        cond_correct condition on_true on_false (body_correct on_true) (body_correct on_false)
+-    statement_correct (switch source arms) = switch_correct source arms (arms_correct arms)
+-    statement_correct (block body) = block_correct body (body_correct body)
+-    statement_correct (loop body) = loop_correct body (body_correct body)
+-    statement_correct (exit depth) = exit_correct depth
+-    statement_correct (return source) = return_correct source
+-    statement_correct (label _) = does_nothing
++        cond_correct this x86 origin condition on_true on_false (body_correct on_true) (body_correct on_false)
++    statement_correct (switch source arms) = switch_correct this origin source arms (arms_correct arms)
++    statement_correct (block body) = block_correct this origin body (body_correct body)
++    statement_correct (loop body) = loop_correct this x86 origin body (body_correct body)
++    statement_correct (exit depth) = exit_correct this x86 origin depth
++    statement_correct (return source) = return_correct this origin source
++    statement_correct (label _) = does_nothing this origin
+     statement_correct (abort kind) =
+         λ _ _ _ code rest _ _ _ _ _ ready. traps this x86 ready kind rest code.is_at
+     statement_correct unreachable = λ _ _ _ _ rest _ _ _ _ _ _. along (fault-bind rest) at_fault
+     statement_correct statement = λ here from position.
+-        straight here from position statement _
++        straight this origin here from position statement _
+           (simply_runs this x86 here.scope statement _ λ _ never. absurd (cc only never))
+ 
+     pub body_correct : (body : Body) → CorrectBody this origin body
+-    body_correct skip = does_nothing
++    body_correct skip = does_nothing this origin
+     body_correct (first ⨾ others) =
+-        sequence_correct first others (statement_correct first) (body_correct others)
++        sequence_correct this x86 origin first others (statement_correct first) (body_correct others)
+ 
+-    arms_correct : (arms : Arms) → CorrectArms arms
++    arms_correct : (arms : Arms) → CorrectArms this origin arms
+     arms_correct (arm keys body others) =
+-        arm_correct keys body others (body_correct body) (arms_correct others)
+-    arms_correct (otherwise body) = otherwise_correct body (body_correct body)
++        arm_correct this x86 origin keys body others (body_correct body) (arms_correct others)
++    arms_correct (otherwise body) = otherwise_correct this origin body (body_correct body)
+diff -ruN -x build a/rattle/bootstrap/proof/src/Functions.antt b/rattle/bootstrap/proof/src/Functions.antt
+--- a/rattle/bootstrap/proof/src/Functions.antt
++++ b/rattle/bootstrap/proof/src/Functions.antt
+@@ -98,17 +98,17 @@
+     (start : State (the_processor (runner_of host)))
+     (is_entry : IsOwnEntry (the_processor (runner_of host)) host.setting site start) (offset : ℕ)
+     (is_at : host.chip.program_counter start.cpu.registers ≡ linked.start + offset) where
+-  abbrev processor : Processor
++  abbrev pub processor : Processor
+   processor = the_processor (runner_of host)
+ 
++  abbrev pub Simulates : Type 1
++  Simulates = Simulation processor host.setting start (IsExit processor host.setting site start)
++
+ mod _ {linked : Linked} (host : Host linked) (x86 : RunsX86 host.chip) (site : CallSite)
+     (start : State (the_processor (runner_of host)))
+     (is_entry : IsOwnEntry (the_processor (runner_of host)) host.setting site start) (offset : ℕ)
+     (is_at : host.chip.program_counter start.cpu.registers ≡ linked.start + offset) where
+-  abbrev Simulates : Type 1
+-  Simulates = Simulation (processor host site start is_entry offset is_at) host.setting start (IsExit (processor host site start is_entry offset is_at) host.setting site start)
+-
+-  stub_simulates : At linked.text (stub host.places offset) (linked.start + offset) → Simulates
++  stub_simulates : At linked.text (stub host.places offset) (linked.start + offset) → (Simulates host site start is_entry offset is_at)
+   stub_simulates code = record {
+     Invariant = λ now. start ≡ now;
+     at_start = refl;
+@@ -138,7 +138,7 @@
+       ⊎ ((entered : Entered host site start is_entry planned) × Invariant
+             (activation_of host site start is_entry planned entered) now)
+ 
+-  abbrev Progresses : (now next : State (processor host site start is_entry offset is_at)) → Type 0
++  abbrev pub Progresses : (now next : State (processor host site start is_entry offset is_at)) → Type 0
+   Progresses now next =
+       IsExit (processor host site start is_entry offset is_at) host.setting site start next
+       ⊎ (BothMoved (processor host site start is_entry offset is_at) host.setting now next
+@@ -162,23 +162,23 @@
+       reaches_then 0 0 (λ next _ _ holds. arrives (progresses entered origin next holds)) reaches
+         (omega only) (omega only)
+ 
+-mod _ {linked : Linked} (host : Host linked) (x86 : RunsX86 host.chip) (site : CallSite)
+-    (start : State (the_processor (runner_of host)))
+-    (is_entry : IsOwnEntry (the_processor (runner_of host)) host.setting site start) (offset : ℕ)
+-    (is_at : host.chip.program_counter start.cpu.registers ≡ linked.start + offset)
+-    (planned : Planned host site start is_entry) where
+-  abbrev first_code : Code
++  abbrev pub first_code : Code
+   first_code = prologue host.places planned.plan (length planned.f.parameters) offset
+ 
+-  abbrev body_code : (result : Concrete) → Code
++  abbrev pub body_code : (result : Concrete) → Code
+   body_code result =
+       run_body host.places planned.context planned.plan result planned.f.body
+         planned.plan.homes_end [] 0
+ 
++mod _ {linked : Linked} (host : Host linked) (x86 : RunsX86 host.chip) (site : CallSite)
++    (start : State (the_processor (runner_of host)))
++    (is_entry : IsOwnEntry (the_processor (runner_of host)) host.setting site start) (offset : ℕ)
++    (is_at : host.chip.program_counter start.cpu.registers ≡ linked.start + offset)
++    (planned : Planned host site start is_entry) where
+   body_simulates : (result : Concrete)
+       → concrete planned.context planned.f.result ≡ some result
+-      → At linked.text (first_code ++ body_code result) (linked.start + offset)
+-      → (Simulates host x86 site start is_entry offset is_at)
++      → At linked.text ((first_code host site start is_entry offset is_at planned) ++ body_code host site start is_entry offset is_at planned result) (linked.start + offset)
++      → (Simulates host site start is_entry offset is_at)
+   body_simulates result has_result code = record {
+     Invariant = IsRunning host site start is_entry offset is_at planned;
+     at_start = inl refl;
+@@ -194,14 +194,14 @@
+               (omega only) offset is_at planned (first_of code)
+               λ entered h s ready.
+                 let this = activation_of host site start is_entry planned entered in
+-                let from = past first_code (linked.start + offset) in
+-                let body : At linked.text (body_code site.result_type) from =
+-                  subst (λ it. At linked.text (body_code it) from)
++                let from = past (first_code host site start is_entry offset is_at planned) (linked.start + offset) in
++                let body : At linked.text (body_code host site start is_entry offset is_at planned site.result_type) from =
++                  subst (λ it. At linked.text (body_code host site start is_entry offset is_at planned it) from)
+                     (some-injective _ _ (sym has_result ∙ entered.has_result)) (rest_of code) in
+                 let here : Position this = record {
+                   scope = outermost this;
+                   exits = [];
+-                  end = past (body_code site.result_type) from;
++                  end = past (body_code host site start is_entry offset is_at planned site.result_type) from;
+                   is_low = ends_low body;
+                 } in
+                 record {
+@@ -231,7 +231,7 @@
+             (host.setting.program.functions site.callee.id)
+             site.callee offset)
+           (linked.start + offset)
+-      → (Simulates host x86 site start is_entry offset is_at)
++      → (Simulates host site start is_entry offset is_at)
+   unfolding compiled compiled_in
+   compiled_simulates by_words = by_code _ refl
+     where
+@@ -242,7 +242,7 @@
+               λ context. compiled_in host.setting.program.declarations host.places context f offset)
+             ≡ found
+           → At linked.text (or_invalid found) (linked.start + offset)
+-          → (Simulates host x86 site start is_entry offset is_at)
++          → (Simulates host site start is_entry offset is_at)
+       by_code none _ never = absurd (not_invalid never)
+       by_code (some code) found at =
+           let declarations = host.setting.program.declarations in
+@@ -284,7 +284,7 @@
+           (function_code host.setting.program.declarations host.places
+             host.setting.program.functions site.callee offset)
+           (linked.start + offset)
+-      → (Simulates host x86 site start is_entry offset is_at)
++      → (Simulates host site start is_entry offset is_at)
+   unfolding function_code or_stub
+   own_entry_simulates by_words = by_test (is_valid (
+         compiled host.setting.program.declarations host.places
+@@ -300,7 +300,7 @@
+                 | false ↦ stub host.places offset
+               ])
+               (linked.start + offset)
+-          → (Simulates host x86 site start is_entry offset is_at)
++          → (Simulates host site start is_entry offset is_at)
+       by_test true = compiled_simulates by_words
+       by_test false = stub_simulates host x86 site start is_entry offset is_at
+ 

@@ -1,0 +1,136 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The three ways that a one-word result gets to X0 before the function is left: from the frame, as an address
+-- in the frame, and as a constant. Upstream: `put rax` of a `Passed` (bootstrap/backend/src/Statements/Calls.antt).
+from A64.Compile use enc_movk, enc_movz
+from A64.Exec use next
+from A64.Frame.Whole use returning, returning_runs
+from A64.State use State, bump, load, set_reg
+from A64.Steps use step_movk1, step_movk2, step_movk3, step_movz
+from A64.Theorem use Loaded, len
+from A64.Up.Code use enc_subi
+from A64.Up.Insns use step_subi
+from A64.Up.Run use Reaches, plain_step, reach_step, reach_trans
+from A64.Word use trunc
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleMini.Statements.Calls use Passed, a_number, address_at, word_at
+from RattleMiniProof.Machine.Meaning use AllIn
+from std.Bool use Bool
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- X0 is the constant's low 64 bits
+unfoldable pub numbering : (n : ℕ) → List ℕ
+numbering n = [ enc_movz 0 (n % 65536) 0, enc_movk 0 (n / 65536 % 65536) 1,
+    enc_movk 0 (n / 4294967296 % 65536) 2, enc_movk 0 (n / 281474976710656 % 65536) 3 ]
+
+-- X0 is the address `depth` below the frame pointer
+unfoldable pub addressing : (depth : ℕ) → List ℕ
+addressing depth = [ enc_subi 0 29 depth ]
+
+unfoldable pub result_code : Passed → List ℕ
+result_code (word_at depth) = returning depth
+result_code (address_at depth) = addressing depth
+result_code (a_number n) = numbering n
+
+-- a depth that is in the code fits its 12 bits
+unfoldable pub IsNear : Passed → Type 0
+IsNear (word_at depth) = depth < 4096
+IsNear (address_at depth) = depth < 4096
+IsNear (a_number _) = Unit {0}
+
+-- and is not more than the frame pointer
+unfoldable pub IsBelow : (frame : ℕ) → Passed → Type 0
+IsBelow frame (word_at depth) = depth ≤ frame
+IsBelow frame (address_at depth) = depth ≤ frame
+IsBelow _ (a_number _) = Unit {0}
+
+unfoldable pub IsReadable : (may_read : ℕ → Bool) (frame : ℕ) → Passed → Type 0
+IsReadable may_read frame (word_at depth) = AllIn may_read (frame - depth) 8
+IsReadable _ _ (address_at _) = Unit {0}
+IsReadable _ _ (a_number _) = Unit {0}
+
+unfoldable pub word_of : Passed → (frame : ℕ) (m : ℕ → ℕ) → ℕ
+word_of (word_at depth) frame m = load 8 (frame - depth) m
+word_of (address_at depth) frame _ = frame - depth
+word_of (a_number n) _ _ = n % 2 ^ 64
+
+-- what the code of a result does: X0 is the word, and memory and the other registers but X17 are as they were
+abbrev pub Results : (passed : Passed) → State → Type 0
+Results passed s =
+    (t : State) × Reaches s.pc (s.pc + 4 * len (result_code passed)) s t
+    × (t.pc ≡ s.pc + 4 * len (result_code passed))
+    × (t.regs 0 ≡ word_of passed (s.regs 29) s.mem)
+    × ((k : ℕ) → (k ≡ 0 → ⊥) → (k ≡ 17 → ⊥) → t.regs k ≡ s.regs k)
+    × (t.mem ≡ s.mem)
+
+numbering_runs : (n : ℕ) (s : State)
+    → Loaded s.code s.pc (numbering n)
+    → s.pc + 16 < 2 ^ 64
+    → Results (a_number n) s
+unfolding numbering bump set_reg trunc result_code word_of len
+numbering_runs n s l h =
+    let lo : ℕ = s.pc in
+    let hi : ℕ = s.pc + 16 in
+    let s1 : State = bump (set_reg 0 (n % 2 ^ 16) s) in
+    let s2 : State = bump (set_reg 0 (n % 2 ^ 32) s1) in
+    let s3 : State = bump (set_reg 0 (n % 2 ^ 48) s2) in
+    let t : State = bump (set_reg 0 (trunc 64 n) s3) in
+    let r1 : Reaches lo hi s s1 =
+      reach_step lo hi s s1 (plain_step (enc_movz 0 (n % 65536) 0) s s1 l.0 (step_movz 0 n s omega))
+        omega omega λ al. omega al in
+    let r2 : Reaches lo hi s1 s2 =
+      reach_step lo hi s1 s2
+        (plain_step (enc_movk 0 (n / 65536 % 65536) 1) s1 s2 l.1.0 (step_movk1 0 n s1 omega refl))
+        omega omega λ al. omega al in
+    let r3 : Reaches lo hi s2 s3 =
+      reach_step lo hi s2 s3
+        (plain_step (enc_movk 0 (n / 4294967296 % 65536) 2) s2 s3 l.1.1.0
+          (step_movk2 0 n s2 omega refl))
+        omega omega λ al. omega al in
+    let r4 : Reaches lo hi s3 t =
+      reach_step lo hi s3 t
+        (plain_step (enc_movk 0 (n / 281474976710656 % 65536) 3) s3 t l.1.1.1.0
+          (step_movk3 0 n s3 omega refl))
+        omega omega λ al. omega al in
+    (t,
+      reach_trans lo hi s s1 t r1 (reach_trans lo hi s1 s2 t r2 (reach_trans lo hi s2 s3 t r3 r4)),
+      omega, refl, λ k n0 n17. grind (n0, n17), refl)
+
+addressing_runs : (depth : ℕ) (s : State)
+    → Loaded s.code s.pc (addressing depth)
+    → depth < 4096
+    → depth ≤ s.regs 29
+    → s.regs 29 < 2 ^ 64
+    → s.pc + 4 < 2 ^ 64
+    → Results (address_at depth) s
+unfolding addressing bump set_reg result_code word_of len
+addressing_runs depth s l h1 h2 h3 h4 =
+    let lo : ℕ = s.pc in
+    let hi : ℕ = s.pc + 4 in
+    let t : State = bump (set_reg 0 (s.regs 29 - depth) s) in
+    let r : Reaches lo hi s t =
+      reach_step lo hi s t
+        (plain_step (enc_subi 0 29 depth) s t l.0 (
+          step_subi 0 29 depth s omega omega h1 h3
+          ∙ ap (λ x. next (bump (set_reg 0 x s))) (omega (h2, h3))))
+        omega omega λ al. omega al in
+    (t, r, omega, refl, λ k n0 n17. grind (n0, n17), refl)
+
+-- THEOREM (result). For each of the three.
+pub result_runs : (passed : Passed) (s : State)
+    → Loaded s.code s.pc (result_code passed)
+    → IsNear passed
+    → IsBelow (s.regs 29) passed
+    → IsReadable s.may_read (s.regs 29) passed
+    → s.regs 29 < 2 ^ 64
+    → s.pc + 4 * len (result_code passed) < 2 ^ 64
+    → Results passed s
+unfolding result_code IsNear IsBelow IsReadable word_of len returning addressing numbering
+result_runs (word_at depth) s l near below readable small ends =
+    let run = returning_runs depth s l readable near below small ends in
+    (run.0, run.1, run.2, run.3, run.4, run.5)
+result_runs (address_at depth) s l near below _ small ends =
+    addressing_runs depth s l near below small ends
+result_runs (a_number n) s l _ _ _ _ ends = numbering_runs n s l ends

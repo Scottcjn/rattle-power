@@ -1,0 +1,42 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- Words in memory, low byte first, and the bytes that an instruction reaches.
+-- `load` and `stored` have the signatures and the meaning of the functions of those names in
+-- Rattle's small x86 machine, so that what is stated over one reads over the other.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, true, ◌&&◌
+
+-- the number that `count` bytes from `address` on make
+unfoldable pub load : (count address : ℕ) (bytes : ℕ → ℕ) → ℕ
+load zero address bytes = 0
+load (suc count) address bytes = bytes address % 256 + 256 * load count (address + 1) bytes
+
+-- the memory once the low `count` bytes of a word are stored from `address` on
+unfoldable pub stored : (count address word : ℕ) (bytes : ℕ → ℕ) → ℕ → ℕ
+stored zero address word bytes a = bytes a
+stored (suc count) address word bytes a =
+    cond (eqb a address) (word % 256) (stored count (address + 1) (word / 256) bytes a)
+
+pub record Range : Type 0 where
+  pub start : ℕ
+  pub size : ℕ
+
+pub data Access : Type 0 where
+  reads : Range → Access
+  writes : Range → Access
+
+abbrev pub range : ℕ → ℕ → Range
+range start size = record { start = start; size = size }
+
+-- every one of `count` addresses from `address` on passes the test
+unfoldable pub all_pass : (ℕ → Bool) → (count address : ℕ) → Bool
+all_pass allows zero address = true
+all_pass allows (suc count) address = allows address && all_pass allows count (address + 1)
+
+-- the bytes lie below 2 ^ 64: the model says nothing of an access that goes around
+abbrev pub fits : Range → Bool
+fits part = leb (part.start + part.size) (2 ^ 64)

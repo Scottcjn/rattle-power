@@ -1,0 +1,64 @@
+// Copyright 2026 Elyan Labs
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! More of the file calls whose numbers differ between processors, in the directory that the
+//! argument names: the two open flags that upstream's tests/files doesn't pass (the libraries
+//! give x86-64's values, 0o200000 and 0o400000), removing a tree, and the fields of a status
+//! that lie elsewhere in AArch64's struct. Nothing printed depends on the machine or the user.
+
+#![dialect(Rust)]
+
+use std::fmt::Debug;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+fn show<T: Debug>(what: &str, outcome: io::Result<T>) {
+    match outcome {
+        Ok(value) => println!("{what}: {value:?}"),
+        Err(error) => println!("{what}: error {:?}", error.raw_os_error()),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let directory = arguments[0].as_str();
+    let (plain, link, twin, tree) = (
+        format!("{directory}/plain"),
+        format!("{directory}/link"),
+        format!("{directory}/twin"),
+        format!("{directory}/tree"),
+    );
+    OpenOptions::new().write(true).create(true).mode(0o600).open(&plain)?.write_all("seven b".as_bytes())?;
+    std::os::unix::fs::symlink("plain", &link)?;
+    fs::hard_link(&plain, &twin)?;
+
+    // x86-64's O_DIRECTORY and O_NOFOLLOW, which the runtime moves to this target's bits.
+    show("directory flag on a file", OpenOptions::new().read(true).custom_flags(0o200000).open(&plain).map(|_| ()));
+    show("directory flag on a directory", OpenOptions::new().read(true).custom_flags(0o200000).open(directory).map(|_| ()));
+    show("no-follow flag on a link", OpenOptions::new().read(true).custom_flags(0o400000).open(&link).map(|_| ()));
+    show("no-follow flag on a file", OpenOptions::new().read(true).custom_flags(0o400000).open(&plain).map(|_| ()));
+    show("a link, followed", fs::read_to_string(&link));
+
+    let status = fs::metadata(&plain)?;
+    let own = fs::metadata(directory)?;
+    println!("links {} size {} mode {:o}", status.nlink(), status.len(), status.mode());
+    println!("same owner {} same group {}", status.uid() == own.uid(), status.gid() == own.gid());
+    println!("special device {} block size above zero {}", status.rdev(), status.blksize() > 0);
+    println!("blocks times 512 cover the size {}", status.blocks() * 512 >= status.len());
+    println!("accessed after 2023 {}", status.atime() > 1_700_000_000);
+    let of_link = fs::symlink_metadata(&link)?;
+    println!("link: is a link {} size {}", of_link.file_type().is_symlink(), of_link.len());
+    println!("twin is the same file {}", fs::metadata(&twin)?.ino() == status.ino());
+
+    fs::create_dir_all(format!("{tree}/a/b/c"))?;
+    fs::write(format!("{tree}/a/b/c/leaf"), "x")?;
+    std::os::unix::fs::symlink("../../plain", format!("{tree}/a/out"))?;
+    show("tree removed", fs::remove_dir_all(&tree));
+    show("tree is gone", fs::metadata(&tree).map(|_| ()));
+    show("the link's target is still there", fs::read_to_string(&plain));
+    fs::remove_file(&link)?;
+    fs::remove_file(&twin)?;
+    fs::remove_file(&plain)?;
+    println!("done");
+    Ok(())
+}

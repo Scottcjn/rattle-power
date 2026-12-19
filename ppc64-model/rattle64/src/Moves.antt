@@ -1,0 +1,272 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Moving bytes between places that may overlap: the lowest byte first if the bytes go
+-- down or stay, the highest first if they go up.
+
+from PPC64.Core use Core, Profile, Rights, advance, set_gpr
+from PPC64.Insn use Add, Arith, Branch, Insn
+from PPC64Compiler.Compile use move
+from PPC64Proof.Code use step_move
+from PPC64Proof.Loaded use HasCode, Lies, Text
+from PPC64Proof.Runs use len
+from PPC64Rattle.Blocks use Small, backward_up, forward_down
+from PPC64Rattle.Loops use
+    Copied, Ends, back_loop, back_runs, backward, close, copy_loop, copy_runs, forward
+from PPC64Rattle.Protect use Protected
+from PPC64Rattle.R64 use move_tail
+from PPC64Rattle.Tails use below_code, below_went, bit
+from PPC64Words.Jumps use
+    Jumped, Parts, either_parts, jump_nonzero, jump_over, jump_zero, one_reaches
+from PPC64Words.P64 use either, if_zero_jump
+from PPC64Words.Pieces use Went, lies_head, lies_tail, step_add
+from PPC64Words.Reaches use Reaches, lies_at, reaches_then
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleMiniProof.Machine.Meaning use written
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev test_code : List Insn
+test_code = move 6 4 ∷ move 7 3 ∷ below_code 6
+
+abbrev up_code : List Insn
+up_code = Arith Add 3 3 5 false false ∷ Arith Add 4 4 5 false false ∷ back_loop
+
+-- After the test, register 6 says whether the bytes come from below where they go.
+record Tested (p : Profile) (rights : Rights) (to from : ℕ) (s : Core) : Type 0 where
+  last : Core
+  reaches : Reaches p rights s last
+  flag : last.gpr 6 ≡ bit (ltb from to)
+  below : (i : ℕ) → i < 6 → last.gpr i ≡ s.gpr i
+  above : (i : ℕ) → 8 ≤ i → last.gpr i ≡ s.gpr i
+  lr : last.lr ≡ s.lr
+  ctr : last.ctr ≡ s.ctr
+  bytes : last.bytes ≡ s.bytes
+  cia : last.cia ≡ s.cia + 20
+
+move_test :
+    (p : Profile) (rights : Rights) (text : Text) (to from : ℕ) (s : Core)
+    → Lies text s.cia test_code
+    → HasCode text rights s.bytes
+    → s.gpr 3 ≡ to
+    → s.gpr 4 ≡ from
+    → to < 2 ^ 64
+    → from < 2 ^ 64
+    → Tested p rights to from s
+unfolding advance set_gpr below_code len
+move_test p rights text to from s lies has three four low_to low_from =
+    let i1 : Insn = move 6 4 in
+    let i2 : Insn = move 7 3 in
+    let is1 = lies_head text i1 (i2 ∷ below_code 6) s.cia lies in
+    let l2 = lies_tail text i1 (i2 ∷ below_code 6) s.cia lies in
+    let is2 = lies_head text i2 (below_code 6) (s.cia + 4) l2 in
+    let l3 = lies_tail text i2 (below_code 6) (s.cia + 4) l2 in
+    let t1 = advance (set_gpr 6 (s.gpr 4) s) in
+    let t2 = advance (set_gpr 7 (t1.gpr 3) t1) in
+    let w : Went p rights (below_code 6) 6 2 (bit (ltb from to)) t2 =
+          below_went p rights text 6 from to t2 (grind four) (grind three) low_from low_to
+            (lies_at text (below_code 6) (s.cia + 4 + 4) t2.cia (omega (is1.is_low, is2.is_low)) l3) has in
+    record {
+      last = w.last;
+      reaches =
+        reaches_then p rights s t1 w.last
+          (one_reaches p rights text i1 s.cia s t1 has is1 refl (step_move p rights 6 4 s))
+          (reaches_then p rights t1 t2 w.last
+            (one_reaches p rights text i2 (s.cia + 4) t1 t2 has is2 (omega is1.is_low)
+              (step_move p rights 7 3 t1))
+            w.reaches);
+      flag = w.value;
+      below = λ i h. w.below i h ∙ grind h;
+      above = λ i h. w.above i h ∙ grind h;
+      lr = w.lr;
+      ctr = w.ctr;
+      bytes = w.bytes;
+      cia = omega (w.cia, is1.is_low, is2.is_low);
+    }
+
+-- The state after the bytes are moved.
+pub record Moved (text : Text) (rights : Rights) (to from count : ℕ) (first : Core) (s : Core) : Type 0 where
+  pub cia : s.cia ≡ first.cia + 4 * len move_tail
+  pub below : (i : ℕ) → i < 3 → s.gpr i ≡ first.gpr i
+  pub above : (i : ℕ) → 8 ≤ i → s.gpr i ≡ first.gpr i
+  pub bytes : (x : ℕ) → s.bytes x ≡ written to count (λ i. first.bytes (from + i)) first.bytes x
+  pub has : HasCode text rights s.bytes
+  pub lr : s.lr ≡ first.lr
+  pub ctr : s.ctr ≡ first.ctr
+
+abbrev Facts : Rights → (to from count : ℕ) → Core → Type 0
+Facts rights to from count s =
+    (s.gpr 3 ≡ to)
+    × (s.gpr 4 ≡ from)
+    × (s.gpr 5 ≡ count)
+    × ((a : ℕ) → to ≤ a → a < to + count → rights.writable a ≡ true)
+    × ((a : ℕ) → from ≤ a → a < from + count → rights.readable a ≡ true)
+    × (to + count ≤ 2 ^ 64)
+    × (from + count ≤ 2 ^ 64)
+    × (to < 2 ^ 64)
+    × (from < 2 ^ 64)
+    × (count < 2 ^ 64)
+
+-- the bytes go up: the highest first
+move_up :
+    (p : Profile) (rights : Rights) (text : Text) (to from count : ℕ) (s : Core)
+    → Parts text s.cia 6 test_code up_code copy_loop
+    → HasCode text rights s.bytes
+    → Protected text rights
+    → Facts rights to from count s
+    → Small s.bytes
+    → ltb from to ≡ true
+    → Ends p rights (Moved text rights to from count s) s
+unfolding move_tail advance set_gpr len back_loop copy_loop if_zero_jump close below_code
+move_up p rights text to from count s parts has protected facts small up =
+    let i1 : Insn = Arith Add 3 3 5 false false in
+    let i2 : Insn = Arith Add 4 4 5 false false in
+    let over : Insn = Branch (len copy_loop + 1) false false in
+    let rest : List Insn = up_code ++ (over ∷ copy_loop) in
+    let t = move_test p rights text to from s parts.before has facts.0 facts.1 facts.7 facts.8 in
+    let v = t.last in
+    let has_v : HasCode text rights v.bytes = rw t.bytes has in
+    let j : Jumped p rights v (v.cia + 12) =
+          jump_nonzero p rights text 6 (len up_code + 2) rest v
+            (lies_at text (if_zero_jump 6 (len up_code + 2) ++ rest) (s.cia + 4 * len test_code) v.cia
+              (omega t.cia) parts.jump)
+            has_v (grind (t.flag, up)) in
+    let u = j.last in
+    let has_u : HasCode text rights u.bytes = rw j.bytes has_v in
+    let first : Lies text u.cia up_code =
+          lies_at text up_code (s.cia + 4 * len test_code + 12) u.cia (omega (j.cia, t.cia)) parts.first in
+    let is1 = lies_head text i1 (i2 ∷ back_loop) u.cia first in
+    let l2 = lies_tail text i1 (i2 ∷ back_loop) u.cia first in
+    let is2 = lies_head text i2 back_loop (u.cia + 4) l2 in
+    let l3 = lies_tail text i2 back_loop (u.cia + 4) l2 in
+    let u1 = advance (set_gpr 3 ((u.gpr 3 + u.gpr 5) % 2 ^ 64) u) in
+    let u2 = advance (set_gpr 4 ((u1.gpr 4 + u1.gpr 5) % 2 ^ 64) u1) in
+    let e =
+          back_runs p rights text to from count u2
+            (lies_at text back_loop (u.cia + 4 + 4) u2.cia (omega (is1.is_low, is2.is_low)) l3) has_u
+            protected
+            (grind (j.gpr 3, j.gpr 5, t.below 3 omega, t.below 5 omega, facts.0, facts.2))
+            (grind (j.gpr 4, j.gpr 5, t.below 4 omega, t.below 5 omega, facts.1, facts.2))
+            (grind (j.gpr 5, t.below 5 omega, facts.2))
+            facts.3 facts.4 facts.5 facts.6 facts.9 in
+    let o : Jumped p rights e.last (e.last.cia + 4 * (len copy_loop + 1)) =
+          jump_over p rights text (len copy_loop + 1) copy_loop e.last
+            (lies_at text (over ∷ copy_loop) (s.cia + 4 * len test_code + 12 + 4 * len up_code) e.last.cia
+              (omega (e.holds.cia, j.cia, t.cia, is1.is_low, is2.is_low)) parts.over)
+            e.holds.has omega
+            (omega (e.holds.cia, j.cia, t.cia, is1.is_low, is2.is_low, parts.is_low)) in
+    let same : u2.bytes ≡ s.bytes = j.bytes ∙ t.bytes in
+    record {
+      last = o.last;
+      reaches =
+        reaches_then p rights s v o.last t.reaches
+          (reaches_then p rights v u o.last j.reaches
+            (reaches_then p rights u u1 o.last
+              (one_reaches p rights text i1 u.cia u u1 has_u is1 refl (step_add p rights 3 5 u))
+              (reaches_then p rights u1 u2 o.last
+                (one_reaches p rights text i2 (u.cia + 4) u1 u2 has_u is2 (omega is1.is_low)
+                  (step_add p rights 4 5 u1))
+                (reaches_then p rights u2 e.last o.last e.reaches o.reaches))));
+      holds = record {
+        cia = omega (o.cia, e.holds.cia, j.cia, t.cia, is1.is_low, is2.is_low, parts.length);
+        below = λ i h. o.gpr i ∙ e.holds.rest i (grind h) ∙ grind (h, j.gpr i, t.below i omega);
+        above = λ i h. o.gpr i ∙ e.holds.rest i (grind h) ∙ grind (h, j.gpr i, t.above i h);
+        bytes = λ x.
+          ap (λ f. f x) (o.bytes ∙ e.holds.bytes ∙ ap (backward count count to from) same)
+            ∙ backward_up count to from s.bytes x small (grind up);
+        has = rw o.bytes e.holds.has;
+        lr = o.lr ∙ e.holds.lr ∙ j.lr ∙ t.lr;
+        ctr = o.ctr ∙ e.holds.ctr ∙ j.ctr ∙ t.ctr;
+      };
+    }
+
+-- the bytes go down or stay: the lowest first
+move_down :
+    (p : Profile) (rights : Rights) (text : Text) (to from count : ℕ) (s : Core)
+    → Parts text s.cia 6 test_code up_code copy_loop
+    → HasCode text rights s.bytes
+    → Protected text rights
+    → Facts rights to from count s
+    → Small s.bytes
+    → ltb from to ≡ false
+    → Ends p rights (Moved text rights to from count s) s
+unfolding move_tail advance set_gpr len back_loop copy_loop if_zero_jump close below_code
+move_down p rights text to from count s parts has protected facts small down =
+    let over : Insn = Branch (len copy_loop + 1) false false in
+    let rest : List Insn = up_code ++ (over ∷ copy_loop) in
+    let t = move_test p rights text to from s parts.before has facts.0 facts.1 facts.7 facts.8 in
+    let v = t.last in
+    let has_v : HasCode text rights v.bytes = rw t.bytes has in
+    let j : Jumped p rights v (v.cia + 8 + 4 * (len up_code + 2)) =
+          jump_zero p rights text 6 (len up_code + 2) rest v
+            (lies_at text (if_zero_jump 6 (len up_code + 2) ++ rest) (s.cia + 4 * len test_code) v.cia
+              (omega t.cia) parts.jump)
+            has_v (grind (t.flag, down)) omega (omega (t.cia, parts.is_low)) in
+    let u = j.last in
+    let same : u.bytes ≡ s.bytes = j.bytes ∙ t.bytes in
+    let e =
+          copy_runs p rights text to from count u
+            (lies_at text copy_loop (s.cia + 4 * len test_code + 12 + 4 * len up_code + 4) u.cia
+              (omega (j.cia, t.cia)) parts.second)
+            (rw same has) protected
+            (omega (j.gpr 3, t.below 3 omega, facts.0, facts.7))
+            (omega (j.gpr 4, t.below 4 omega, facts.1, facts.8))
+            (j.gpr 5 ∙ t.below 5 omega ∙ facts.2)
+            facts.3 facts.4 facts.5 facts.6 facts.9 in
+    record {
+      last = e.last;
+      reaches = reaches_then p rights s v e.last t.reaches (reaches_then p rights v u e.last j.reaches e.reaches);
+      holds = record {
+        cia = omega (e.holds.cia, j.cia, t.cia, parts.length);
+        below = λ i h. e.holds.rest i (grind h) ∙ j.gpr i ∙ t.below i omega;
+        above = λ i h. e.holds.rest i (grind h) ∙ j.gpr i ∙ t.above i h;
+        bytes = λ x.
+          ap (λ f. f x) (e.holds.bytes ∙ ap (forward count to from) same)
+            ∙ forward_down count to from s.bytes x small (grind down);
+        has = e.holds.has;
+        lr = e.holds.lr ∙ j.lr ∙ t.lr;
+        ctr = e.holds.ctr ∙ j.ctr ∙ t.ctr;
+      };
+    }
+
+move_either :
+    (p : Profile) (rights : Rights) (text : Text) (to from count : ℕ) (s : Core) (up : Bool)
+    → ltb from to ≡ up
+    → Parts text s.cia 6 test_code up_code copy_loop
+    → HasCode text rights s.bytes
+    → Protected text rights
+    → Facts rights to from count s
+    → Small s.bytes
+    → Ends p rights (Moved text rights to from count s) s
+move_either p rights text to from count s true e parts has protected facts small =
+    move_up p rights text to from count s parts has protected facts small e
+move_either p rights text to from count s false e parts has protected facts small =
+    move_down p rights text to from count s parts has protected facts small e
+
+-- The code, from a state at its start with the two addresses in registers 3 and 4 and the
+-- count in register 5, leaves in memory what Rattle's `move_bytes` does: every byte of the
+-- target holds what the byte of the source held before.
+pub move_runs :
+    (p : Profile) (rights : Rights) (text : Text) (to from count : ℕ) (s : Core)
+    → Lies text s.cia move_tail
+    → HasCode text rights s.bytes
+    → Protected text rights
+    → s.gpr 3 ≡ to
+    → s.gpr 4 ≡ from
+    → s.gpr 5 ≡ count
+    → ((a : ℕ) → to ≤ a → a < to + count → rights.writable a ≡ true)
+    → ((a : ℕ) → from ≤ a → a < from + count → rights.readable a ≡ true)
+    → to + count ≤ 2 ^ 64
+    → from + count ≤ 2 ^ 64
+    → to < 2 ^ 64
+    → from < 2 ^ 64
+    → count < 2 ^ 64
+    → Small s.bytes
+    → Ends p rights (Moved text rights to from count s) s
+unfolding move_tail
+move_runs p rights text to from count s lies has protected three four five may_write may_read top_to top_from low_to low_from small_count small =
+    move_either p rights text to from count s (ltb from to) refl
+      (either_parts text s.cia 6 test_code up_code copy_loop lies) has protected
+      (three, four, five, may_write, may_read, top_to, top_from, low_to, low_from, small_count) small

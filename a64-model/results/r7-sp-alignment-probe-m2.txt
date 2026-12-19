@@ -1,0 +1,6 @@
+sp16 return code 0
+sp8 return code -7
+status 0
+CPU implementer	: 0x61
+left in VM folder: 0
+left in Mac folder: 0

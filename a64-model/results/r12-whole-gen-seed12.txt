@@ -1,0 +1,140 @@
+w00  no change: 36 programs of 122..122 words
+w01  returning: the result goes to X1, not X0: 36 programs of 122..122 words
+w02  spills: the first argument is stored in the second one's slot: 36 programs of 122..122 words
+w03  opening: the frame pointer is 8 too high: 36 programs of 122..122 words
+w04  the command compiler subtracts for add: 36 programs of 122..122 words
+w05  leaving: the return address is read 8 too high: 36 programs of 122..122 words
+w06  the command compiler ors for xor: 36 programs of 122..122 words
+
+byte table of w00_0 ({'i': 0, 'op': 'add', 'd': [208, 312, 408], 'size': 992, 'a': 50022, 'b': 1423, 'region': 16}); file offset = 120 + 4 * index; address = 0x400078 + 4 * index
+  start (words 0..26)
+      0  d2c00200  bytes 00 02 c0 d2
+      1  d2a00201  bytes 01 02 a0 d2
+      2  d2800062  bytes 62 00 80 d2
+      3  d2800443  bytes 43 04 80 d2
+      4  92800004  bytes 04 00 80 92
+      5  d2800005  bytes 05 00 80 d2
+      6  d2801bc8  bytes c8 1b 80 d2
+      7  d4000001  bytes 01 00 00 d4
+      8  d36ffc09  bytes 09 fc 6f d3
+      9  b4000049  bytes 49 00 00 b4
+     10  1400006f  bytes 6f 00 00 14
+     11  9120201a  bytes 1a 20 20 91
+     12  9120235a  bytes 5a 23 20 91
+     13  d2a00209  bytes 09 02 a0 d2
+     14  8b090019  bytes 19 00 09 8b
+     15  d120033c  bytes 3c 03 20 d1
+     16  d120039c  bytes 9c 03 20 d1
+     17  91000399  bytes 99 03 00 91
+     18  d280001d  bytes 1d 00 80 d2
+     19  10000100  bytes 00 01 00 10
+     20  d10003a8  bytes a8 03 00 d1
+     21  d1002339  bytes 39 23 00 d1
+     22  10000070  bytes 70 00 00 10
+     23  f9000330  bytes 30 03 00 f9
+     24  d61f0000  bytes 00 00 1f d6
+     25  d2800bc8  bytes c8 0b 80 d2
+     26  d4000001  bytes 01 00 00 d4
+  arguments (words 27..28)
+     27  d2986cc4  bytes c4 6c 98 d2
+     28  d280b1e1  bytes e1 b1 80 d2
+  opening (words 29..40)
+     29  d10fa320  bytes 20 a3 0f d1
+     30  eb1a001f  bytes 1f 00 1a eb
+     31  9a9fb7f0  bytes f0 b7 9f 9a
+     32  b4000b10  bytes 10 0b 00 b4
+     33  d1002330  bytes 30 23 00 d1
+     34  f900021d  bytes 1d 02 00 f9
+     35  9100021d  bytes 1d 02 00 91
+     36  91000019  bytes 19 00 00 91
+     37  10fff7a0  bytes a0 f7 ff 10
+     38  d10043b1  bytes b1 43 00 d1
+     39  f9000620  bytes 20 06 00 f9
+     40  f9000228  bytes 28 02 00 f9
+  spills (words 41..47)
+     41  d10103b1  bytes b1 03 01 d1
+     42  f9000226  bytes 26 02 00 f9
+     43  f9000625  bytes 25 06 00 f9
+     44  f9000a23  bytes 23 0a 00 f9
+     45  f9000e22  bytes 22 0e 00 f9
+     46  f9001221  bytes 21 12 00 f9
+     47  f9001624  bytes 24 16 00 f9
+  framed receiving ++ framed doing (words 48..112)
+     48  d10023bb  bytes bb 23 00 d1
+     49  f940037b  bytes 7b 03 40 f9
+     50  d2801a01  bytes 01 1a 80 d2
+     51  f2a00001  bytes 01 00 a0 f2
+     52  f2c00001  bytes 01 00 c0 f2
+     53  f2e00001  bytes 01 00 e0 f2
+     54  cb0103a1  bytes a1 03 01 cb
+     55  d2800302  bytes 02 03 80 d2
+     56  f2a00002  bytes 02 00 a0 f2
+     57  f2c00002  bytes 02 00 c0 f2
+     58  f2e00002  bytes 02 00 e0 f2
+     59  cb0203a2  bytes a2 03 02 cb
+     60  d2800103  bytes 03 01 80 d2
+     61  f2a00003  bytes 03 00 a0 f2
+     62  f2c00003  bytes 03 00 c0 f2
+     63  f2e00003  bytes 03 00 e0 f2
+     64  b40000e3  bytes e3 00 00 b4
+     65  39400050  bytes 50 00 40 39
+     66  39000030  bytes 30 00 00 39
+     67  91000421  bytes 21 04 00 91
+     68  91000442  bytes 42 04 00 91
+     69  d1000463  bytes 63 04 00 d1
+     70  17fffffa  bytes fa ff ff 17
+     71  d2802701  bytes 01 27 80 d2
+     72  f2a00001  bytes 01 00 a0 f2
+     73  f2c00001  bytes 01 00 c0 f2
+     74  f2e00001  bytes 01 00 e0 f2
+     75  cb0103a1  bytes a1 03 01 cb
+     76  d2800402  bytes 02 04 80 d2
+     77  f2a00002  bytes 02 00 a0 f2
+     78  f2c00002  bytes 02 00 c0 f2
+     79  f2e00002  bytes 02 00 e0 f2
+     80  cb0203a2  bytes a2 03 02 cb
+     81  d2800103  bytes 03 01 80 d2
+     82  f2a00003  bytes 03 00 a0 f2
+     83  f2c00003  bytes 03 00 c0 f2
+     84  f2e00003  bytes 03 00 e0 f2
+     85  b40000e3  bytes e3 00 00 b4
+     86  39400050  bytes 50 00 40 39
+     87  39000030  bytes 30 00 00 39
+     88  91000421  bytes 21 04 00 91
+     89  91000442  bytes 42 04 00 91
+     90  d1000463  bytes 63 04 00 d1
+     91  17fffffa  bytes fa ff ff 17
+     92  d10023bb  bytes bb 23 00 d1
+     93  f940037b  bytes 7b 03 40 f9
+     94  d2803301  bytes 01 33 80 d2
+     95  f2a00001  bytes 01 00 a0 f2
+     96  f2c00001  bytes 01 00 c0 f2
+     97  f2e00001  bytes 01 00 e0 f2
+     98  cb0103a1  bytes a1 03 01 cb
+     99  d2801a02  bytes 02 1a 80 d2
+    100  f2a00002  bytes 02 00 a0 f2
+    101  f2c00002  bytes 02 00 c0 f2
+    102  f2e00002  bytes 02 00 e0 f2
+    103  cb0203a2  bytes a2 03 02 cb
+    104  f9400042  bytes 42 00 40 f9
+    105  d2802703  bytes 03 27 80 d2
+    106  f2a00003  bytes 03 00 a0 f2
+    107  f2c00003  bytes 03 00 c0 f2
+    108  f2e00003  bytes 03 00 e0 f2
+    109  cb0303a3  bytes a3 03 03 cb
+    110  f9400063  bytes 63 00 40 f9
+    111  8b030042  bytes 42 00 03 8b
+    112  f9000022  bytes 22 00 00 f9
+  returning (words 113..114)
+    113  d10663b1  bytes b1 63 06 d1
+    114  f9400220  bytes 20 02 40 f9
+  leaving (words 115..119)
+    115  910023b9  bytes b9 23 00 91
+    116  f94003bd  bytes bd 03 40 f9
+    117  f9400330  bytes 30 03 40 f9
+    118  91002339  bytes 39 23 00 91
+    119  d61f0200  bytes 00 02 1f d6
+  overflow routine (words 120..120)
+    120  d4200000  bytes 00 00 20 d4
+  panic routine (words 121..121)
+    121  00000000  bytes 00 00 00 00

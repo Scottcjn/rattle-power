@@ -1,0 +1,1 @@
+{"name": "PPC64Proof", "mounts": {"PPC64": "../model", "PPC64Compiler": "../compiler", "std": "/path/to/build/rattle-ppc64-model/upstream/antt/lib", "native": "/path/to/build/rattle-ppc64-model/upstream/antt/lib/native"}, "native-extensions": ["nat"]}

@@ -1,0 +1,629 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The code of a word of Rattle leaves the word's value, as Rattle defines it, in its register.
+
+from PPC64.Bits use sext
+from PPC64.Core use Core, Profile, Rights, advance, gpr_or_zero, set_gpr
+from PPC64.Exec use access_of, byte_count as bytes_of, destination, execute, next
+from PPC64.Insn use Add, Addi, Arith, Branch, Insn, Load, Subf
+from PPC64.Machine use allowed, call_level, done, perform, step_insn, wraps
+from PPC64.Memory use all_pass, load as fetch
+from PPC64Compiler.Compile use load_constant, move
+from PPC64Proof.Code use constant_ran, step_move
+from PPC64Proof.Loaded use HasCode, Lies, Text
+from PPC64Proof.Runs use Ran, len, ran_one
+from PPC64Rattle.Blocks use Small
+from PPC64Rattle.Bridge use all_in, count_fits, same_count, same_read, size_of
+from PPC64Rattle.Compare use compare_tail, compare_went
+from PPC64Rattle.Divide use Quotients, long_tail, long_went
+from PPC64Rattle.Ops use binary_went, unary_went
+from PPC64Rattle.R64 use
+    Plain, address_code, binary_code, binary_height, height, long_source, unary_code, word_code
+from PPC64Rattle.Tails use one_went, went_after
+from PPC64Words.Jumps use Jumped, Parts, either_parts, jump_nonzero, jump_over, jump_zero
+from PPC64Words.P64 use either, if_zero_jump
+from PPC64Words.Pieces use
+    Went, len_append, step_add, step_load, step_subtract_from, went_ran, went_value, went_write
+from PPC64Words.Reaches use Reaches, lies_at, lies_left, lies_right, reaches_then
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Instructions use Width
+from Rattle.assembler.specs.Machine use byte_count, load as read
+from RattleMini.Words use
+    Half, Word, above, address_of, below, binary, choose, compare_bytes, high as high_half, load,
+    long_quotient, long_remainder, low as low_half, number, thread_pointer, unary
+from RattleMiniProof.Machine.Meaning use
+    AllIn, CanCompute, Frame, Rights as Allowed, compared, half_of, joined, value
+from RattleMiniProof.Machine.Scene use Fits
+from RattleMiniProof.Machine.Words use value_is_word
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- the model's rights, as Rattle's meaning takes them
+abbrev pub seen : Rights → Allowed
+seen rights = record { may_read = rights.readable; may_write = rights.writable }
+
+-- What may be read or written lies in the 64-bit address space.
+pub record Bounded (rights : Rights) : Type 0 where
+  pub read : (address : ℕ) → rights.readable address ≡ true → address < 2 ^ 64
+  pub write : (address : ℕ) → rights.writable address ≡ true → address < 2 ^ 64
+
+-- The registers that the code leaves alone hold the frame, in their low 64 digits. (The model's
+-- registers are numbers of any size; what the code reads of these three goes through an
+-- addition, which keeps the low 64 digits. So nothing is asked of the digits above.)
+pub record IsAt (frame : Frame) (s : Core) : Type 0 where
+  pub pointer : s.gpr 31 % 2 ^ 64 ≡ frame.pointer
+  pub thread : s.gpr 13 % 2 ^ 64 ≡ frame.thread
+  pub image : s.gpr 30 % 2 ^ 64 ≡ frame.image
+
+pub kept : (frame : Frame) (s t : Core)
+    → IsAt frame s → t.gpr 31 ≡ s.gpr 31 → t.gpr 13 ≡ s.gpr 13 → t.gpr 30 ≡ s.gpr 30 → IsAt frame t
+kept frame s t at pointer thread image = record {
+  pointer = ap (λ (x : ℕ). x % 2 ^ 64) pointer ∙ at.pointer;
+  thread = ap (λ (x : ℕ). x % 2 ^ 64) thread ∙ at.thread;
+  image = ap (λ (x : ℕ). x % 2 ^ 64) image ∙ at.image;
+}
+
+pub height_pos : (w : Word) → 0 < height w
+unfolding height
+height_pos (load w address) = height_pos address
+height_pos (unary op a) = height_pos a
+height_pos (binary op a b) = omega (height_pos a)
+height_pos (choose test a b) = omega (height_pos test)
+height_pos (number n) = omega
+height_pos (below offset) = omega
+height_pos (above offset) = omega
+height_pos (address_of item) = omega
+height_pos thread_pointer = omega
+height_pos (long_quotient half a b c d) = omega
+height_pos (long_remainder half a b c d) = omega
+height_pos (compare_bytes left right count) = omega
+
+-- one piece after another in the same register
+pub went_then :
+    (p : Profile) (rights : Rights) (xs ys : List Insn) (r h k va v : ℕ) (s : Core)
+    → (a : Went p rights xs r h va s)
+    → Went p rights ys r k v a.last
+    → k ≤ h
+    → Went p rights (xs ++ ys) r h v s
+went_then p rights xs ys r h k va v s a b le =
+    went_after p rights xs ys r h va r h v s a (went_value p rights ys r k h v v a.last b refl le) omega
+      omega
+
+-- what the item's address is, by where the item lies
+abbrev address_value : Option ℕ → ℕ → ℕ
+address_value o image = elim o [ some offset ↦ image + offset | none ↦ 0 ]
+
+address_went :
+    (p : Profile) (rights : Rights) (text : Text) (o : Option ℕ) (image r : ℕ) (s : Core)
+    → r < 13
+    → s.gpr 30 % 2 ^ 64 ≡ image
+    → ((offset : ℕ) → o ≡ some offset → image + offset < 2 ^ 64)
+    → Lies text s.cia (address_code o r)
+    → HasCode text rights s.bytes
+    → Went p rights (address_code o r) r 1 (address_value o image) s
+unfolding address_code
+address_went p rights text (some offset) image r s low at fits lies has =
+    let i : Insn = Arith Add r r 30 false false in
+    let a : Went p rights (load_constant r offset) r 1 (offset % 2 ^ 64) s =
+          went_ran p rights text (load_constant r offset) r 1 (offset % 2 ^ 64) 5 s
+            (constant_ran p rights offset r s) (lies_left text (load_constant r offset) (i ∷ []) s.cia lies) has in
+    went_value p rights (load_constant r offset ++ (i ∷ [])) r 1 1
+      ((offset % 2 ^ 64 + a.last.gpr 30) % 2 ^ 64) (image + offset) s
+      (went_write p rights text (load_constant r offset) i r 1 (offset % 2 ^ 64) s
+        (λ v. (v + a.last.gpr 30) % 2 ^ 64) a omega (step_add p rights r 30 a.last) lies has)
+      (omega (a.above 30 omega, at, fits offset refl)) omega
+address_went p rights text none image r s low at fits lies has =
+    went_value p rights (load_constant r 0) r 1 1 (0 % 2 ^ 64) 0 s
+      (went_ran p rights text (load_constant r 0) r 1 (0 % 2 ^ 64) 5 s (constant_ran p rights 0 r s) lies has)
+      refl omega
+
+-- register 13 into register r, as its low 64 digits
+step_copy : (p : Profile) (rights : Rights) (r : ℕ) (s : Core)
+    → step_insn p rights (Addi r 13 0) s ≡ done (advance (set_gpr r ((s.gpr 13 + 0) % 2 ^ 64) s))
+unfolding step_insn perform call_level wraps allowed access_of destination next advance execute set_gpr gpr_or_zero sext
+step_copy p rights r s = refl
+
+-- a load through register r into itself
+load_went :
+    (p : Profile) (rights : Rights) (text : Text) (w : Width) (r v : ℕ) (s : Core)
+    → Bounded rights
+    → 0 < r
+    → s.gpr r ≡ v
+    → AllIn rights.readable v (byte_count w)
+    → Lies text s.cia (Load (size_of w) r r 0 ∷ [])
+    → HasCode text rights s.bytes
+    → Went p rights (Load (size_of w) r r 0 ∷ []) r 1 (read (byte_count w) v s.bytes) s
+unfolding advance next set_gpr
+load_went p rights text w r v s bounded pos at all lies has =
+    let top : v + byte_count w - 1 < 2 ^ 64 =
+          bounded.read (v + byte_count w - 1)
+            (all (v + byte_count w - 1) (omega (count_fits w)) (omega (count_fits w))) in
+    let pass : all_pass rights.readable (bytes_of (size_of w)) (s.gpr r) ≡ true =
+          rw (same_count w, at) (all_in rights.readable (byte_count w) v all) in
+    went_value p rights (Load (size_of w) r r 0 ∷ []) r 1 1
+      (fetch (bytes_of (size_of w)) (s.gpr r) s.bytes) (read (byte_count w) v s.bytes) s
+      (one_went p rights text (Load (size_of w) r r 0) r 1
+        (fetch (bytes_of (size_of w)) (s.gpr r) s.bytes) s omega
+        (step_load p rights (size_of w) r s pos pass (omega (at, same_count w, count_fits w, top)))
+        lies has)
+      (ap (λ c. fetch c (s.gpr r) s.bytes) (same_count w)
+        ∙ ap (λ x. fetch (byte_count w) x s.bytes) at
+        ∙ same_read (byte_count w) v s.bytes)
+      omega
+
+-- a range that may be read ends within the address space
+range_fits : (rights : Rights) (start size : ℕ)
+    → Bounded rights
+    → start < 2 ^ 64
+    → AllIn rights.readable start size
+    → start + size ≤ 2 ^ 64
+range_fits rights start zero bounded low all = omega low
+range_fits rights start (suc k) bounded low all = omega (bounded.read (start + k) (all (start + k) omega omega))
+
+-- ---- the two ways through `either`
+
+-- What the code of a part does from any state at its start.
+abbrev Part : Profile → Rights → Text → Frame → Word → ℕ → Type 0
+Part p rights text frame w r =
+    (s : Core)
+    → Lies text s.cia (word_code frame.places w r)
+    → HasCode text rights s.bytes
+    → IsAt frame s
+    → CanCompute frame (seen rights) s.bytes w
+    → Small s.bytes
+    → Went p rights (word_code frame.places w r) r (height w) (value frame s.bytes w) s
+
+-- not zero: the test, the jump to the first part, the first part, the jump to the end
+chosen_first :
+    (p : Profile) (rights : Rights) (text : Text) (frame : Frame) (test a b : Word) (r : ℕ)
+    (s : Core)
+    → (parts : Parts text s.cia r (word_code frame.places test r) (word_code frame.places a r) (word_code frame.places b r))
+    → HasCode text rights s.bytes
+    → IsAt frame s
+    → Small s.bytes
+    → r + max (height test) (max (height a) (height b)) ≤ 13
+    → len (word_code frame.places b r) + 1 < 2 ^ 23
+    → (t : Went p rights (word_code frame.places test r) r (height test) (value frame s.bytes test) s)
+    → eqb (value frame s.bytes test) 0 ≡ false
+    → CanCompute frame (seen rights) s.bytes a
+    → Part p rights text frame a r
+    → Went p rights (either r (word_code frame.places test r) (word_code frame.places a r) (word_code frame.places b r)) r
+        (max (height test) (max (height a) (height b))) (value frame s.bytes a) s
+chosen_first p rights text frame test a b r s parts has at small fits short t nonzero can part =
+    let rest = word_code frame.places a r ++ (Branch (len (word_code frame.places b r) + 1) false false ∷ word_code frame.places b r) in
+    let j : Jumped p rights t.last (t.last.cia + 12) =
+          jump_nonzero p rights text r (len (word_code frame.places a r) + 2) rest t.last
+            (lies_at text (if_zero_jump r (len (word_code frame.places a r) + 2) ++ rest)
+              (s.cia + 4 * len (word_code frame.places test r)) t.last.cia t.cia parts.jump)
+            (rw t.bytes has) (rw t.value nonzero) in
+    let same : j.last.bytes ≡ s.bytes = j.bytes ∙ t.bytes in
+    let w : Went p rights (word_code frame.places a r) r (height a) (value frame j.last.bytes a) j.last =
+          part j.last
+            (lies_at text (word_code frame.places a r) (s.cia + 4 * len (word_code frame.places test r) + 12) j.last.cia
+              (omega (j.cia, t.cia)) parts.first)
+            (rw same has)
+            (kept frame s j.last at (j.gpr 31 ∙ t.above 31 omega) (j.gpr 13 ∙ t.above 13 omega)
+              (j.gpr 30 ∙ t.above 30 omega))
+            (rw same can) (rw same small) in
+    let o : Jumped p rights w.last (w.last.cia + 4 * (len (word_code frame.places b r) + 1)) =
+          jump_over p rights text (len (word_code frame.places b r) + 1) (word_code frame.places b r) w.last
+            (lies_at text (Branch (len (word_code frame.places b r) + 1) false false ∷ word_code frame.places b r)
+              (s.cia + 4 * len (word_code frame.places test r) + 12 + 4 * len (word_code frame.places a r)) w.last.cia
+              (omega (w.cia, j.cia, t.cia)) parts.over)
+            (rw (w.bytes, same) has) short (omega (w.cia, j.cia, t.cia, parts.is_low)) in
+    record {
+      last = o.last;
+      reaches =
+        reaches_then p rights s t.last o.last t.reaches
+          (reaches_then p rights t.last j.last o.last j.reaches
+            (reaches_then p rights j.last w.last o.last w.reaches o.reaches));
+      value = o.gpr r ∙ w.value ∙ ap (λ m. value frame m a) same;
+      below = λ i h. o.gpr i ∙ w.below i h ∙ j.gpr i ∙ t.below i h;
+      above = λ i h. o.gpr i ∙ w.above i omega ∙ j.gpr i ∙ t.above i omega;
+      lr = o.lr ∙ w.lr ∙ j.lr ∙ t.lr;
+      ctr = o.ctr ∙ w.ctr ∙ j.ctr ∙ t.ctr;
+      bytes = o.bytes ∙ w.bytes ∙ same;
+      cia = omega (o.cia, w.cia, j.cia, t.cia, parts.length);
+    }
+
+-- zero: the test, the jump to the second part, the second part
+chosen_second :
+    (p : Profile) (rights : Rights) (text : Text) (frame : Frame) (test a b : Word) (r : ℕ)
+    (s : Core)
+    → (parts : Parts text s.cia r (word_code frame.places test r) (word_code frame.places a r) (word_code frame.places b r))
+    → HasCode text rights s.bytes
+    → IsAt frame s
+    → Small s.bytes
+    → r + max (height test) (max (height a) (height b)) ≤ 13
+    → len (word_code frame.places a r) + 2 < 2 ^ 23
+    → (t : Went p rights (word_code frame.places test r) r (height test) (value frame s.bytes test) s)
+    → eqb (value frame s.bytes test) 0 ≡ true
+    → CanCompute frame (seen rights) s.bytes b
+    → Part p rights text frame b r
+    → Went p rights (either r (word_code frame.places test r) (word_code frame.places a r) (word_code frame.places b r)) r
+        (max (height test) (max (height a) (height b))) (value frame s.bytes b) s
+chosen_second p rights text frame test a b r s parts has at small fits short t is_zero can part =
+    let rest = word_code frame.places a r ++ (Branch (len (word_code frame.places b r) + 1) false false ∷ word_code frame.places b r) in
+    let j : Jumped p rights t.last (t.last.cia + 8 + 4 * (len (word_code frame.places a r) + 2)) =
+          jump_zero p rights text r (len (word_code frame.places a r) + 2) rest t.last
+            (lies_at text (if_zero_jump r (len (word_code frame.places a r) + 2) ++ rest)
+              (s.cia + 4 * len (word_code frame.places test r)) t.last.cia t.cia parts.jump)
+            (rw t.bytes has) (rw t.value is_zero) short (omega (t.cia, parts.is_low)) in
+    let same : j.last.bytes ≡ s.bytes = j.bytes ∙ t.bytes in
+    let w : Went p rights (word_code frame.places b r) r (height b) (value frame j.last.bytes b) j.last =
+          part j.last
+            (lies_at text (word_code frame.places b r)
+              (s.cia + 4 * len (word_code frame.places test r) + 12 + 4 * len (word_code frame.places a r) + 4) j.last.cia
+              (omega (j.cia, t.cia)) parts.second)
+            (rw same has)
+            (kept frame s j.last at (j.gpr 31 ∙ t.above 31 omega) (j.gpr 13 ∙ t.above 13 omega)
+              (j.gpr 30 ∙ t.above 30 omega))
+            (rw same can) (rw same small) in
+    record {
+      last = w.last;
+      reaches =
+        reaches_then p rights s t.last w.last t.reaches
+          (reaches_then p rights t.last j.last w.last j.reaches w.reaches);
+      value = w.value ∙ ap (λ m. value frame m b) same;
+      below = λ i h. w.below i h ∙ j.gpr i ∙ t.below i h;
+      above = λ i h. w.above i omega ∙ j.gpr i ∙ t.above i omega;
+      lr = w.lr ∙ j.lr ∙ t.lr;
+      ctr = w.ctr ∙ j.ctr ∙ t.ctr;
+      bytes = w.bytes ∙ same;
+      cia = omega (w.cia, j.cia, t.cia, parts.length);
+    }
+
+-- ---- the two long divisions
+
+quotient_half : (half : Half) (r N D : ℕ) (t : Core)
+    → Quotients r N D t → t.gpr (r + long_source half 0) ≡ half_of half (N / D)
+unfolding long_source
+quotient_half low_half r N D t q = let same : r + 0 ≡ r = omega in ap (λ i. t.gpr i) same ∙ q.quotient_low
+quotient_half high_half r N D t q = q.quotient_high
+
+remainder_half : (half : Half) (r N D : ℕ) (t : Core)
+    → Quotients r N D t → t.gpr (r + long_source half 4) ≡ half_of half (N % D)
+unfolding long_source
+remainder_half low_half r N D t q = q.remainder_low
+remainder_half high_half r N D t q = q.remainder_high
+
+-- the four words, one after the other in registers r to r + 3, and then the division
+long_runs :
+    (p : Profile) (rights : Rights) (text : Text) (frame : Frame)
+    → Fits frame
+    → (wa wb wc wd : Word) (r src v : ℕ) (s : Core)
+    → 0 < r
+    → r + max (height wa) (max (height wb + 1) (max (height wc + 2) (max (height wd + 3) 9))) ≤ 13
+    → Part p rights text frame wa r
+    → Part p rights text frame wb (r + 1)
+    → Part p rights text frame wc (r + 2)
+    → Part p rights text frame wd (r + 3)
+    → CanCompute frame (seen rights) s.bytes wa
+    → CanCompute frame (seen rights) s.bytes wb
+    → CanCompute frame (seen rights) s.bytes wc
+    → CanCompute frame (seen rights) s.bytes wd
+    → 0 < joined (value frame s.bytes wc) (value frame s.bytes wd)
+    → ((t : Core)
+        → Quotients r (joined (value frame s.bytes wa) (value frame s.bytes wb))
+            (joined (value frame s.bytes wc) (value frame s.bytes wd)) t
+        → t.gpr (r + src) ≡ v)
+    → Lies text s.cia
+        (word_code frame.places wa r
+          ++ (word_code frame.places wb (r + 1)
+              ++ (word_code frame.places wc (r + 2) ++ (word_code frame.places wd (r + 3) ++ long_tail r src))))
+    → HasCode text rights s.bytes
+    → IsAt frame s
+    → Small s.bytes
+    → Went p rights
+        (word_code frame.places wa r
+          ++ (word_code frame.places wb (r + 1)
+              ++ (word_code frame.places wc (r + 2) ++ (word_code frame.places wd (r + 3) ++ long_tail r src))))
+        r (max (height wa) (max (height wb + 1) (max (height wc + 2) (max (height wd + 3) 9)))) v s
+long_runs p rights text frame fits wa wb wc wd r src v s pos room part_a part_b part_c part_d can_a can_b can_c can_d nonzero select lies has at small =
+    let xs = word_code frame.places wa r in
+    let ys = word_code frame.places wb (r + 1) in
+    let zs = word_code frame.places wc (r + 2) in
+    let ws = word_code frame.places wd (r + 3) in
+    let ts = long_tail r src in
+    let va : ℕ = value frame s.bytes wa in
+    let vb : ℕ = value frame s.bytes wb in
+    let vc : ℕ = value frame s.bytes wc in
+    let vd : ℕ = value frame s.bytes wd in
+    let top : ℕ = max (height wa) (max (height wb + 1) (max (height wc + 2) (max (height wd + 3) 9))) in
+    let x1 : Went p rights xs r (height wa) va s =
+          part_a s (lies_left text xs (ys ++ (zs ++ (ws ++ ts))) s.cia lies) has at can_a small in
+    let rest1 : Lies text x1.last.cia (ys ++ (zs ++ (ws ++ ts))) =
+          lies_at text (ys ++ (zs ++ (ws ++ ts))) (s.cia + 4 * len xs) x1.last.cia x1.cia
+            (lies_right text xs (ys ++ (zs ++ (ws ++ ts))) s.cia lies) in
+    let y2 : Went p rights ys (r + 1) (height wb) (value frame x1.last.bytes wb) x1.last =
+          part_b x1.last (lies_left text ys (zs ++ (ws ++ ts)) x1.last.cia rest1) (rw x1.bytes has)
+            (kept frame s x1.last at (x1.above 31 omega) (x1.above 13 omega) (x1.above 30 omega))
+            (rw x1.bytes can_b) (rw x1.bytes small) in
+    let x2 : Went p rights ys (r + 1) (height wb) vb x1.last =
+          went_value p rights ys (r + 1) (height wb) (height wb) (value frame x1.last.bytes wb) vb x1.last y2
+            (ap (λ m. value frame m wb) x1.bytes) omega in
+    let same2 : x2.last.bytes ≡ s.bytes = x2.bytes ∙ x1.bytes in
+    let rest2 : Lies text x2.last.cia (zs ++ (ws ++ ts)) =
+          lies_at text (zs ++ (ws ++ ts)) (x1.last.cia + 4 * len ys) x2.last.cia x2.cia
+            (lies_right text ys (zs ++ (ws ++ ts)) x1.last.cia rest1) in
+    let y3 : Went p rights zs (r + 2) (height wc) (value frame x2.last.bytes wc) x2.last =
+          part_c x2.last (lies_left text zs (ws ++ ts) x2.last.cia rest2) (rw same2 has)
+            (kept frame s x2.last at (x2.above 31 omega ∙ x1.above 31 omega) (x2.above 13 omega ∙ x1.above 13 omega)
+              (x2.above 30 omega ∙ x1.above 30 omega))
+            (rw same2 can_c) (rw same2 small) in
+    let x3 : Went p rights zs (r + 2) (height wc) vc x2.last =
+          went_value p rights zs (r + 2) (height wc) (height wc) (value frame x2.last.bytes wc) vc x2.last y3
+            (ap (λ m. value frame m wc) same2) omega in
+    let same3 : x3.last.bytes ≡ s.bytes = x3.bytes ∙ same2 in
+    let rest3 : Lies text x3.last.cia (ws ++ ts) =
+          lies_at text (ws ++ ts) (x2.last.cia + 4 * len zs) x3.last.cia x3.cia
+            (lies_right text zs (ws ++ ts) x2.last.cia rest2) in
+    let y4 : Went p rights ws (r + 3) (height wd) (value frame x3.last.bytes wd) x3.last =
+          part_d x3.last (lies_left text ws ts x3.last.cia rest3) (rw same3 has)
+            (kept frame s x3.last at (x3.above 31 omega ∙ x2.above 31 omega ∙ x1.above 31 omega)
+              (x3.above 13 omega ∙ x2.above 13 omega ∙ x1.above 13 omega)
+              (x3.above 30 omega ∙ x2.above 30 omega ∙ x1.above 30 omega))
+            (rw same3 can_d) (rw same3 small) in
+    let x4 : Went p rights ws (r + 3) (height wd) vd x3.last =
+          went_value p rights ws (r + 3) (height wd) (height wd) (value frame x3.last.bytes wd) vd x3.last y4
+            (ap (λ m. value frame m wd) same3) omega in
+    let same4 : x4.last.bytes ≡ s.bytes = x4.bytes ∙ same3 in
+    let e : Went p rights ts r 9 v x4.last =
+          long_went p rights text r src va vb vc vd v x4.last pos
+            (x4.below r omega ∙ x3.below r omega ∙ x2.below r omega ∙ x1.value)
+            (x4.below (r + 1) omega ∙ x3.below (r + 1) omega ∙ x2.value)
+            (x4.below (r + 2) omega ∙ x3.value) x4.value
+            (value_is_word {rights = seen rights} fits wa can_a) (value_is_word {rights = seen rights} fits wb can_b)
+            (value_is_word {rights = seen rights} fits wc can_c) (value_is_word {rights = seen rights} fits wd can_d)
+            nonzero select
+            (lies_at text ts (x3.last.cia + 4 * len ws) x4.last.cia x4.cia (lies_right text ws ts x3.last.cia rest3))
+            (rw same4 has) in
+    let e' : Went p rights ts r top v x4.last = went_value p rights ts r 9 top v v x4.last e refl omega in
+    let de : Went p rights (ws ++ ts) r top v x3.last =
+          went_after p rights ws ts (r + 3) (height wd) vd r top v x3.last x4 e' omega omega in
+    let cde : Went p rights (zs ++ (ws ++ ts)) r top v x2.last =
+          went_after p rights zs (ws ++ ts) (r + 2) (height wc) vc r top v x2.last x3 de omega omega in
+    let bcde : Went p rights (ys ++ (zs ++ (ws ++ ts))) r top v x1.last =
+          went_after p rights ys (zs ++ (ws ++ ts)) (r + 1) (height wb) vb r top v x1.last x2 cde omega omega in
+    went_after p rights xs (ys ++ (zs ++ (ws ++ ts))) r (height wa) va r top v s x1 bcde omega omega
+
+-- ---- every word
+
+-- one of the two ways, by what the test gave
+chosen :
+    (p : Profile) (rights : Rights) (text : Text) (frame : Frame) (test a b : Word) (r : ℕ)
+    (s : Core) (zero : Bool)
+    → eqb (value frame s.bytes test) 0 ≡ zero
+    → (parts : Parts text s.cia r (word_code frame.places test r) (word_code frame.places a r) (word_code frame.places b r))
+    → HasCode text rights s.bytes
+    → IsAt frame s
+    → Small s.bytes
+    → r + max (height test) (max (height a) (height b)) ≤ 13
+    → len (word_code frame.places a r) + 2 < 2 ^ 23
+    → len (word_code frame.places b r) + 1 < 2 ^ 23
+    → Went p rights (word_code frame.places test r) r (height test) (value frame s.bytes test) s
+    → (zero ≡ false → CanCompute frame (seen rights) s.bytes a)
+    → (zero ≡ true → CanCompute frame (seen rights) s.bytes b)
+    → Part p rights text frame a r
+    → Part p rights text frame b r
+    → Went p rights (either r (word_code frame.places test r) (word_code frame.places a r) (word_code frame.places b r)) r
+        (max (height test) (max (height a) (height b)))
+        (cond zero (value frame s.bytes b) (value frame s.bytes a)) s
+chosen p rights text frame test a b r s false e parts has at small fits short_a short_b t can_a can_b part_a part_b =
+    chosen_first p rights text frame test a b r s parts has at small fits short_b t e (can_a refl) part_a
+chosen p rights text frame test a b r s true e parts has at small fits short_a short_b t can_a can_b part_a part_b =
+    chosen_second p rights text frame test a b r s parts has at small fits short_a t e (can_b refl) part_b
+
+-- The code of w for register r, where it lies at `cia` in a text that is in memory, leaves
+-- in register r the value that Rattle gives w.
+pub word_runs :
+    (p : Profile) (rights : Rights) (text : Text) (frame : Frame)
+    → Fits frame
+    → Bounded rights
+    → (w : Word)
+    → Plain w
+    → (r : ℕ)
+    → 0 < r
+    → r + height w ≤ 13
+    → len (word_code frame.places w r) < 2 ^ 22
+    → (s : Core)
+    → Lies text s.cia (word_code frame.places w r)
+    → HasCode text rights s.bytes
+    → IsAt frame s
+    → CanCompute frame (seen rights) s.bytes w
+    → Small s.bytes
+    → Went p rights (word_code frame.places w r) r (height w) (value frame s.bytes w) s
+unfolding word_code height value CanCompute Plain len
+word_runs p rights text frame fits bounded (number n) plain r pos room short s lies has at can small =
+    went_ran p rights text (load_constant r n) r 1 (n % 2 ^ 64) 5 s (constant_ran p rights n r s) lies has
+word_runs p rights text frame fits bounded (below offset) plain r pos room short s lies has at can small =
+    let i : Insn = Arith Subf r r 31 false false in
+    let a : Went p rights (load_constant r offset) r 1 (offset % 2 ^ 64) s =
+          went_ran p rights text (load_constant r offset) r 1 (offset % 2 ^ 64) 5 s
+            (constant_ran p rights offset r s) (lies_left text (load_constant r offset) (i ∷ []) s.cia lies) has in
+    went_value p rights (load_constant r offset ++ (i ∷ [])) r 1 1
+      ((a.last.gpr 31 + (2 ^ 64 - offset % 2 ^ 64 % 2 ^ 64)) % 2 ^ 64) (frame.pointer - offset) s
+      (went_write p rights text (load_constant r offset) i r 1 (offset % 2 ^ 64) s
+        (λ v. (a.last.gpr 31 + (2 ^ 64 - v % 2 ^ 64)) % 2 ^ 64) a omega
+        (step_subtract_from p rights r 31 a.last) lies has)
+      (omega (a.above 31 omega, at.pointer, fits.pointer, can)) omega
+word_runs p rights text frame fits bounded (above offset) plain r pos room short s lies has at can small =
+    let i : Insn = Arith Add r r 31 false false in
+    let a : Went p rights (load_constant r offset) r 1 (offset % 2 ^ 64) s =
+          went_ran p rights text (load_constant r offset) r 1 (offset % 2 ^ 64) 5 s
+            (constant_ran p rights offset r s) (lies_left text (load_constant r offset) (i ∷ []) s.cia lies) has in
+    went_value p rights (load_constant r offset ++ (i ∷ [])) r 1 1
+      ((offset % 2 ^ 64 + a.last.gpr 31) % 2 ^ 64) (frame.pointer + offset) s
+      (went_write p rights text (load_constant r offset) i r 1 (offset % 2 ^ 64) s
+        (λ v. (v + a.last.gpr 31) % 2 ^ 64) a omega (step_add p rights r 31 a.last) lies has)
+      (omega (a.above 31 omega, at.pointer, can)) omega
+word_runs p rights text frame fits bounded (address_of item) plain r pos room short s lies has at can small =
+    address_went p rights text (frame.places item) frame.image r s omega at.image
+      (λ offset e. omega (fits.places item offset e).1) lies has
+word_runs p rights text frame fits bounded thread_pointer plain r pos room short s lies has at can small =
+    went_value p rights (Addi r 13 0 ∷ []) r 1 1 ((s.gpr 13 + 0) % 2 ^ 64) frame.thread s
+      (went_ran p rights text (Addi r 13 0 ∷ []) r 1 ((s.gpr 13 + 0) % 2 ^ 64) 1 s
+        (ran_one p rights (Addi r 13 0) r ((s.gpr 13 + 0) % 2 ^ 64) s (step_copy p rights r s)) lies has)
+      (omega at.thread) omega
+word_runs p rights text frame fits bounded (load w address) plain r pos room short s lies has at can small =
+    let i : Insn = Load (size_of w) r r 0 in
+    let xs = word_code frame.places address r in
+    let v : ℕ = value frame s.bytes address in
+    let a : Went p rights xs r (height address) v s =
+          word_runs p rights text frame fits bounded address plain r pos room
+            (omega (short, len_append xs (i ∷ []))) s (lies_left text xs (i ∷ []) s.cia lies) has at can.0 small in
+    let b : Went p rights (i ∷ []) r 1 (read (byte_count w) v a.last.bytes) a.last =
+          load_went p rights text w r v a.last bounded pos a.value can.1
+            (lies_at text (i ∷ []) (s.cia + 4 * len xs) a.last.cia a.cia (lies_right text xs (i ∷ []) s.cia lies))
+            (rw a.bytes has) in
+    went_then p rights xs (i ∷ []) r (height address) 1 v (read (byte_count w) v s.bytes) s a
+      (went_value p rights (i ∷ []) r 1 1 (read (byte_count w) v a.last.bytes)
+        (read (byte_count w) v s.bytes) a.last b (ap (λ m. read (byte_count w) v m) a.bytes) omega)
+      (height_pos address)
+word_runs p rights text frame fits bounded (unary op x) plain r pos room short s lies has at can small =
+    let xs = word_code frame.places x r in
+    let zs = unary_code op r in
+    let v : ℕ = value frame s.bytes x in
+    let a : Went p rights xs r (height x) v s =
+          word_runs p rights text frame fits bounded x plain r pos room (omega (short, len_append xs zs)) s
+            (lies_left text xs zs s.cia lies) has at can small in
+    went_then p rights xs zs r (height x) 1 v _ s a
+      (unary_went p rights text op r v a.last a.value (value_is_word {rights = seen rights} fits x can)
+        (lies_at text zs (s.cia + 4 * len xs) a.last.cia a.cia (lies_right text xs zs s.cia lies))
+        (rw a.bytes has))
+      (height_pos x)
+word_runs p rights text frame fits bounded (binary op x y) plain r pos room short s lies has at can small =
+    let xs = word_code frame.places x r in
+    let ys = word_code frame.places y (suc r) in
+    let zs = binary_code op r in
+    let va : ℕ = value frame s.bytes x in
+    let vb : ℕ = value frame s.bytes y in
+    let l1 = len_append xs (ys ++ zs) in
+    let l2 = len_append ys zs in
+    let top : ℕ = max (height x) (max (height y + 1) (binary_height op)) in
+    let a : Went p rights xs r (height x) va s =
+          word_runs p rights text frame fits bounded x plain.0 r pos omega (omega (short, l1, l2)) s
+            (lies_left text xs (ys ++ zs) s.cia lies) has at can.0 small in
+    let rest : Lies text a.last.cia (ys ++ zs) =
+          lies_at text (ys ++ zs) (s.cia + 4 * len xs) a.last.cia a.cia (lies_right text xs (ys ++ zs) s.cia lies) in
+    let b : Went p rights ys (suc r) (height y) (value frame a.last.bytes y) a.last =
+          word_runs p rights text frame fits bounded y plain.1 (suc r) omega omega (omega (short, l1, l2))
+            a.last (lies_left text ys zs a.last.cia rest) (rw a.bytes has)
+            (kept frame s a.last at (a.above 31 omega) (a.above 13 omega) (a.above 30 omega))
+            (rw a.bytes can.1) (rw a.bytes small) in
+    let b' : Went p rights ys (suc r) (height y) vb a.last =
+          went_value p rights ys (suc r) (height y) (height y) (value frame a.last.bytes y) vb a.last b
+            (ap (λ m. value frame m y) a.bytes) omega in
+    let c : Went p rights zs r (binary_height op) _ b'.last =
+          binary_went p rights text op r va vb b'.last (b'.below r omega ∙ a.value) b'.value
+            (value_is_word {rights = seen rights} fits x can.0) (value_is_word {rights = seen rights} fits y can.1) can.2
+            (lies_at text zs (a.last.cia + 4 * len ys) b'.last.cia b'.cia (lies_right text ys zs a.last.cia rest))
+            (rw (b'.bytes, a.bytes) has) in
+    let bc : Went p rights (ys ++ zs) r top _ a.last =
+          went_after p rights ys zs (suc r) (height y) vb r top _ a.last b'
+            (went_value p rights zs r (binary_height op) top _ _ b'.last c refl omega) omega omega in
+    went_after p rights xs (ys ++ zs) r (height x) va r top _ s a bc omega omega
+word_runs p rights text frame fits bounded (choose test x y) plain r pos room short s lies has at can small =
+    let parts =
+          either_parts text s.cia r (word_code frame.places test r) (word_code frame.places x r)
+            (word_code frame.places y r) lies in
+    chosen p rights text frame test x y r s (eqb (value frame s.bytes test) 0) refl parts has at small room
+      (omega (short, parts.length)) (omega (short, parts.length))
+      (word_runs p rights text frame fits bounded test plain.0 r pos omega (omega (short, parts.length)) s
+        parts.before has at can.0 small)
+      (λ e. can.1 (grind_qf only e)) (λ e. can.2 (grind_qf only e))
+      (word_runs p rights text frame fits bounded x plain.1 r pos omega (omega (short, parts.length)))
+      (word_runs p rights text frame fits bounded y plain.2 r pos omega (omega (short, parts.length)))
+word_runs p rights text frame fits bounded (long_quotient half a b c d) plain r pos room short s lies has at can small =
+    let l1 = len_append (word_code frame.places a r)
+          (word_code frame.places b (r + 1)
+            ++ (word_code frame.places c (r + 2) ++ (word_code frame.places d (r + 3) ++ long_tail r (long_source half 0)))) in
+    let l2 = len_append (word_code frame.places b (r + 1))
+          (word_code frame.places c (r + 2) ++ (word_code frame.places d (r + 3) ++ long_tail r (long_source half 0))) in
+    let l3 = len_append (word_code frame.places c (r + 2)) (word_code frame.places d (r + 3) ++ long_tail r (long_source half 0)) in
+    let l4 = len_append (word_code frame.places d (r + 3)) (long_tail r (long_source half 0)) in
+    long_runs p rights text frame fits a b c d r (long_source half 0) _ s pos room
+      (word_runs p rights text frame fits bounded a plain.0 r pos omega (omega (short, l1, l2, l3, l4)))
+      (word_runs p rights text frame fits bounded b plain.1 (r + 1) omega omega (omega (short, l1, l2, l3, l4)))
+      (word_runs p rights text frame fits bounded c plain.2 (r + 2) omega omega (omega (short, l1, l2, l3, l4)))
+      (word_runs p rights text frame fits bounded d plain.3 (r + 3) omega omega (omega (short, l1, l2, l3, l4)))
+      can.0 can.1 can.2 can.3 can.4
+      (quotient_half half r _ _)
+      lies has at small
+word_runs p rights text frame fits bounded (long_remainder half a b c d) plain r pos room short s lies has at can small =
+    let l1 = len_append (word_code frame.places a r)
+          (word_code frame.places b (r + 1)
+            ++ (word_code frame.places c (r + 2) ++ (word_code frame.places d (r + 3) ++ long_tail r (long_source half 4)))) in
+    let l2 = len_append (word_code frame.places b (r + 1))
+          (word_code frame.places c (r + 2) ++ (word_code frame.places d (r + 3) ++ long_tail r (long_source half 4))) in
+    let l3 = len_append (word_code frame.places c (r + 2)) (word_code frame.places d (r + 3) ++ long_tail r (long_source half 4)) in
+    let l4 = len_append (word_code frame.places d (r + 3)) (long_tail r (long_source half 4)) in
+    long_runs p rights text frame fits a b c d r (long_source half 4) _ s pos room
+      (word_runs p rights text frame fits bounded a plain.0 r pos omega (omega (short, l1, l2, l3, l4)))
+      (word_runs p rights text frame fits bounded b plain.1 (r + 1) omega omega (omega (short, l1, l2, l3, l4)))
+      (word_runs p rights text frame fits bounded c plain.2 (r + 2) omega omega (omega (short, l1, l2, l3, l4)))
+      (word_runs p rights text frame fits bounded d plain.3 (r + 3) omega omega (omega (short, l1, l2, l3, l4)))
+      can.0 can.1 can.2 can.3 can.4
+      (remainder_half half r _ _)
+      lies has at small
+word_runs p rights text frame fits bounded (compare_bytes x y n) plain r pos room short s lies has at can small =
+    let xs = word_code frame.places x r in
+    let ys = word_code frame.places y (r + 1) in
+    let ns = word_code frame.places n (r + 2) in
+    let zs = compare_tail r in
+    let vx : ℕ = value frame s.bytes x in
+    let vy : ℕ = value frame s.bytes y in
+    let vn : ℕ = value frame s.bytes n in
+    let l1 = len_append xs (ys ++ (ns ++ zs)) in
+    let l2 = len_append ys (ns ++ zs) in
+    let l3 = len_append ns zs in
+    let top : ℕ = max (height x) (max (height y + 1) (max (height n + 2) 6)) in
+    let a : Went p rights xs r (height x) vx s =
+          word_runs p rights text frame fits bounded x plain.0 r pos omega (omega (short, l1, l2, l3)) s
+            (lies_left text xs (ys ++ (ns ++ zs)) s.cia lies) has at can.0 small in
+    let rest1 : Lies text a.last.cia (ys ++ (ns ++ zs)) =
+          lies_at text (ys ++ (ns ++ zs)) (s.cia + 4 * len xs) a.last.cia a.cia
+            (lies_right text xs (ys ++ (ns ++ zs)) s.cia lies) in
+    let b : Went p rights ys (r + 1) (height y) (value frame a.last.bytes y) a.last =
+          word_runs p rights text frame fits bounded y plain.1 (r + 1) omega omega (omega (short, l1, l2, l3))
+            a.last (lies_left text ys (ns ++ zs) a.last.cia rest1) (rw a.bytes has)
+            (kept frame s a.last at (a.above 31 omega) (a.above 13 omega) (a.above 30 omega))
+            (rw a.bytes can.1) (rw a.bytes small) in
+    let b' : Went p rights ys (r + 1) (height y) vy a.last =
+          went_value p rights ys (r + 1) (height y) (height y) (value frame a.last.bytes y) vy a.last b
+            (ap (λ m. value frame m y) a.bytes) omega in
+    let rest2 : Lies text b'.last.cia (ns ++ zs) =
+          lies_at text (ns ++ zs) (a.last.cia + 4 * len ys) b'.last.cia b'.cia
+            (lies_right text ys (ns ++ zs) a.last.cia rest1) in
+    let c : Went p rights ns (r + 2) (height n) (value frame b'.last.bytes n) b'.last =
+          word_runs p rights text frame fits bounded n plain.2 (r + 2) omega omega (omega (short, l1, l2, l3))
+            b'.last (lies_left text ns zs b'.last.cia rest2) (rw (b'.bytes, a.bytes) has)
+            (kept frame s b'.last at (b'.above 31 omega ∙ a.above 31 omega) (b'.above 13 omega ∙ a.above 13 omega)
+              (b'.above 30 omega ∙ a.above 30 omega))
+            (rw (b'.bytes, a.bytes) can.2) (rw (b'.bytes, a.bytes) small) in
+    let c' : Went p rights ns (r + 2) (height n) vn b'.last =
+          went_value p rights ns (r + 2) (height n) (height n) (value frame b'.last.bytes n) vn b'.last c
+            (ap (λ m. value frame m n) (b'.bytes ∙ a.bytes)) omega in
+    let same : c'.last.bytes ≡ s.bytes = c'.bytes ∙ b'.bytes ∙ a.bytes in
+    let low_x = value_is_word {rights = seen rights} fits x can.0 in
+    let low_y = value_is_word {rights = seen rights} fits y can.1 in
+    let low_n = value_is_word {rights = seen rights} fits n can.2 in
+    let d : Went p rights zs r 6 (compared vn vx vy c'.last.bytes) c'.last =
+          compare_went p rights text r vx vy vn c'.last pos
+            (c'.below r omega ∙ b'.below r omega ∙ a.value) (c'.below (r + 1) omega ∙ b'.value) c'.value
+            can.3 can.4 (range_fits rights vx vn bounded low_x can.3) (range_fits rights vy vn bounded low_y can.4)
+            low_n (rw same small)
+            (lies_at text zs (b'.last.cia + 4 * len ns) c'.last.cia c'.cia (lies_right text ns zs b'.last.cia rest2))
+            (rw same has) in
+    let d' : Went p rights zs r top (compared vn vx vy s.bytes) c'.last =
+          went_value p rights zs r 6 top (compared vn vx vy c'.last.bytes) (compared vn vx vy s.bytes) c'.last d
+            (ap (λ m. compared vn vx vy m) same) omega in
+    let cd : Went p rights (ns ++ zs) r top (compared vn vx vy s.bytes) b'.last =
+          went_after p rights ns zs (r + 2) (height n) vn r top _ b'.last c' d' omega omega in
+    let bcd : Went p rights (ys ++ (ns ++ zs)) r top (compared vn vx vy s.bytes) a.last =
+          went_after p rights ys (ns ++ zs) (r + 1) (height y) vy r top _ a.last b' cd omega omega in
+    went_after p rights xs (ys ++ (ns ++ zs)) r (height x) vx r top _ s a bcd omega omega

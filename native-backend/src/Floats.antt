@@ -1,0 +1,135 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+--
+-- Modified by Elyan Labs, 2026-12-19: derived from rattle/bootstrap/backend/src/Statements/Floats.antt
+-- of Rattle (commit 3237c1496bb7566637d2bacf51c67d8c984d4e56). Kept: the interface (`float_code`),
+-- the cases that it covers and their order. Every instruction is new, and is `Machine`'s.
+
+-- The operations that need a float instruction. Unproved. Upstream's small backend has the four
+-- of arithmetic, the six comparisons and the conversion between the two precisions, and leaves
+-- the rest uncompiled; its tests/first_programs use four more, which are here: an integer of up
+-- to 64 bits to a float (`x as f64`), a float to an integer of up to 64 bits (`x as u32`: toward
+-- zero, the nearest end of the range when outside it, 0 for a NaN), the square root, and
+-- rounding to a whole number. `mul_add` and the 128-bit integers are still left out.
+--
+-- The operands are bit patterns. They go in work registers 0 and 1, and `Machine` moves them to
+-- float registers and the answer back to the result's register.
+--
+-- What may differ from x86-64: the bits of a NaN that an operation makes (x86-64 gives the
+-- negative quiet NaN, these two the positive one), and of one that it passes on.
+
+from Prim.Native.Nat use ℕ, ◌/◌
+from RattleIeee.Arithmetic use
+    Rounding, ties_away, ties_even, toward_negative, toward_positive, toward_zero
+from Rattle.assembler.specs.Instructions use Bits64, Width
+from RattleDenotation.Context use Context, concrete
+from RattleIeee.Float use Format, binary32, binary64
+from RattleLanguage.Options use ◌>>=◌
+from RattleLanguage.Syntax use
+    BinaryOp, IntTy, Rvalue, Ty, UnaryOp, add, binary, cast, div, eq, ge, gt, le, lt, mul, ne,
+    rounding_cast, saturating_cast, sqrt, sub, to_whole, unary
+from RattleLanguage.Value use is_signed, width
+from RattleLanguage.Types use Concrete, scalar
+from RattleMini.Code use Code, nothing, ◌++◌
+from RattleMini.Frames use Home, Plan
+from RattleMini.Objects use width_for
+from RattleMini.Words use sign_extend_from, zero_extend
+from RattleNative.Base use words
+from RattleNative.Calls use as_word, keep_result, put
+use RattleNative.Machine as M
+from RattleNative.Risc use reg
+from std.Bool use Bool, false, true
+from std.List use List
+from std.Option use Option, none, some
+
+abbrev pub is_single : Format → Bool
+is_single binary32 = true
+is_single binary64 = false
+
+abbrev pub precision_of : Concrete → Option Bool
+precision_of (scalar (Ty.float format)) = some (is_single format)
+precision_of (scalar (Ty.maybe_nan format)) = some (is_single format)
+precision_of _ = none
+
+abbrev pub instructions : BinaryOp → (single : Bool) → Option (List ℕ)
+instructions (add _) p = some (M.float_binary 0 p)
+instructions (sub _) p = some (M.float_binary 1 p)
+instructions (mul _) p = some (M.float_binary 2 p)
+instructions (div _) p = some (M.float_binary 3 p)
+instructions eq p = some (M.float_compare 0 p)
+instructions ne p = some (M.float_compare 1 p)
+instructions gt p = some (M.float_compare 2 p)
+instructions ge p = some (M.float_compare 3 p)
+instructions lt p = some (M.float_compare 4 p)
+instructions le p = some (M.float_compare 5 p)
+instructions _ _ = none
+
+-- A word of a home may have anything above the value's width.
+abbrev pub extended : (has_sign : Bool) → Width → Code
+extended _ Bits64 = nothing
+extended true w = M.unary_op (sign_extend_from w) (reg 0)
+extended false w = M.unary_op (zero_extend w) (reg 0)
+
+abbrev pub from_integer : IntTy → (single : Bool) → Option Code
+from_integer ty new = elim (width_for (width ty / 8)) [
+  | some w ↦ some (extended (is_signed ty) w ++ words (M.float_from_integer (is_signed ty) new))
+  | none ↦ none
+]
+
+-- From work register 0 to the result's register.
+abbrev pub conversion : (from : Concrete) → (single : Bool) → Option Code
+conversion (scalar (Ty.float format)) new = some (words (M.float_convert (is_single format) new))
+conversion (scalar (Ty.maybe_nan format)) new = some (words (M.float_convert (is_single format) new))
+conversion (scalar (Ty.int ty)) new = from_integer ty new
+conversion _ _ = none
+
+abbrev pub to_integer : (single : Bool) → Concrete → Option Code
+to_integer old (scalar (Ty.int ty)) = elim (width_for (width ty / 8)) [
+  | some _ ↦ some (words (M.float_to_integer old (is_signed ty) (width ty)))
+  | none ↦ none
+]
+to_integer _ _ = none
+
+-- 0 is the square root; the others round to a whole number.
+abbrev pub rounding_number : Rounding → ℕ
+rounding_number toward_zero = 1
+rounding_number toward_negative = 2
+rounding_number toward_positive = 3
+rounding_number ties_away = 4
+rounding_number ties_even = 5
+
+abbrev pub unary_number : UnaryOp → Option ℕ
+unary_number (sqrt _) = some 0
+unary_number (to_whole _ rounding) = some (rounding_number rounding)
+unary_number _ = none
+
+mod _ (context : Context) (plan : Plan) where
+  unfoldable pub float_code : Rvalue → (result : Home) → Option Code
+  float_code (binary op ty a b) result = do
+    code ← concrete context ty >>= precision_of >>= instructions op
+    first ← as_word context plan a
+    second ← as_word context plan b
+    some (put (reg 0) first ++ put (reg 1) second ++ words code ++ keep_result result)
+  float_code (rounding_cast _ from to a) result = do
+    new ← concrete context to >>= precision_of
+    old ← concrete context from
+    code ← conversion old new
+    first ← as_word context plan a
+    some (put (reg 0) first ++ code ++ keep_result result)
+  float_code (cast from to a) result = do
+    new ← concrete context to >>= precision_of
+    old ← concrete context from
+    code ← conversion old new
+    first ← as_word context plan a
+    some (put (reg 0) first ++ code ++ keep_result result)
+  float_code (saturating_cast from to a) result = do
+    old ← concrete context from >>= precision_of
+    code ← concrete context to >>= to_integer old
+    first ← as_word context plan a
+    some (put (reg 0) first ++ code ++ keep_result result)
+  float_code (unary op ty a) result = do
+    single ← concrete context ty >>= precision_of
+    which ← unary_number op
+    first ← as_word context plan a
+    some (put (reg 0) first ++ words (M.float_unary which single) ++ keep_result result)
+  float_code _ _ = none

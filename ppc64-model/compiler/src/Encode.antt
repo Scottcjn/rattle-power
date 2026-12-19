@@ -1,0 +1,136 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- From an instruction to its 32-bit word. `PPC64.Decode` reads the word back if the fields
+-- are in range (proved in ../proof for the instructions that the compiler emits).
+
+from PPC64.Insn use
+    Bits16, Bits32, Bits64, Bits8, Branch, BranchCond, BranchCtr, BranchLr, Load, Store, Width,
+    Add, Addc, Adde, Addi, Addic, Addis, Addme, Addze, And, Andc, AndiDot, AndisDot, Arith, ArithOp,
+    Cmp, Cmpi, Cmpl, Cmpli, Cntlzd, Cnttzd, Ctr, Divd, Divdu, Eqv, Extsb, Extsh, Extsw, Imm, ImmOp,
+    Insn, Isel, Logic, LogicOp, Lr, Mfcr, Mfspr, Mtcrf, Mtocrf, Mtspr, Mulhd, Mulhdu, Mulld, Mulli,
+    Nand, Neg, Nor, Or, Orc, Ori, Oris, Popcntd, Rldcl, Rldic, Rldicl, Rldicr, Rldimi, Rotate,
+    RotateOp, Sc, Sld, Spr, Srad, Sradi, Srd, Subf, Subfc, Subfe, Subfic, Subfme, Subfze, Unary,
+    UnaryOp, Xer, Xor, Xori, Xoris
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+from std.Bool use Bool, cond
+
+abbrev pub bit : Bool → ℕ
+bit b = cond b 1 0
+
+-- primary opcode, two register fields, a 16-digit field
+unfoldable pub d_form : ℕ → ℕ → ℕ → ℕ → ℕ
+d_form op a b imm = op * 2 ^ 26 + a * 2 ^ 21 + b * 2 ^ 16 + imm
+
+-- primary opcode 31: three register fields, a ten-digit extended opcode, the last digit
+unfoldable pub x_form : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+x_form a b c xo last = 31 * 2 ^ 26 + a * 2 ^ 21 + b * 2 ^ 16 + c * 2 ^ 11 + xo * 2 + last
+
+-- primary opcode 30: two register fields, the low five digits of a count or register, a
+-- six-digit mask bound with its high digit last, and the four digits before the last
+unfoldable pub md_form : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+md_form a b c mb low last =
+    30 * 2 ^ 26 + a * 2 ^ 21 + b * 2 ^ 16 + c * 2 ^ 11 + mb % 32 * 2 ^ 6 + mb / 32 * 2 ^ 5 + low * 2
+      + last
+
+unfoldable pub arith_xo : ArithOp → ℕ
+arith_xo Add = 266
+arith_xo Subf = 40
+arith_xo Addc = 10
+arith_xo Subfc = 8
+arith_xo Adde = 138
+arith_xo Subfe = 136
+arith_xo Addme = 234
+arith_xo Subfme = 232
+arith_xo Addze = 202
+arith_xo Subfze = 200
+arith_xo Neg = 104
+arith_xo Mulld = 233
+arith_xo Mulhd = 73
+arith_xo Mulhdu = 9
+arith_xo Divd = 489
+arith_xo Divdu = 457
+
+unfoldable pub logic_xo : LogicOp → ℕ
+logic_xo And = 28
+logic_xo Or = 444
+logic_xo Xor = 316
+logic_xo Nand = 476
+logic_xo Nor = 124
+logic_xo Eqv = 284
+logic_xo Andc = 60
+logic_xo Orc = 412
+logic_xo Sld = 27
+logic_xo Srd = 539
+logic_xo Srad = 794
+
+unfoldable pub unary_xo : UnaryOp → ℕ
+unary_xo Extsb = 954
+unary_xo Extsh = 922
+unary_xo Extsw = 986
+unary_xo Cntlzd = 58
+unary_xo Cnttzd = 570
+unary_xo Popcntd = 506
+
+unfoldable pub imm_opcode : ImmOp → ℕ
+imm_opcode Ori = 24
+imm_opcode Oris = 25
+imm_opcode Xori = 26
+imm_opcode Xoris = 27
+imm_opcode AndiDot = 28
+imm_opcode AndisDot = 29
+
+unfoldable pub rotate_xo : RotateOp → ℕ
+rotate_xo Rldicl = 0
+rotate_xo Rldicr = 1
+rotate_xo Rldic = 2
+rotate_xo Rldimi = 3
+
+unfoldable pub spr_number : Spr → ℕ
+spr_number Xer = 1
+spr_number Lr = 8
+spr_number Ctr = 9
+
+unfoldable pub load_opcode : Width → ℕ
+load_opcode Bits8 = 34
+load_opcode Bits16 = 40
+load_opcode Bits32 = 32
+load_opcode Bits64 = 58
+
+unfoldable pub store_opcode : Width → ℕ
+store_opcode Bits8 = 38
+store_opcode Bits16 = 44
+store_opcode Bits32 = 36
+store_opcode Bits64 = 62
+
+unfoldable pub encode : Insn → ℕ
+encode (Addi rt ra si) = d_form 14 rt ra si
+encode (Addis rt ra si) = d_form 15 rt ra si
+encode (Addic rt ra si rc) = d_form (12 + bit rc) rt ra si
+encode (Subfic rt ra si) = d_form 8 rt ra si
+encode (Mulli rt ra si) = d_form 7 rt ra si
+encode (Cmpi bf l ra si) = d_form 11 (bf * 4 + bit l) ra si
+encode (Cmpli bf l ra ui) = d_form 10 (bf * 4 + bit l) ra ui
+encode (Imm op rs ra ui) = d_form (imm_opcode op) rs ra ui
+encode (Arith op rt ra rb oe rc) = x_form rt ra rb (arith_xo op + bit oe * 512) (bit rc)
+encode (Logic op rs ra rb rc) = x_form rs ra rb (logic_xo op) (bit rc)
+encode (Unary op rs ra rc) = x_form rs ra 0 (unary_xo op) (bit rc)
+encode (Cmp bf l ra rb) = x_form (bf * 4 + bit l) ra rb 0 0
+encode (Cmpl bf l ra rb) = x_form (bf * 4 + bit l) ra rb 32 0
+encode (Sradi rs ra sh rc) = x_form rs ra (sh % 32) (826 + sh / 32) (bit rc)
+encode (Rotate op rs ra sh mb rc) =
+    md_form rs ra (sh % 32) mb (rotate_xo op * 2 + sh / 32) (bit rc)
+encode (Rldcl rs ra rb mb rc) = md_form rs ra rb mb 8 (bit rc)
+encode (Isel rt ra rb bc) = x_form rt ra rb (bc * 32 + 15) 0
+encode (Mfspr rt r) = x_form rt (spr_number r % 32) (spr_number r / 32) 339 0
+encode (Mtspr rs r) = x_form rs (spr_number r % 32) (spr_number r / 32) 467 0
+encode (Mfcr rt) = x_form rt 0 0 19 0
+encode (Mtcrf rs fxm) = x_form rs 0 0 144 0 + fxm * 2 ^ 12
+encode (Mtocrf rs fxm) = x_form rs 0 0 144 0 + fxm * 2 ^ 12 + 2 ^ 20
+encode (Sc lev) = 17 * 2 ^ 26 + lev * 32 + 2
+encode (Load w rt ra d) = d_form (load_opcode w) rt ra d
+encode (Store w rs ra d) = d_form (store_opcode w) rs ra d
+encode (Branch li aa lk) = 18 * 2 ^ 26 + li * 4 + bit aa * 2 + bit lk
+encode (BranchCond bo bi bd aa lk) = d_form 16 bo bi (bd * 4 + bit aa * 2 + bit lk)
+encode (BranchLr bo bi lk) = 19 * 2 ^ 26 + bo * 2 ^ 21 + bi * 2 ^ 16 + 16 * 2 + bit lk
+encode (BranchCtr bo bi lk) = 19 * 2 ^ 26 + bo * 2 ^ 21 + bi * 2 ^ 16 + 528 * 2 + bit lk

@@ -1,0 +1,1134 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- THEOREM `word_runs`: the code of a covered word, lying in memory at the program counter, runs to its end
+-- and leaves upstream's `value` of the word in its register.
+from A64.Compile use compile, enc_bin
+from A64.Correct use Done, const_case
+from A64.Exec use beq2, holds, next, plain_word, step
+use A64.Expr
+from A64.Expr use Op, const
+from A64.Small.Machine use differ, signed_less
+from A64.State use State, allowed, bump, load as peek, set_flags, set_pc, set_reg, word_at
+from A64.Steps use step_bin
+from A64.Theorem use Loaded, len, len_append, steps_of_run
+from A64.Up.Arith use
+    allowed_of, and_is, leading_is, load_is, or_is, rem_is, sar_is, sign_is, trailing_is, xor_is
+from A64.Up.Code use
+    Covered, binary_code, compare_body, compare_post, compare_step, compare_tail, enc_addi, enc_b,
+    enc_back, enc_cbz, enc_cmp, enc_cset, enc_load, enc_msub, enc_one, enc_sbfm, enc_subi, enc_two,
+    enc_ubfm, enc_umulh, fork, height, loop, ones_loop, unary_code, word_code
+from A64.Up.Insns use
+    step_addi, step_asrv, step_b, step_cbz, step_clz, step_cmp, step_cset, step_half, step_load,
+    step_low, step_lslv, step_lsrv, step_msub, step_rbit, step_signed_low, step_subi, step_udiv,
+    step_umulh
+from A64.Up.Loops use Bytes, Low, by_test, byte_read, ends_low
+from A64.Up.Run use
+    Ran, Reaches, Same, by_zero, fork_parts, fork_runs, got, kept, kept_other, len_fork,
+    loaded_next, loaded_split, loop_runs, one_set, plain_step, ran_append, ran_less, ran_nil,
+    ran_one, reach_refl, reach_run, reach_step, reach_trans, reach_wider, same_bump, same_flags,
+    same_less, same_pc, same_refl, same_set, same_trans
+from A64.Word use rbit, trunc, wadd, wand, wmul, wor, wsub, wxor
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Instructions use Bits16, Bits32, Bits64, Bits8, Width
+use Rattle.assembler.specs.Machine
+from Rattle.assembler.specs.Machine use bit_count, byte_count
+from RattleLemmas.Bits use count_low_ones
+from RattleMini.Words use
+    Binary, Unary, Word, above, add, address_of, and, below, binary, choose, compare_bytes,
+    count_ones, divide, is_below, is_equal, is_less, leading_zeros, load, long_quotient,
+    long_remainder, multiply, multiply_high, number, or, remainder, shift_left, shift_right,
+    shift_right_signed, sign_extend_from, subtract, thread_pointer, trailing_zeros, unary, xor,
+    zero_extend
+from RattleMiniProof.Machine.Meaning use
+    AllIn, CanApply, CanCompute, Frame, Rights, apply, apply_unary, compared, value
+from RattleMiniProof.Machine.Scene use Fits
+from RattleMiniProof.Machine.Words use value_is_word
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The fixed registers hold the frame, and the rights are the frame's.
+pub record Holds (frame : Frame) (rights : Rights) (s : State) : Type 0 where
+  pub pointer : s.regs 29 ≡ frame.pointer
+  pub thread : s.regs 28 ≡ frame.thread
+  pub image : s.regs 27 ≡ frame.image
+  pub may_read : s.may_read ≡ rights.may_read
+  pub may_write : s.may_write ≡ rights.may_write
+  -- addresses that may be read or written are not the last one, and every cell of memory holds a byte
+  pub low : Low rights
+  pub bytes : Bytes s.mem
+
+pub holds_same : (frame : Frame) (rights : Rights) (lo : ℕ) (s t : State)
+    → Same lo s t
+    → Holds frame rights s
+    → Holds frame rights t
+holds_same frame rights lo s t same h = record {
+  pointer = same.high 29 omega ∙ h.pointer;
+  thread = same.high 28 omega ∙ h.thread;
+  image = same.high 27 omega ∙ h.image;
+  may_read = same.may_read ∙ h.may_read;
+  may_write = same.may_write ∙ h.may_write;
+  low = h.low;
+  bytes = subst (λ m. (x : ℕ) → m x < 256) (sym same.mem) h.bytes;
+}
+
+-- a number into X(d+1)
+const_ran : (c d : ℕ) (s : State)
+    → d ≤ 14
+    → Loaded s.mem s.pc (compile (const c) d)
+    → (t : State) × Ran (compile (const c) d) d s t × (t.regs (suc d) ≡ c % 2 ^ 64)
+const_ran c d s h l =
+    let r : (t : State) × Done (const c) d s t = const_case c d s unfold Expr.height in omega in
+    (r.0,
+      record {
+        reaches = reach_run (compile (const c) d) s r.0 l r.1.ran;
+        pc = unfold len in unfold compile in unfold Expr.size in omega r.1.frame.pc;
+        same = record {
+          low = r.1.frame.low;
+          high = λ k q. r.1.frame.high k unfold Expr.height in omega;
+          sp = r.1.frame.sp;
+          mem = r.1.frame.mem;
+          may_read = r.1.frame.may_read;
+          may_write = r.1.frame.may_write;
+        };
+      },
+      unfold Expr.eval in unfold trunc in r.1.val)
+
+-- a number, then an operation on it and the fixed register Xb: op X(d+1), Xb, X(d+1)
+based : (o : Op) (c d b : ℕ) (s : State)
+    → d ≤ 14
+    → 17 < b
+    → b ≤ 30
+    → s.regs b < 2 ^ 64
+    → Loaded s.mem s.pc (compile (const c) d ++ [ enc_bin o (suc d) b (suc d) ])
+    → (t : State) × Ran (compile (const c) d ++ [ enc_bin o (suc d) b (suc d) ]) d s t
+      × (t.regs (suc d) ≡ Expr.apply o (s.regs b) (c % 2 ^ 64))
+based o c d b s h h1 h2 lt l =
+    let code : List ℕ = compile (const c) d in
+    let w : ℕ = enc_bin o (suc d) b (suc d) in
+    let r : (t : State) × Ran code d s t × (t.regs (suc d) ≡ c % 2 ^ 64) =
+      const_ran c d s h (loaded_split s.mem s.pc code [ w ] l).0 in
+    let t : State = r.0 in
+    let eb : t.regs b ≡ s.regs b = r.1.same.high b h1 in
+    let st : plain_word w t
+        ≡ next (bump (set_reg (suc d) (Expr.apply o (t.regs b) (t.regs (suc d))) t)) =
+      step_bin o (suc d) b (suc d) t omega h2 omega (rw eb lt) (rw r.2 omega) in
+    (bump (set_reg (suc d) (Expr.apply o (t.regs b) (t.regs (suc d))) t),
+      ran_append code [ w ] d s t _ r.1
+        (one_set w d (suc d) _ t (loaded_next code [ w ] d s t l r.1) omega omega st),
+      got (suc d) _ t ∙ rw (eb, r.2) refl)
+
+bits : (w : Width) → (bit_count w - 1 ≤ 63) × (bit_count w - 1 + 1 ≡ bit_count w)
+bits Bits8 = (omega, refl)
+bits Bits16 = (omega, refl)
+bits Bits32 = (omega, refl)
+bits Bits64 = (omega, refl)
+
+ones_fit : (width n : ℕ) → count_low_ones width n ≤ width
+unfolding count_low_ones
+ones_fit zero n = omega
+ones_fit (suc width) n = omega (ones_fit width (n / 2))
+
+-- X16 += the number of ones in the low n bits of Xr
+ones_runs : (n r : ℕ) (s : State)
+    → 1 ≤ r
+    → r ≤ 15
+    → s.regs r < 2 ^ 64
+    → s.regs 16 + n < 2 ^ 64
+    → Loaded s.mem s.pc (ones_loop n r)
+    → (t : State) × Ran (ones_loop n r) (r - 1) s t
+      × (t.regs 16 ≡ s.regs 16 + count_low_ones n (s.regs r))
+unfolding ones_loop count_low_ones
+ones_runs zero r s h1 h2 lt b l = (s, ran_nil (r - 1) s, omega)
+ones_runs (suc n) r s h1 h2 lt b l =
+    let x : ℕ = s.regs r in
+    let acc : ℕ = s.regs 16 in
+    let w1 : ℕ = enc_ubfm 17 r 0 0 in
+    let w2 : ℕ = enc_bin Expr.add 16 16 17 in
+    let w3 : ℕ = enc_ubfm r r 1 63 in
+    let s1 : State = bump (set_reg 17 (x % 2 ^ (0 + 1)) s) in
+    let s2 : State = bump (set_reg 16 (Expr.apply Expr.add (s1.regs 16) (s1.regs 17)) s1) in
+    let s3 : State = bump (set_reg r (s2.regs r / 2) s2) in
+    let loop : List ℕ = ones_loop n r in
+    let r1 : Ran [ w1 ] (r - 1) s s1 =
+      one_set w1 (r - 1) 17 _ s (l.0, tt) omega omega (step_low 17 r 0 s omega omega omega) in
+    let l1 : Loaded s1.mem s1.pc (w2 ∷ w3 ∷ loop) =
+      loaded_next [ w1 ] (w2 ∷ w3 ∷ loop) (r - 1) s s1 l r1 in
+    let e16 : s1.regs 16 ≡ acc = kept 17 _ 16 s omega in
+    let e17 : s1.regs 17 ≡ x % 2 = got 17 _ s in
+    let r2 : Ran [ w2 ] (r - 1) s1 s2 =
+      one_set w2 (r - 1) 16 _ s1 (l1.0, tt) omega omega
+        (step_bin Expr.add 16 16 17 s1 omega omega omega (omega (e16, b)) (omega e17)) in
+    let l2 : Loaded s2.mem s2.pc (w3 ∷ loop) = loaded_next [ w2 ] (w3 ∷ loop) (r - 1) s1 s2 l1 r2 in
+    let er : s2.regs r ≡ x = kept 16 _ r s1 omega ∙ kept 17 _ r s omega in
+    let a2 : s2.regs 16 ≡ acc + x % 2 =
+      got 16 _ s1 ∙ unfold Expr.apply in unfold wadd in omega (e16, e17, b) in
+    let r3 : Ran [ w3 ] (r - 1) s2 s3 =
+      one_set w3 (r - 1) r _ s2 (l2.0, tt) omega omega
+        (step_half r r s2 omega omega (omega (er, lt))) in
+    let l3 : Loaded s3.mem s3.pc loop = loaded_next [ w3 ] loop (r - 1) s2 s3 l2 r3 in
+    let x3 : s3.regs r ≡ x / 2 = got r _ s2 ∙ ap (λ y. y / 2) er in
+    let a3 : s3.regs 16 ≡ acc + x % 2 = kept_other r _ 16 s2 omega ∙ a2 in
+    let rest : (t : State) × Ran loop (r - 1) s3 t
+        × (t.regs 16 ≡ s3.regs 16 + count_low_ones n (s3.regs r)) =
+      ones_runs n r s3 h1 h2 (omega (x3, lt)) (omega (a3, b)) l3 in
+    (rest.0,
+      ran_append [ w1 ] (w2 ∷ w3 ∷ loop) (r - 1) s s1 rest.0 r1 (
+        ran_append [ w2 ] (w3 ∷ loop) (r - 1) s1 s2 rest.0 r2
+          (ran_append [ w3 ] loop (r - 1) s2 s3 rest.0 r3 rest.1)),
+      rest.2 ∙ rw (x3, a3) omega)
+
+-- one plain instruction that puts v, which is `goal`, into Xr
+single : (w r v goal : ℕ) (s : State)
+    → 1 ≤ r
+    → r ≤ 15
+    → Loaded s.mem s.pc [ w ]
+    → plain_word w s ≡ next (bump (set_reg r v s))
+    → v ≡ goal
+    → (t : State) × Ran [ w ] (r - 1) s t × (t.regs r ≡ goal)
+single w r v goal s h1 h2 l e q =
+    (bump (set_reg r v s), one_set w (r - 1) r v s l omega omega e, got r v s ∙ q)
+
+-- The code of a unary operation: the operand in Xr becomes the result.
+unary_runs : (op : Unary) (r : ℕ) (s : State)
+    → 1 ≤ r
+    → r ≤ 15
+    → s.regs r < 2 ^ 64
+    → Loaded s.mem s.pc (unary_code op r)
+    → (t : State) × Ran (unary_code op r) (r - 1) s t × (t.regs r ≡ apply_unary op (s.regs r))
+unfolding unary_code
+unary_runs (zero_extend w) r s h1 h2 lt l =
+    single _ r _ _ s h1 h2 l (step_low r r (bit_count w - 1) s omega omega (bits w).0)
+      (ap (λ k. s.regs r % 2 ^ k) (bits w).1)
+unary_runs (sign_extend_from w) r s h1 h2 lt l =
+    single _ r _ _ s h1 h2 l (step_signed_low r r (bit_count w - 1) s omega omega (bits w).0)
+      (sign_is w (s.regs r))
+unary_runs leading_zeros r s h1 h2 lt l =
+    single _ r _ _ s h1 h2 l (step_clz r r s omega omega) (leading_is (s.regs r) lt)
+unary_runs trailing_zeros r s h1 h2 lt l =
+    let w1 : ℕ = enc_one 0 r r in
+    let w2 : ℕ = enc_one 4 r r in
+    let s1 : State = bump (set_reg r (rbit 64 (s.regs r)) s) in
+    let r1 : Ran [ w1 ] (r - 1) s s1 =
+      one_set w1 (r - 1) r _ s (l.0, tt) omega omega (step_rbit r r s omega omega) in
+    let l1 : Loaded s1.mem s1.pc [ w2 ] = loaded_next [ w1 ] [ w2 ] (r - 1) s s1 l r1 in
+    let e : s1.regs r ≡ rbit 64 (s.regs r) = got r _ s in
+    let r2 : (t : State) × Ran [ w2 ] (r - 1) s1 t
+        × (t.regs r ≡ apply_unary trailing_zeros (s.regs r)) =
+      single w2 r _ _ s1 h1 h2 l1 (step_clz r r s1 omega omega)
+        (rw e (trailing_is (s.regs r) lt)) in
+    (r2.0, ran_append [ w1 ] [ w2 ] (r - 1) s s1 r2.0 r1 r2.1, r2.2)
+unary_runs count_ones r s h1 h2 lt l =
+    let w1 : ℕ = enc_bin Expr.sub 16 r r in
+    let w3 : ℕ = enc_ubfm r 16 0 63 in
+    let loop : List ℕ = ones_loop 64 r in
+    let s1 : State = bump (set_reg 16 (Expr.apply Expr.sub (s.regs r) (s.regs r)) s) in
+    let r1 : Ran [ w1 ] (r - 1) s s1 =
+      one_set w1 (r - 1) 16 _ s (l.0, tt) omega omega
+        (step_bin Expr.sub 16 r r s omega omega omega lt lt) in
+    let l1 : Loaded s1.mem s1.pc (loop ++ [ w3 ]) =
+      loaded_next [ w1 ] (loop ++ [ w3 ]) (r - 1) s s1 l r1 in
+    let z : s1.regs 16 ≡ 0 = got 16 _ s ∙ unfold Expr.apply in unfold wsub in omega lt in
+    let x : s1.regs r ≡ s.regs r = kept 16 _ r s omega in
+    let r2 : (t : State) × Ran loop (r - 1) s1 t
+        × (t.regs 16 ≡ s1.regs 16 + count_low_ones 64 (s1.regs r)) =
+      ones_runs 64 r s1 h1 h2 (omega (x, lt)) (omega z)
+        (loaded_split s1.mem s1.pc loop [ w3 ] l1).0 in
+    let s2 : State = r2.0 in
+    let l2 : Loaded s2.mem s2.pc [ w3 ] = loaded_next loop [ w3 ] (r - 1) s1 s2 l1 r2.1 in
+    let total : s2.regs 16 ≡ count_low_ones 64 (s.regs r) = r2.2 ∙ rw (z, x) omega in
+    let r3 : (t : State) × Ran [ w3 ] (r - 1) s2 t
+        × (t.regs r ≡ apply_unary count_ones (s.regs r)) =
+      single w3 r _ _ s2 h1 h2 l2 (step_low r 16 63 s2 omega omega omega)
+        (rw total (omega (ones_fit 64 (s.regs r)))) in
+    (r3.0,
+      ran_append [ w1 ] (loop ++ [ w3 ]) (r - 1) s s1 r3.0 r1
+        (ran_append loop [ w3 ] (r - 1) s1 s2 r3.0 r2.1 r3.1),
+      r3.2)
+
+-- a comparison, then 0 or 1 by a condition on its flags
+test_runs : (c r goal : ℕ) (s : State)
+    → 1 ≤ r
+    → r ≤ 14
+    → c ≤ 15
+    → s.regs r < 2 ^ 64
+    → s.regs (suc r) < 2 ^ 64
+    → Loaded s.mem s.pc [ enc_cmp r (suc r), enc_cset r c ]
+    → ((n z cc v : Bool) (u : State)
+        → z ≡ eqb (s.regs r) (s.regs (suc r))
+        → cc ≡ not (ltb (s.regs r) (s.regs (suc r)))
+        → v ≡ differ n (signed_less (s.regs r) (s.regs (suc r)))
+        → cond (holds c (bump (set_flags n z cc v u))) 0 1 ≡ goal)
+    → (t : State) × Ran [ enc_cmp r (suc r), enc_cset r c ] (r - 1) s t × (t.regs r ≡ goal)
+test_runs c r goal s h1 h2 hc b1 b2 l by_flags =
+    let w1 : ℕ = enc_cmp r (suc r) in
+    let w2 : ℕ = enc_cset r c in
+    let a : ℕ = s.regs r in
+    let b : ℕ = s.regs (suc r) in
+    let n : Bool = ltb 9223372036854775807 ((a + (2 ^ 64 - b)) % 2 ^ 64) in
+    let s1 : State = bump (set_flags n (eqb a b) (not (ltb a b)) (differ n (signed_less a b)) s) in
+    let r1 : Ran [ w1 ] (r - 1) s s1 =
+      ran_one w1 (r - 1) s s1 l.0 (step_cmp r (suc r) s omega omega b1 b2)
+        (same_flags (r - 1) _ _ _ _ s) in
+    let l1 : Loaded s1.mem s1.pc [ w2 ] = loaded_next [ w1 ] [ w2 ] (r - 1) s s1 l r1 in
+    let r2 : (t : State) × Ran [ w2 ] (r - 1) s1 t × (t.regs r ≡ goal) =
+      single w2 r _ goal s1 h1 omega l1 (step_cset r c s1 omega hc)
+        (by_flags n (eqb a b) (not (ltb a b)) (differ n (signed_less a b)) s refl refl refl) in
+    (r2.0, ran_append [ w1 ] [ w2 ] (r - 1) s s1 r2.0 r1 r2.1, r2.2)
+
+-- The code of a binary operation: the operands in Xr and X(r+1) become the result in Xr.
+pub binary_runs : (op : Binary) (r : ℕ) (s : State)
+    → 1 ≤ r
+    → r ≤ 14
+    → s.regs r < 2 ^ 64
+    → s.regs (suc r) < 2 ^ 64
+    → CanApply op (s.regs (suc r))
+    → Loaded s.mem s.pc (binary_code op r)
+    → (t : State) × Ran (binary_code op r) (r - 1) s t
+      × (t.regs r ≡ apply op (s.regs r) (s.regs (suc r)))
+unfolding binary_code
+binary_runs add r s h1 h2 b1 b2 can l =
+    single _ r _ _ s h1 omega l (step_bin Expr.add r r (suc r) s omega omega omega b1 b2)
+      unfold Expr.apply in unfold wadd in refl
+binary_runs subtract r s h1 h2 b1 b2 can l =
+    single _ r _ _ s h1 omega l (step_bin Expr.sub r r (suc r) s omega omega omega b1 b2)
+      unfold Expr.apply in unfold wsub in omega b2
+binary_runs multiply r s h1 h2 b1 b2 can l =
+    single _ r _ _ s h1 omega l (step_bin Expr.mul r r (suc r) s omega omega omega b1 b2)
+      unfold Expr.apply in unfold wmul in refl
+binary_runs multiply_high r s h1 h2 b1 b2 can l =
+    single _ r _ _ s h1 omega l (step_umulh r r (suc r) s omega omega omega b1 b2) refl
+binary_runs divide r s h1 h2 b1 b2 can l =
+    single _ r _ _ s h1 omega l (step_udiv r r (suc r) s omega omega omega b1 b2 can) refl
+binary_runs remainder r s h1 h2 b1 b2 can l =
+    let w1 : ℕ = enc_two 2 16 r (suc r) in
+    let w2 : ℕ = enc_msub r 16 (suc r) r in
+    let a : ℕ = s.regs r in
+    let b : ℕ = s.regs (suc r) in
+    let s1 : State = bump (set_reg 16 (a / b) s) in
+    let r1 : Ran [ w1 ] (r - 1) s s1 =
+      one_set w1 (r - 1) 16 _ s (l.0, tt) omega omega
+        (step_udiv 16 r (suc r) s omega omega omega b1 b2 can) in
+    let l1 : Loaded s1.mem s1.pc [ w2 ] = loaded_next [ w1 ] [ w2 ] (r - 1) s s1 l r1 in
+    let ea : s1.regs r ≡ a = kept 16 _ r s omega in
+    let eb : s1.regs (suc r) ≡ b = kept 16 _ (suc r) s omega in
+    let eq : s1.regs 16 ≡ a / b = got 16 _ s in
+    let r2 : (t : State) × Ran [ w2 ] (r - 1) s1 t × (t.regs r ≡ a % b) =
+      single w2 r _ _ s1 h1 omega l1 (step_msub r 16 (suc r) r s1 omega omega omega omega)
+        (rw (ea, eb, eq) (rem_is a b b1 b2 can)) in
+    (r2.0, ran_append [ w1 ] [ w2 ] (r - 1) s s1 r2.0 r1 r2.1, r2.2)
+binary_runs and r s h1 h2 b1 b2 can l =
+    single _ r _ _ s h1 omega l (step_bin Expr.and r r (suc r) s omega omega omega b1 b2)
+      unfold Expr.apply in unfold wand in and_is _ _ b1
+binary_runs or r s h1 h2 b1 b2 can l =
+    single _ r _ _ s h1 omega l (step_bin Expr.or r r (suc r) s omega omega omega b1 b2)
+      unfold Expr.apply in unfold wor in or_is _ _ b1 b2
+binary_runs xor r s h1 h2 b1 b2 can l =
+    single _ r _ _ s h1 omega l (step_bin Expr.xor r r (suc r) s omega omega omega b1 b2)
+      unfold Expr.apply in unfold wxor in xor_is _ _ b1 b2
+binary_runs shift_left r s h1 h2 b1 b2 can l =
+    single _ r _ _ s h1 omega l (step_lslv r r (suc r) s omega omega omega b1 b2) refl
+binary_runs shift_right r s h1 h2 b1 b2 can l =
+    single _ r _ _ s h1 omega l (step_lsrv r r (suc r) s omega omega omega b1 b2) refl
+binary_runs shift_right_signed r s h1 h2 b1 b2 can l =
+    single _ r _ _ s h1 omega l (step_asrv r r (suc r) s omega omega omega b1 b2)
+      (sar_is (s.regs r) (s.regs (suc r) % 64) b1 omega)
+binary_runs is_equal r s h1 h2 b1 b2 can l =
+    test_runs 1 r _ s h1 h2 omega b1 b2 l
+      λ n z cc v u e1 e2 e3. unfold holds in unfold bump in unfold set_flags in grind
+binary_runs is_below r s h1 h2 b1 b2 can l =
+    test_runs 2 r _ s h1 h2 omega b1 b2 l
+      λ n z cc v u e1 e2 e3. unfold holds in unfold bump in unfold set_flags in grind
+binary_runs is_less r s h1 h2 b1 b2 can l =
+    test_runs 10 r _ s h1 h2 omega b1 b2 l
+      λ n z cc v u e1 e2 e3. unfold holds in unfold bump in unfold set_flags in unfold beq2 in grind
+
+-- ---- Two runs of bytes compared
+
+-- the first difference of two bytes, lowest address first, kept once it is not zero
+unfoldable scan : (n left right acc : ℕ) (m : ℕ → ℕ) → ℕ
+scan zero left right acc m = acc
+scan (suc n) left right acc m =
+    scan n (left + 1) (right + 1)
+      (cond (eqb acc 0) (Expr.apply Expr.sub (peek 1 left m) (peek 1 right m)) acc) m
+
+scan_same : (n a a' b b' c c' : ℕ) (m m' : ℕ → ℕ)
+    → a ≡ a'
+    → b ≡ b'
+    → c ≡ c'
+    → m ≡ m'
+    → scan n a b c m ≡ scan n a' b' c' m'
+scan_same n a a' b b' c c' m m' e1 e2 e3 e4 = rw (e1, e2, e3, e4) refl
+
+scan_kept : (n left right acc : ℕ) (m : ℕ → ℕ) → (acc ≡ 0 → ⊥) → scan n left right acc m ≡ acc
+unfolding scan
+scan_kept zero left right acc m h = refl
+scan_kept (suc n) left right acc m h =
+    by_zero acc (scan (suc n) left right acc m ≡ acc) (λ z e. absurd (h z))
+      λ nz e. rw e (scan_kept n (left + 1) (right + 1) acc m h)
+
+-- 0, 1 or 2^64 - 1 from a difference
+unfoldable sign_of : ℕ → ℕ → ℕ
+sign_of top t = Expr.apply Expr.sub (apply is_below top t) (Expr.apply Expr.add top top)
+
+sign_zero : sign_of (0 / 9223372036854775808) 0 ≡ 0
+unfolding sign_of Expr.apply wsub wadd
+sign_zero = refl
+
+sign_above : (t : ℕ) → 0 < t → t < 256 → sign_of (t / 9223372036854775808) t ≡ 1
+unfolding sign_of Expr.apply wsub wadd
+sign_above t h1 h2 =
+    let e : t / 9223372036854775808 ≡ 0 = omega h2 in
+    let b : ltb 0 t ≡ true = grind in rw (e, b) refl
+
+sign_below : (t : ℕ)
+    → 18446744073709551616 - 256 < t
+    → t < 18446744073709551616
+    → sign_of (t / 9223372036854775808) t ≡ 18446744073709551615
+unfolding sign_of Expr.apply wsub wadd
+sign_below t h1 h2 =
+    let e : t / 9223372036854775808 ≡ 1 = omega (h1, h2) in
+    let b : ltb 1 t ≡ true = grind in rw (e, b) refl
+
+-- The scan gives upstream's `compared`.
+scan_is : (n left right : ℕ) (m : ℕ → ℕ)
+    → Bytes m
+    → sign_of (scan n left right 0 m / 9223372036854775808) (scan n left right 0 m)
+      ≡ compared n left right m
+unfolding scan compared
+scan_is zero left right m bytes = sign_zero
+scan_is (suc n) left right m bytes =
+    let a : ℕ = m left in
+    let b : ℕ = m right in
+    let t : ℕ = Expr.apply Expr.sub (peek 1 left m) (peek 1 right m) in
+    let is : t ≡ (a + (18446744073709551616 - b)) % 18446744073709551616 =
+      rw (byte_read left m bytes, byte_read right m bytes)
+        unfold Expr.apply in unfold wsub in omega (bytes left, bytes right) in
+    by_test (ltb a b)
+      (λ under.
+        let less : a < b = grind in
+        let nz : t ≡ 0 → ⊥ = λ q. absurd (omega (q, is, less, bytes left, bytes right)) in
+        rw (under, scan_kept n (left + 1) (right + 1) t m nz)
+          (sign_below t (omega (is, less, bytes left, bytes right)) (omega is)))
+      λ not_under.
+        by_test (ltb b a)
+          (λ over.
+            let more : b < a = grind in
+            let nz : t ≡ 0 → ⊥ = λ q. absurd (omega (q, is, more, bytes left, bytes right)) in
+            rw (not_under, over, scan_kept n (left + 1) (right + 1) t m nz)
+              (sign_above t (omega (is, more, bytes left, bytes right))
+                (omega (is, more, bytes left, bytes right))))
+          λ not_over.
+            let same : a ≡ b = grind in
+            let z : t ≡ 0 = omega (is, same, bytes left, bytes right) in
+            rw (not_under, not_over, z) (scan_is n (left + 1) (right + 1) m bytes)
+
+-- What holds at the head of the comparing loop with k bytes to go.
+record Scanning (F : ℕ) (mr : ℕ → Bool) (s0 : State) (p k : ℕ) (u : State) : Type 0 where
+  count : u.regs (suc (suc p)) ≡ k
+  left : u.regs p + k < 2 ^ 64
+  right : u.regs (suc p) + k < 2 ^ 64
+  acc : u.regs 16 < 2 ^ 64
+  reads_left : AllIn mr (u.regs p) k
+  reads_right : AllIn mr (u.regs (suc p)) k
+  final : scan k (u.regs p) (u.regs (suc p)) (u.regs 16) u.mem ≡ F
+  same : Same (p - 1) s0 u
+
+step_len : (p : ℕ) → len (compare_step p) ≡ 3
+unfolding compare_step len
+step_len p = refl
+
+body_len : (p : ℕ) → len (compare_body p) ≡ 8
+unfolding compare_body len
+body_len p =
+    omega
+      (len_append (fork 16 [] (compare_step p))
+          [ enc_addi p p 1, enc_addi (suc p) (suc p) 1, enc_subi (suc (suc p)) (suc (suc p)) 1 ],
+        len_fork 16 [] (compare_step p), step_len p)
+
+-- what the test and the step of one round leave
+abbrev Stepped : (c acc : ℕ) (u1 w : State) → Type 0
+Stepped c acc u1 w = (w.pc ≡ u1.pc + 20) × (w.regs 16 ≡ acc) × Same c u1 w
+
+scan_round : (F : ℕ) (mr : ℕ → Bool) (s0 : State) (p lo hi : ℕ)
+    → 1 ≤ p
+    → p + 3 ≤ 15
+    → hi < 2 ^ 64
+    → Bytes s0.mem
+    → s0.may_read ≡ mr
+    → (k : ℕ) (u : State) → Scanning F mr s0 p (suc k) u
+    → Loaded u.mem (u.pc + 4) (compare_body p)
+    → lo ≤ u.pc
+    → u.pc + 4 * (len (compare_body p) + 2) ≤ hi
+    → (v : State) × Reaches lo hi (bump u) v
+      × (v.pc ≡ u.pc + 4 + 4 * len (compare_body p))
+      × Scanning F mr s0 p k v
+      × ((x : ℕ) → lo ≤ x → x < hi → v.mem x ≡ u.mem x)
+unfolding compare_body compare_step bump set_pc scan len set_reg
+scan_round F mr s0 p lo hi hp hr ends bytes0 mr0 k u inv l lows top =
+    let q : ℕ = suc p in
+    let c : ℕ = suc (suc p) in
+    let r : ℕ = suc (suc (suc p)) in
+    let u1 : State = bump u in
+    let STEP : List ℕ = compare_step p in
+    let TAIL : List ℕ = [ enc_addi p p 1, enc_addi q q 1, enc_subi c c 1 ] in
+    let lenS : len STEP ≡ 3 = step_len p in
+    let lenF : len (fork 16 [] STEP) ≡ 5 = omega (len_fork 16 [] STEP, lenS) in
+    let lenB : len (compare_body p) ≡ 8 = body_len p in
+    let ls : Loaded u1.mem u1.pc (fork 16 [] STEP)
+        × Loaded u1.mem (u1.pc + 4 * len (fork 16 [] STEP)) TAIL =
+      loaded_split u1.mem u1.pc (fork 16 [] STEP) TAIL l in
+    let parts : (word_at u1.mem u1.pc ≡ enc_cbz 16 (len [] + 2))
+        × Loaded u1.mem (u1.pc + 4) []
+        × (word_at u1.mem (u1.pc + 4 + 4 * len []) ≡ enc_b (len STEP + 1))
+        × Loaded u1.mem (u1.pc + 4 * (len [] + 2)) STEP =
+      fork_parts u1.mem u1.pc 16 [] STEP ls.0 in
+    let bytes_u : Bytes u.mem = subst (λ m. (x : ℕ) → m x < 256) (sym inv.same.mem) bytes0 in
+    let mr_u : u.may_read ≡ mr = inv.same.may_read ∙ mr0 in
+    let A : ℕ = peek 1 (u.regs p) u.mem in
+    let B : ℕ = peek 1 (u.regs q) u.mem in
+    let bA : A < 256 = omega (byte_read (u.regs p) u.mem bytes_u, bytes_u (u.regs p)) in
+    let bB : B < 256 = omega (byte_read (u.regs q) u.mem bytes_u, bytes_u (u.regs q)) in
+    let D : ℕ = Expr.apply Expr.sub A B in
+    let acc : ℕ = cond (eqb (u.regs 16) 0) D (u.regs 16) in
+    let fk : (w : State) × Reaches lo hi u1 w × Stepped c acc u1 w =
+      fork_runs lo hi 16 [] STEP u1 (Stepped c acc u1) (omega lows) (omega (lenS, lenB, top)) omega
+        inv.acc omega (omega lenS) (omega (lenS, lenB, top, ends)) parts.0
+        (λ nonzero.
+          let u2 : State = bump u1 in
+          let e : u1.pc + 4 + 4 * len [] ≡ u1.pc + 4 = omega in
+          let jump : word_at u2.mem u2.pc ≡ enc_b (len STEP + 1) =
+            subst (λ a. word_at u1.mem a ≡ enc_b (len STEP + 1)) e parts.2 in
+          let kept16 : u.regs 16 ≡ acc =
+            by_zero (u.regs 16) (u.regs 16 ≡ acc) (λ z t. absurd (nonzero z)) λ nz t. rw t refl in
+          (u2, reach_refl lo hi u2, omega, jump, (omega lenS, kept16,
+            same_trans c u1 u2 (set_pc (u2.pc + 4 * (len STEP + 1)) u2) (same_bump c u1)
+              (same_pc c (u2.pc + 4 * (len STEP + 1)) u2))))
+        λ is_zero.
+          let z0 : State = set_pc (u1.pc + 4 * (len [] + 2)) u1 in
+          let l0 : Loaded z0.mem z0.pc STEP = parts.3 in
+          let ok1 : allowed z0.may_read (z0.regs p) 1 ≡ true =
+            rw mr_u (allowed_of mr (u.regs p) 1 λ x a b. inv.reads_left x omega omega) in
+          let z1 : State = bump (set_reg r A z0) in
+          let st1 : step z0 ≡ next z1 =
+            plain_step (enc_load Bits8 r p) z0 z1 l0.0
+              (step_load Bits8 r p z0 omega omega (omega inv.left) ok1) in
+          let q1 : z1.regs q ≡ u.regs q = kept r A q z0 omega in
+          let ok2 : allowed z1.may_read (z1.regs q) 1 ≡ true =
+            rw (q1, mr_u) (allowed_of mr (u.regs q) 1 λ x a b. inv.reads_right x omega omega) in
+          let z2 : State = bump (set_reg 17 (peek 1 (z1.regs q) z1.mem) z1) in
+          let st2 : step z1 ≡ next z2 =
+            plain_step (enc_load Bits8 17 q) z1 z2 l0.1.0
+              (step_load Bits8 17 q z1 omega omega (omega (q1, inv.right)) ok2) in
+          let vA : z2.regs r ≡ A = kept 17 _ r z1 omega ∙ got r A z0 in
+          let vB : z2.regs 17 ≡ B = got 17 _ z1 ∙ ap (λ a. peek 1 a u.mem) q1 in
+          let z3 : State = bump (set_reg 16 (Expr.apply Expr.sub (z2.regs r) (z2.regs 17)) z2) in
+          let st3 : step z2 ≡ next z3 =
+            plain_step (enc_bin Expr.sub 16 r 17) z2 z3 l0.1.1.0
+              (step_bin Expr.sub 16 r 17 z2 omega omega omega (omega (vA, bA)) (omega (vB, bB))) in
+          let v16 : z3.regs 16 ≡ D = got 16 _ z2 ∙ rw (vA, vB) refl in
+          let is_D : acc ≡ D = rw is_zero refl in
+          (z3,
+            reach_trans lo hi z0 z1 z3
+              (reach_step lo hi z0 z1 st1 (omega (lows, top)) (omega (lows, top)) λ al. omega al)
+              (reach_trans lo hi z1 z2 z3
+                (reach_step lo hi z1 z2 st2 (omega (lows, top)) (omega (lows, top)) λ al. omega al)
+                (reach_step lo hi z2 z3 st3 (omega (lows, top)) (omega (lows, top))
+                  λ al. omega al)),
+            (omega, v16 ∙ sym is_D,
+            same_trans c u1 z0 z3 (same_pc c (u1.pc + 4 * (len [] + 2)) u1) (
+              same_trans c z0 z1 z3 (same_set c r A z0 omega omega) (
+                same_trans c z1 z2 z3 (same_set c 17 _ z1 omega omega)
+                  (same_set c 16 _ z2 omega omega))))) in
+    let w : State = fk.0 in
+    let sw : Same c u1 w = fk.2.2 in
+    let ep : w.pc ≡ u1.pc + 4 * len (fork 16 [] STEP) = omega (fk.2.0, lenF) in
+    let lt : Loaded w.mem w.pc TAIL = rw (sw.mem, ep) ls.1 in
+    let wp : w.regs p ≡ u.regs p = sw.low p omega in
+    let w1 : State = bump (set_reg p ((w.regs p + 1) % 2 ^ 64) w) in
+    let s1 : step w ≡ next w1 =
+      plain_step (enc_addi p p 1) w w1 lt.0
+        (step_addi p p 1 w omega omega omega (omega (wp, inv.left))) in
+    let wq : w1.regs q ≡ u.regs q = kept_other p _ q w omega ∙ sw.low q omega in
+    let w2 : State = bump (set_reg q ((w1.regs q + 1) % 2 ^ 64) w1) in
+    let s2 : step w1 ≡ next w2 =
+      plain_step (enc_addi q q 1) w1 w2 lt.1.0
+        (step_addi q q 1 w1 omega omega omega (omega (wq, inv.right))) in
+    let wc : w2.regs c ≡ suc k =
+      kept_other q _ c w1 omega ∙ kept_other p _ c w omega ∙ sw.low c omega ∙ inv.count in
+    let w3 : State = bump (set_reg c ((w2.regs c + (2 ^ 64 - 1)) % 2 ^ 64) w2) in
+    let s3 : step w2 ≡ next w3 =
+      plain_step (enc_subi c c 1) w2 w3 lt.1.1.0
+        (step_subi c c 1 w2 omega omega omega (omega (wc, inv.left))) in
+    let e_p : w3.regs p ≡ u.regs p + 1 =
+      kept c _ p w2 omega ∙ kept q _ p w1 omega ∙ got p _ w ∙ omega (wp, inv.left) in
+    let e_q : w3.regs q ≡ u.regs q + 1 = kept c _ q w2 omega ∙ got q _ w1 ∙ omega (wq, inv.right) in
+    let e_c : w3.regs c ≡ k = got c _ w2 ∙ omega (wc, inv.left) in
+    let e_16 : w3.regs 16 ≡ acc =
+      kept_other c _ 16 w2 omega
+      ∙ kept_other q _ 16 w1 omega
+      ∙ kept_other p _ 16 w omega
+      ∙ fk.2.1 in
+    let e_m : w3.mem ≡ u.mem = sw.mem in
+    let bD : D < 2 ^ 64 = unfold Expr.apply in unfold wsub in omega in
+    let b_acc : acc < 2 ^ 64 =
+      by_zero (u.regs 16) (acc < 2 ^ 64) (λ z t. rw t bD) λ nz t. rw t inv.acc in
+    (w3,
+      reach_trans lo hi u1 w w3 fk.1 (
+        reach_trans lo hi w w1 w3
+          (reach_step lo hi w w1 s1 (omega (lows, top)) (omega (lows, top)) λ al. omega al)
+          (reach_trans lo hi w1 w2 w3
+            (reach_step lo hi w1 w2 s2 (omega (lows, top)) (omega (lows, top)) λ al. omega al)
+            (reach_step lo hi w2 w3 s3 (omega (lows, top)) (omega (lows, top)) λ al. omega al))),
+      omega (fk.2.0, lenB),
+      record {
+        count = e_c;
+        left = omega (e_p, inv.left);
+        right = omega (e_q, inv.right);
+        acc = omega (e_16, b_acc);
+        reads_left = rw e_p λ x a b. inv.reads_left x omega omega;
+        reads_right = rw e_q λ x a b. inv.reads_right x omega omega;
+        final = scan_same k _ _ _ _ _ _ _ _ e_p e_q e_16 e_m ∙ inv.final;
+        same = same_trans (p - 1) s0 u w3 inv.same (
+            same_trans (p - 1) u u1 w3 (same_bump (p - 1) u) (
+              same_trans (p - 1) u1 w w3 (same_less c (p - 1) u1 w omega sw) (
+                same_trans (p - 1) w w1 w3 (same_set (p - 1) p _ w omega omega) (
+                  same_trans (p - 1) w1 w2 w3 (same_set (p - 1) q _ w1 omega omega)
+                    (same_set (p - 1) c _ w2 omega omega)))));
+      },
+      λ x a b. ap (λ m. m x) e_m)
+
+scan_moved : (F : ℕ) (mr : ℕ → Bool) (s0 : State) (p k : ℕ) (u : State) (a : ℕ)
+    → Scanning F mr s0 p k u
+    → Scanning F mr s0 p k (set_pc a u)
+unfolding set_pc
+scan_moved F mr s0 p k u a inv = record {
+  count = inv.count;
+  left = inv.left;
+  right = inv.right;
+  acc = inv.acc;
+  reads_left = inv.reads_left;
+  reads_right = inv.reads_right;
+  final = inv.final;
+  same = same_trans (p - 1) s0 u (set_pc a u) inv.same (same_pc (p - 1) a u);
+}
+
+scan_done : (F : ℕ) (mr : ℕ → Bool) (s0 : State) (p : ℕ) (u : State)
+    → Scanning F mr s0 p 0 u
+    → u.regs 16 ≡ F
+unfolding scan
+scan_done F mr s0 p u inv = inv.final
+
+loop_len : (r : ℕ) (body : List ℕ) → len (loop r body) ≡ len body + 2
+unfolding loop len
+loop_len r body = omega (len_append body [ enc_back (len body + 1) ])
+
+-- The code after the loop: the difference in X16 becomes 0, 1 or 2^64 - 1 in Xp.
+post_runs : (p : ℕ) (s : State)
+    → 1 ≤ p
+    → p + 3 ≤ 15
+    → s.regs 16 < 2 ^ 64
+    → Loaded s.mem s.pc (compare_post p)
+    → (t : State) × Ran (compare_post p) (p - 1) s t
+      × (t.regs p ≡ sign_of (s.regs 16 / 9223372036854775808) (s.regs 16))
+unfolding compare_post
+post_runs p s hp hr bT l =
+    let q : ℕ = suc p in
+    let c : ℕ = suc (suc p) in
+    let T : ℕ = s.regs 16 in
+    let top : ℕ = T / 9223372036854775808 in
+    let K1 : List ℕ = [ enc_addi p 16 0 ] in
+    let K2 : List ℕ = [ enc_addi q p 0 ] in
+    let K3 : List ℕ = compile (const 63) q in
+    let K4 : List ℕ = binary_code shift_right q in
+    let K5 : List ℕ = [ enc_addi c p 0 ] in
+    let K6 : List ℕ = [ enc_bin Expr.add p q q ] in
+    let K7 : List ℕ = binary_code is_below q in
+    let K8 : List ℕ = [ enc_bin Expr.sub p q p ] in
+    let R7 : List ℕ = K7 ++ K8 in
+    let R6 : List ℕ = K6 ++ R7 in
+    let R5 : List ℕ = K5 ++ R6 in
+    let R4 : List ℕ = K4 ++ R5 in
+    let R3 : List ℕ = K3 ++ R4 in
+    let R2 : List ℕ = K2 ++ R3 in
+    let s1 : State = bump (set_reg p ((s.regs 16 + 0) % 2 ^ 64) s) in
+    let ran1 : Ran K1 (p - 1) s s1 =
+      one_set (enc_addi p 16 0) (p - 1) p _ s (loaded_split s.mem s.pc K1 R2 l).0 omega omega
+        (step_addi p 16 0 s omega omega omega bT) in
+    let l1 : Loaded s1.mem s1.pc R2 = loaded_next K1 R2 (p - 1) s s1 l ran1 in
+    let a1 : s1.regs p ≡ T = got p _ s ∙ omega bT in
+    let s2 : State = bump (set_reg q ((s1.regs p + 0) % 2 ^ 64) s1) in
+    let ran2 : Ran K2 (p - 1) s1 s2 =
+      one_set (enc_addi q p 0) (p - 1) q _ s1 (loaded_split s1.mem s1.pc K2 R3 l1).0 omega omega
+        (step_addi q p 0 s1 omega omega omega (omega (a1, bT))) in
+    let l2 : Loaded s2.mem s2.pc R3 = loaded_next K2 R3 (p - 1) s1 s2 l1 ran2 in
+    let a2 : s2.regs p ≡ T = kept q _ p s1 omega ∙ a1 in
+    let b2 : s2.regs q ≡ T = got q _ s1 ∙ omega (a1, bT) in
+    let r3 : (t : State) × Ran K3 q s2 t × (t.regs (suc q) ≡ 63 % 2 ^ 64) =
+      const_ran 63 q s2 omega (loaded_split s2.mem s2.pc K3 R4 l2).0 in
+    let s3 : State = r3.0 in
+    let l3 : Loaded s3.mem s3.pc R4 = loaded_next K3 R4 q s2 s3 l2 r3.1 in
+    let a3 : s3.regs p ≡ T = r3.1.same.low p omega ∙ a2 in
+    let b3 : s3.regs q ≡ T = r3.1.same.low q omega ∙ b2 in
+    let r4 : (t : State) × Ran K4 (q - 1) s3 t
+        × (t.regs q ≡ apply shift_right (s3.regs q) (s3.regs (suc q))) =
+      binary_runs shift_right q s3 omega omega (omega (b3, bT)) (omega r3.2) tt
+        (loaded_split s3.mem s3.pc K4 R5 l3).0 in
+    let s4 : State = r4.0 in
+    let l4 : Loaded s4.mem s4.pc R5 = loaded_next K4 R5 (q - 1) s3 s4 l3 r4.1 in
+    let a4 : s4.regs p ≡ T = r4.1.same.low p omega ∙ a3 in
+    let b4 : s4.regs q ≡ top = r4.2 ∙ rw (b3, r3.2) refl in
+    let s5 : State = bump (set_reg c ((s4.regs p + 0) % 2 ^ 64) s4) in
+    let ran5 : Ran K5 (p - 1) s4 s5 =
+      one_set (enc_addi c p 0) (p - 1) c _ s4 (loaded_split s4.mem s4.pc K5 R6 l4).0 omega omega
+        (step_addi c p 0 s4 omega omega omega (omega (a4, bT))) in
+    let l5 : Loaded s5.mem s5.pc R6 = loaded_next K5 R6 (p - 1) s4 s5 l4 ran5 in
+    let b5 : s5.regs q ≡ top = kept c _ q s4 omega ∙ b4 in
+    let c5 : s5.regs c ≡ T = got c _ s4 ∙ omega (a4, bT) in
+    let s6 : State = bump (set_reg p (Expr.apply Expr.add (s5.regs q) (s5.regs q)) s5) in
+    let ran6 : Ran K6 (p - 1) s5 s6 =
+      one_set (enc_bin Expr.add p q q) (p - 1) p _ s5 (loaded_split s5.mem s5.pc K6 R7 l5).0 omega
+        omega (step_bin Expr.add p q q s5 omega omega omega (omega (b5, bT)) (omega (b5, bT))) in
+    let l6 : Loaded s6.mem s6.pc R7 = loaded_next K6 R7 (p - 1) s5 s6 l5 ran6 in
+    let a6 : s6.regs p ≡ Expr.apply Expr.add top top = got p _ s5 ∙ rw b5 refl in
+    let b6 : s6.regs q ≡ top = kept_other p _ q s5 omega ∙ b5 in
+    let c6 : s6.regs c ≡ T = kept_other p _ c s5 omega ∙ c5 in
+    let r7 : (t : State) × Ran K7 (q - 1) s6 t
+        × (t.regs q ≡ apply is_below (s6.regs q) (s6.regs (suc q))) =
+      binary_runs is_below q s6 omega omega (omega (b6, bT)) (omega (c6, bT)) tt
+        (loaded_split s6.mem s6.pc K7 K8 l6).0 in
+    let s7 : State = r7.0 in
+    let l7 : Loaded s7.mem s7.pc K8 = loaded_next K7 K8 (q - 1) s6 s7 l6 r7.1 in
+    let a7 : s7.regs p ≡ Expr.apply Expr.add top top = r7.1.same.low p omega ∙ a6 in
+    let b7 : s7.regs q ≡ apply is_below top T = r7.2 ∙ rw (b6, c6) refl in
+    let bq : s7.regs q < 2 ^ 64 = rw b7 (by_test (ltb top T) (λ e. rw e omega) λ e. rw e omega) in
+    let bp : s7.regs p < 2 ^ 64 = rw a7 unfold Expr.apply in unfold wadd in omega in
+    let s8 : State = bump (set_reg p (Expr.apply Expr.sub (s7.regs q) (s7.regs p)) s7) in
+    let ran8 : Ran K8 (p - 1) s7 s8 =
+      one_set (enc_bin Expr.sub p q p) (p - 1) p _ s7 l7 omega omega
+        (step_bin Expr.sub p q p s7 omega omega omega bq bp) in
+    let val : s8.regs p ≡ sign_of top T = got p _ s7 ∙ rw (b7, a7) unfold sign_of in refl in
+    (s8,
+      ran_append K1 R2 (p - 1) s s1 s8 ran1 (
+        ran_append K2 R3 (p - 1) s1 s2 s8 ran2 (
+          ran_append K3 R4 (p - 1) s2 s3 s8 (ran_less K3 q (p - 1) s2 s3 omega r3.1) (
+            ran_append K4 R5 (p - 1) s3 s4 s8 (ran_less K4 (q - 1) (p - 1) s3 s4 omega r4.1) (
+              ran_append K5 R6 (p - 1) s4 s5 s8 ran5 (
+                ran_append K6 R7 (p - 1) s5 s6 s8 ran6 (
+                  ran_append K7 K8 (p - 1) s6 s7 s8 (ran_less K7 (q - 1) (p - 1) s6 s7 omega r7.1)
+                    ran8)))))),
+      val)
+
+-- The code that compares: the addresses in Xp and X(p+1), the count in X(p+2); the outcome in Xp.
+compare_runs : (p : ℕ) (s : State) (mr : ℕ → Bool)
+    → 1 ≤ p
+    → p + 3 ≤ 15
+    → s.regs p + s.regs (suc (suc p)) < 2 ^ 64
+    → s.regs (suc p) + s.regs (suc (suc p)) < 2 ^ 64
+    → AllIn mr (s.regs p) (s.regs (suc (suc p)))
+    → AllIn mr (s.regs (suc p)) (s.regs (suc (suc p)))
+    → s.may_read ≡ mr
+    → Bytes s.mem
+    → Loaded s.mem s.pc (compare_tail p)
+    → s.pc + 4 * len (compare_tail p) < 2 ^ 64
+    → (t : State) × Ran (compare_tail p) (p - 1) s t
+      × (t.regs p ≡ compared (s.regs (suc (suc p))) (s.regs p) (s.regs (suc p)) s.mem)
+unfolding compare_tail bump set_reg
+compare_runs p s mr hp hr left right reads_left reads_right er bytes l fits =
+    let q : ℕ = suc p in
+    let c : ℕ = suc (suc p) in
+    let n : ℕ = s.regs c in
+    let i0 : ℕ = enc_bin Expr.sub 16 c c in
+    let body : List ℕ = compare_body p in
+    let L : List ℕ = loop c body in
+    let P : List ℕ = compare_post p in
+    let lens : len ([ i0 ] ++ (L ++ P)) ≡ 1 + (len body + 2 + len P) =
+      unfold len in omega (len_append L P, loop_len c body) in
+    let s1 : State = bump (set_reg 16 (Expr.apply Expr.sub (s.regs c) (s.regs c)) s) in
+    let ran0 : Ran [ i0 ] (p - 1) s s1 =
+      one_set i0 (p - 1) 16 _ s (loaded_split s.mem s.pc [ i0 ] (L ++ P) l).0 omega omega
+        (step_bin Expr.sub 16 c c s omega omega omega (omega left) (omega left)) in
+    let l1 : Loaded s1.mem s1.pc (L ++ P) = loaded_next [ i0 ] (L ++ P) (p - 1) s s1 l ran0 in
+    let z16 : s1.regs 16 ≡ 0 = got 16 _ s ∙ unfold Expr.apply in unfold wsub in omega left in
+    let kp : s1.regs p ≡ s.regs p = kept 16 _ p s omega in
+    let kq : s1.regs q ≡ s.regs q = kept 16 _ q s omega in
+    let kc : s1.regs c ≡ n = kept 16 _ c s omega in
+    let F : ℕ = scan n (s1.regs p) (s1.regs q) (s1.regs 16) s1.mem in
+    let lo : ℕ = s1.pc in
+    let hi : ℕ = s1.pc + 4 * (len body + 2) in
+    let lp : (t : State) × Reaches lo hi s1 t
+        × (t.pc ≡ s1.pc + 4 * (len body + 2))
+        × Scanning F mr s1 p 0 t =
+      loop_runs body (Scanning F mr s1 p) lo hi c omega (omega (body_len p))
+        (omega (ran0.pc, lens, fits)) (scan_moved F mr s1 p)
+        (λ k u inv. (inv.count, omega inv.left))
+        (scan_round F mr s1 p lo hi hp hr (omega (ran0.pc, lens, fits))
+          (subst (λ m. (x : ℕ) → m x < 256) (sym ran0.same.mem) bytes) (ran0.same.may_read ∙ er))
+        n s1
+        (record {
+          count = kc;
+          left = omega (kp, kc, left);
+          right = omega (kq, kc, right);
+          acc = omega z16;
+          reads_left = rw kp reads_left;
+          reads_right = rw kq reads_right;
+          final = refl;
+          same = same_refl (p - 1) s1;
+        })
+        (loaded_split s1.mem s1.pc L P l1).0 omega omega in
+    let t2 : State = lp.0 in
+    let ranL : Ran L (p - 1) s1 t2 = record {
+      reaches = reach_wider lo hi _ _ s1 t2 omega (omega (loop_len c body)) lp.1;
+      pc = omega (lp.2, loop_len c body);
+      same = lp.3.same;
+    } in
+    let l2 : Loaded t2.mem t2.pc P = loaded_next L P (p - 1) s1 t2 l1 ranL in
+    let d16 : t2.regs 16 ≡ F = scan_done F mr s1 p t2 lp.3 in
+    let isF : F ≡ scan n (s.regs p) (s.regs q) 0 s.mem =
+      scan_same n _ _ _ _ _ _ _ _ kp kq z16 ran0.same.mem in
+    let S : ℕ = scan n (s.regs p) (s.regs q) 0 s.mem in
+    let t16 : t2.regs 16 ≡ S = d16 ∙ isF in
+    let post : (t : State) × Ran P (p - 1) t2 t
+        × (t.regs p ≡ sign_of (t2.regs 16 / 9223372036854775808) (t2.regs 16)) =
+      post_runs p t2 hp hr lp.3.acc l2 in
+    (post.0,
+      ran_append [ i0 ] (L ++ P) (p - 1) s s1 post.0 ran0
+        (ran_append L P (p - 1) s1 t2 post.0 ranL post.1),
+      post.2 ∙ rw t16 (scan_is n (s.regs p) (s.regs q) s.mem bytes))
+
+-- What the code of word w at depth d has done when the machine in state s has become t.
+pub record Computed (frame : Frame) (code : List ℕ) (w : Word) (d : ℕ) (s t : State) : Type 0 where
+  -- the machine reached t, at the end of the code; X0 .. Xd, X18 and up, SP, memory and the rights are as in s
+  pub ran : Ran code d s t
+  -- the word's value, as upstream's `value` gives it, is in X(d+1)
+  pub val : t.regs (suc d) ≡ value frame s.mem w
+
+address_runs : (frame : Frame) (found : Option ℕ) (d : ℕ) (s : State)
+    → ((offset : ℕ) → found ≡ some offset → frame.image + offset < 2 ^ 64)
+    → d ≤ 14
+    → s.regs 27 ≡ frame.image
+    → Loaded s.mem s.pc (elim found [
+      | some offset ↦ compile (const offset) d ++ [ enc_bin Expr.add (suc d) 27 (suc d) ]
+      | none ↦ compile (const 0) d
+    ])
+    → (t : State) × Ran
+        (elim found [
+          | some offset ↦ compile (const offset) d ++ [ enc_bin Expr.add (suc d) 27 (suc d) ]
+          | none ↦ compile (const 0) d
+        ])
+        d s t
+      × (t.regs (suc d) ≡ (elim found [ some offset ↦ frame.image + offset | none ↦ 0 ]))
+address_runs frame (some offset) d s fits h image l =
+    let r : (t : State) × Ran (compile (const offset) d ++ [ enc_bin Expr.add (suc d) 27 (suc d) ])
+          d s t
+        × (t.regs (suc d) ≡ Expr.apply Expr.add (s.regs 27) (offset % 2 ^ 64)) =
+      based Expr.add offset d 27 s h omega omega (omega (image, fits offset refl)) l in
+    (r.0, r.1, r.2 ∙ unfold Expr.apply in unfold wadd in omega (image, fits offset refl))
+address_runs frame none d s fits h image l =
+    let r : (t : State) × Ran (compile (const 0) d) d s t × (t.regs (suc d) ≡ 0 % 2 ^ 64) =
+      const_ran 0 d s h l in
+    (r.0, r.1, r.2)
+
+pub height_pos : (w : Word) → Covered w → 1 ≤ height w
+unfolding height Covered
+height_pos (number n) c = omega
+height_pos (below offset) c = omega
+height_pos (above offset) c = omega
+height_pos (address_of item) c = omega
+height_pos thread_pointer c = omega
+height_pos (load w a) c = height_pos a c
+height_pos (unary op a) c = height_pos a c
+height_pos (binary op a b) c = omega (height_pos a c.0)
+height_pos (choose test a b) c = omega (height_pos test c.0)
+height_pos (long_quotient half a b x y) c = absurd c
+height_pos (long_remainder half a b x y) c = absurd c
+height_pos (compare_bytes left right count) c = omega
+
+pub not_zero : (x : ℕ) → (x ≡ 0 → ⊥) → eqb x 0 ≡ false
+not_zero zero nz = absurd (nz refl)
+not_zero (suc x) nz = grind
+
+-- THEOREM (words). Let w be a word the compiler covers, with room for its scratch registers above depth d;
+-- let the fixed registers hold the frame, and the code of w lie in memory at the program counter. If
+-- upstream's `CanCompute` holds of w, then the machine, fetching each instruction from memory, reaches the end
+-- of the code, none of its steps a trap, a fault or an undefined word, and X(d+1) then holds upstream's
+-- `value` of w.
+pub word_runs : (frame : Frame) (rights : Rights) (w : Word) (d : ℕ) (s : State)
+    → Fits frame
+    → Covered w
+    → d + height w ≤ 15
+    → Holds frame rights s
+    → CanCompute frame rights s.mem w
+    → Loaded s.mem s.pc (word_code frame.places w d)
+    → len (word_code frame.places w d) < 2 ^ 18
+    → s.pc + 4 * len (word_code frame.places w d) < 2 ^ 64
+    → (t : State) × Computed frame (word_code frame.places w d) w d s t
+unfolding word_code value CanCompute Covered height bump set_pc
+word_runs frame rights (number n) d s fits cov h fixed can l small low =
+    let r : (t : State) × Ran (compile (const n) d) d s t × (t.regs (suc d) ≡ n % 2 ^ 64) =
+      const_ran n d s omega l in
+    (r.0, record { ran = r.1; val = r.2 })
+word_runs frame rights (below offset) d s fits cov h fixed can l small low =
+    let r : (t : State) × Ran (compile (const offset) d ++ [ enc_bin Expr.sub (suc d) 29 (suc d) ])
+          d s t
+        × (t.regs (suc d) ≡ Expr.apply Expr.sub (s.regs 29) (offset % 2 ^ 64)) =
+      based Expr.sub offset d 29 s omega omega omega (omega (fixed.pointer, fits.pointer)) l in
+    (r.0,
+      record {
+        ran = r.1;
+        val = r.2 ∙ unfold Expr.apply in unfold wsub in omega (fixed.pointer, fits.pointer, can);
+      })
+word_runs frame rights (above offset) d s fits cov h fixed can l small low =
+    let r : (t : State) × Ran (compile (const offset) d ++ [ enc_bin Expr.add (suc d) 29 (suc d) ])
+          d s t
+        × (t.regs (suc d) ≡ Expr.apply Expr.add (s.regs 29) (offset % 2 ^ 64)) =
+      based Expr.add offset d 29 s omega omega omega (omega (fixed.pointer, fits.pointer)) l in
+    (r.0,
+      record {
+        ran = r.1;
+        val = r.2 ∙ unfold Expr.apply in unfold wadd in omega (fixed.pointer, fits.pointer, can);
+      })
+word_runs frame rights (address_of item) d s fits cov h fixed can l small low =
+    let r : (t : State) × Ran (word_code frame.places (address_of item) d) d s t
+        × (t.regs (suc d) ≡ value frame s.mem (address_of item)) =
+      address_runs frame (frame.places item) d s (λ offset e. omega (fits.places item offset e))
+        omega fixed.image l in
+    (r.0, record { ran = r.1; val = r.2 })
+word_runs frame rights thread_pointer d s fits cov h fixed can l small low =
+    let r : (t : State) × Ran (compile (const 0) d ++ [ enc_bin Expr.add (suc d) 28 (suc d) ]) d s t
+        × (t.regs (suc d) ≡ Expr.apply Expr.add (s.regs 28) (0 % 2 ^ 64)) =
+      based Expr.add 0 d 28 s omega omega omega (omega (fixed.thread, fits.thread)) l in
+    (r.0,
+      record {
+        ran = r.1;
+        val = r.2 ∙ unfold Expr.apply in unfold wadd in omega (fixed.thread, fits.thread);
+      })
+word_runs frame rights (load w a) d s fits cov h fixed can l small low =
+    let A : List ℕ = word_code frame.places a d in
+    let i : ℕ = enc_load w (suc d) (suc d) in
+    let e1 : len (A ++ [ i ]) ≡ len A + 1 = len_append A [ i ] ∙ unfold len in refl in
+    let r1 : (t : State) × Computed frame A a d s t =
+      word_runs frame rights a d s fits cov h fixed can.0 (loaded_split s.mem s.pc A [ i ] l).0
+        (omega (e1, small)) (omega (e1, low)) in
+    let t1 : State = r1.0 in
+    let v : t1.regs (suc d) ≡ value frame s.mem a = r1.1.val in
+    let ok : allowed t1.may_read (t1.regs (suc d)) (byte_count w) ≡ true =
+      rw (v, r1.1.ran.same.may_read, fixed.may_read)
+        (allowed_of rights.may_read (value frame s.mem a) (byte_count w) can.1) in
+    let r2 : (t : State) × Ran [ i ] (suc d - 1) t1 t
+        × (t.regs (suc d) ≡ Machine.load (byte_count w) (value frame s.mem a) s.mem) =
+      single i (suc d) _ _ t1 omega (omega (h, height_pos a cov))
+        (loaded_next A [ i ] d s t1 l r1.1.ran)
+        (step_load w (suc d) (suc d) t1 (omega (h, height_pos a cov)) (omega (h, height_pos a cov))
+          (rw v (value_is_word {frame = frame} {rights = rights} {bytes = s.mem} fits a can.0)) ok)
+        (load_is (byte_count w) (t1.regs (suc d)) t1.mem ∙ rw (v, r1.1.ran.same.mem) refl) in
+    (r2.0,
+      record {
+        ran =
+            ran_append A [ i ] d s t1 r2.0 r1.1.ran
+              (ran_less [ i ] (suc d - 1) d t1 r2.0 omega r2.1);
+        val = r2.2;
+      })
+word_runs frame rights (unary op a) d s fits cov h fixed can l small low =
+    let A : List ℕ = word_code frame.places a d in
+    let U : List ℕ = unary_code op (suc d) in
+    let e1 : len (A ++ U) ≡ len A + len U = len_append A U in
+    let r1 : (t : State) × Computed frame A a d s t =
+      word_runs frame rights a d s fits cov h fixed can (loaded_split s.mem s.pc A U l).0
+        (omega (e1, small)) (omega (e1, low)) in
+    let t1 : State = r1.0 in
+    let v : t1.regs (suc d) ≡ value frame s.mem a = r1.1.val in
+    let r2 : (t : State) × Ran U (suc d - 1) t1 t
+        × (t.regs (suc d) ≡ apply_unary op (t1.regs (suc d))) =
+      unary_runs op (suc d) t1 omega (omega (h, height_pos a cov))
+        (rw v (value_is_word {frame = frame} {rights = rights} {bytes = s.mem} fits a can))
+        (loaded_next A U d s t1 l r1.1.ran) in
+    (r2.0,
+      record {
+        ran = ran_append A U d s t1 r2.0 r1.1.ran (ran_less U (suc d - 1) d t1 r2.0 omega r2.1);
+        val = r2.2 ∙ ap (apply_unary op) v;
+      })
+word_runs frame rights (binary op a b) d s fits cov h fixed can l small low =
+    let A : List ℕ = word_code frame.places a d in
+    let B : List ℕ = word_code frame.places b (suc d) in
+    let C : List ℕ = binary_code op (suc d) in
+    let e1 : len (A ++ (B ++ C)) ≡ len A + len (B ++ C) = len_append A (B ++ C) in
+    let e2 : len (B ++ C) ≡ len B + len C = len_append B C in
+    let hb : 1 ≤ height b = height_pos b cov.1 in
+    let r1 : (t : State) × Computed frame A a d s t =
+      word_runs frame rights a d s fits cov.0 (omega h) fixed can.0
+        (loaded_split s.mem s.pc A (B ++ C) l).0 (omega (e1, small)) (omega (e1, low)) in
+    let t1 : State = r1.0 in
+    let lBC : Loaded t1.mem t1.pc (B ++ C) = loaded_next A (B ++ C) d s t1 l r1.1.ran in
+    let r2 : (t : State) × Computed frame B b (suc d) t1 t =
+      word_runs frame rights b (suc d) t1 fits cov.1 (omega h)
+        (holds_same frame rights d s t1 r1.1.ran.same fixed)
+        (subst (λ m. CanCompute frame rights m b) (sym r1.1.ran.same.mem) can.1)
+        (loaded_split t1.mem t1.pc B C lBC).0 (omega (e1, e2, small))
+        (omega (e1, e2, low, r1.1.ran.pc)) in
+    let t2 : State = r2.0 in
+    let va : t2.regs (suc d) ≡ value frame s.mem a = r2.1.ran.same.low (suc d) omega ∙ r1.1.val in
+    let vb : t2.regs (suc (suc d)) ≡ value frame s.mem b =
+      r2.1.val ∙ ap (λ m. value frame m b) r1.1.ran.same.mem in
+    let r3 : (t : State) × Ran C (suc d - 1) t2 t
+        × (t.regs (suc d) ≡ apply op (t2.regs (suc d)) (t2.regs (suc (suc d)))) =
+      binary_runs op (suc d) t2 omega (omega (h, hb))
+        (rw va (value_is_word {frame = frame} {rights = rights} {bytes = s.mem} fits a can.0))
+        (rw vb (value_is_word {frame = frame} {rights = rights} {bytes = s.mem} fits b can.1))
+        (rw vb can.2) (loaded_next B C (suc d) t1 t2 lBC r2.1.ran) in
+    (r3.0,
+      record {
+        ran = ran_append A (B ++ C) d s t1 r3.0 r1.1.ran (
+            ran_append B C d t1 t2 r3.0 (ran_less B (suc d) d t1 t2 omega r2.1.ran)
+              (ran_less C (suc d - 1) d t2 r3.0 omega r3.1));
+        val = r3.2 ∙ rw (va, vb) refl;
+      })
+word_runs frame rights (choose test a b) d s fits cov h fixed can l small low =
+    let T : List ℕ = word_code frame.places test d in
+    let A : List ℕ = word_code frame.places a d in
+    let B : List ℕ = word_code frame.places b d in
+    let F : List ℕ = fork (suc d) A B in
+    let e1 : len (T ++ F) ≡ len T + len F = len_append T F in
+    let e2 : len F ≡ len A + len B + 2 = len_fork (suc d) A B in
+    let r1 : (t : State) × Computed frame T test d s t =
+      word_runs frame rights test d s fits cov.0 (omega h) fixed can.0
+        (loaded_split s.mem s.pc T F l).0 (omega (e1, small)) (omega (e1, low)) in
+    let t1 : State = r1.0 in
+    let vt : t1.regs (suc d) ≡ value frame s.mem test = r1.1.val in
+    let holds1 : Holds frame rights t1 = holds_same frame rights d s t1 r1.1.ran.same fixed in
+    let parts : (word_at t1.mem t1.pc ≡ enc_cbz (suc d) (len A + 2))
+        × Loaded t1.mem (t1.pc + 4) A
+        × (word_at t1.mem (t1.pc + 4 + 4 * len A) ≡ enc_b (len B + 1))
+        × Loaded t1.mem (t1.pc + 4 * (len A + 2)) B =
+      fork_parts t1.mem t1.pc (suc d) A B (loaded_next T F d s t1 l r1.1.ran) in
+    let P : State → Type 0 = λ t.
+      (t.pc ≡ t1.pc + 4 * len F)
+      × Same d t1 t
+      × (t.regs (suc d) ≡ value frame s.mem (choose test a b)) in
+    let lo : ℕ = s.pc in
+    let hi : ℕ = s.pc + 4 * len (T ++ F) in
+    let r2 : (t : State) × Reaches lo hi t1 t × P t =
+      fork_runs lo hi (suc d) A B t1 P (omega r1.1.ran.pc) (omega (r1.1.ran.pc, e1, e2)) omega
+        (rw vt (value_is_word {frame = frame} {rights = rights} {bytes = s.mem} fits test can.0))
+        (omega (e1, e2, small)) (omega (e1, e2, small)) (omega (e1, e2, low, r1.1.ran.pc)) parts.0
+        (λ nz.
+          let s2 : State = bump t1 in
+          let ra : (u : State) × Computed frame A a d s2 u =
+            word_runs frame rights a d s2 fits cov.1 (omega h)
+              (holds_same frame rights d t1 s2 (same_bump d t1) holds1)
+              (subst (λ m. CanCompute frame rights m a) (sym r1.1.ran.same.mem)
+                (can.1 λ q. nz (vt ∙ q)))
+              parts.1 (omega (e1, e2, small)) (omega (e1, e2, low, r1.1.ran.pc)) in
+          let u : State = ra.0 in
+          let upc : u.pc ≡ t1.pc + 4 + 4 * len A = ra.1.ran.pc in
+          let over : ℕ = u.pc + 4 * (len B + 1) in
+          let is_a : value frame s.mem (choose test a b) ≡ value frame s.mem a =
+            grind (not_zero (value frame s.mem test) λ q. nz (vt ∙ q)) in
+          (u,
+            reach_wider _ _ lo hi s2 u (omega r1.1.ran.pc) (omega (r1.1.ran.pc, e1, e2))
+              ra.1.ran.reaches,
+            upc, rw (ra.1.ran.same.mem, upc) parts.2, (omega (upc, e2),
+            same_trans d t1 s2 (set_pc over u) (same_bump d t1)
+              (same_trans d s2 u (set_pc over u) ra.1.ran.same (same_pc d over u)),
+            ra.1.val ∙ ap (λ m. value frame m a) r1.1.ran.same.mem ∙ sym is_a)))
+        λ z.
+          let s2 : State = set_pc (t1.pc + 4 * (len A + 2)) t1 in
+          let rb : (u : State) × Computed frame B b d s2 u =
+            word_runs frame rights b d s2 fits cov.2 (omega h)
+              (holds_same frame rights d t1 s2 (same_pc d (t1.pc + 4 * (len A + 2)) t1) holds1)
+              (subst (λ m. CanCompute frame rights m b) (sym r1.1.ran.same.mem)
+                (can.2 (sym vt ∙ z)))
+              parts.3 (omega (e1, e2, small)) (omega (e1, e2, low, r1.1.ran.pc)) in
+          let u : State = rb.0 in
+          let is_b : value frame s.mem (choose test a b) ≡ value frame s.mem b =
+            grind (sym vt ∙ z) in
+          (u,
+            reach_wider _ _ lo hi s2 u (omega r1.1.ran.pc) (omega (r1.1.ran.pc, e1, e2))
+              rb.1.ran.reaches,
+            (omega (rb.1.ran.pc, e2),
+            same_trans d t1 s2 u (same_pc d (t1.pc + 4 * (len A + 2)) t1) rb.1.ran.same,
+            rb.1.val ∙ ap (λ m. value frame m b) r1.1.ran.same.mem ∙ sym is_b)) in
+    (r2.0,
+      record {
+        ran = record {
+          reaches =
+              reach_trans lo hi s t1 r2.0
+                (reach_wider _ _ lo hi s t1 omega (omega e1) r1.1.ran.reaches) r2.1;
+          pc = omega (r1.1.ran.pc, r2.2.0, e1);
+          same = same_trans d s t1 r2.0 r1.1.ran.same r2.2.1;
+        };
+        val = r2.2.2;
+      })
+word_runs frame rights (long_quotient half a b c e) d s fits cov h fixed can l small low =
+    absurd cov
+word_runs frame rights (long_remainder half a b c e) d s fits cov h fixed can l small low =
+    absurd cov
+word_runs frame rights (compare_bytes left right count) d s fits cov h fixed can l small low =
+    let A : List ℕ = word_code frame.places left d in
+    let B : List ℕ = word_code frame.places right (suc d) in
+    let C : List ℕ = word_code frame.places count (suc (suc d)) in
+    let T : List ℕ = compare_tail (suc d) in
+    let e1 : len (A ++ (B ++ (C ++ T))) ≡ len A + (len B + (len C + len T)) =
+      omega (len_append A (B ++ (C ++ T)), len_append B (C ++ T), len_append C T) in
+    let r1 : (t : State) × Computed frame A left d s t =
+      word_runs frame rights left d s fits cov.0 (omega h) fixed can.0
+        (loaded_split s.mem s.pc A (B ++ (C ++ T)) l).0 (omega (e1, small)) (omega (e1, low)) in
+    let t1 : State = r1.0 in
+    let l1 : Loaded t1.mem t1.pc (B ++ (C ++ T)) =
+      loaded_next A (B ++ (C ++ T)) d s t1 l r1.1.ran in
+    let fixed1 : Holds frame rights t1 = holds_same frame rights d s t1 r1.1.ran.same fixed in
+    let r2 : (t : State) × Computed frame B right (suc d) t1 t =
+      word_runs frame rights right (suc d) t1 fits cov.1 (omega h) fixed1
+        (subst (λ m. CanCompute frame rights m right) (sym r1.1.ran.same.mem) can.1)
+        (loaded_split t1.mem t1.pc B (C ++ T) l1).0 (omega (e1, small))
+        (omega (e1, low, r1.1.ran.pc)) in
+    let t2 : State = r2.0 in
+    let l2 : Loaded t2.mem t2.pc (C ++ T) = loaded_next B (C ++ T) (suc d) t1 t2 l1 r2.1.ran in
+    let fixed2 : Holds frame rights t2 =
+      holds_same frame rights (suc d) t1 t2 r2.1.ran.same fixed1 in
+    let m2 : t2.mem ≡ s.mem = r2.1.ran.same.mem ∙ r1.1.ran.same.mem in
+    let r3 : (t : State) × Computed frame C count (suc (suc d)) t2 t =
+      word_runs frame rights count (suc (suc d)) t2 fits cov.2 (omega h) fixed2
+        (subst (λ m. CanCompute frame rights m count) (sym m2) can.2)
+        (loaded_split t2.mem t2.pc C T l2).0 (omega (e1, small))
+        (omega (e1, low, r1.1.ran.pc, r2.1.ran.pc)) in
+    let t3 : State = r3.0 in
+    let l3 : Loaded t3.mem t3.pc T = loaded_next C T (suc (suc d)) t2 t3 l2 r3.1.ran in
+    let m3 : t3.mem ≡ s.mem = r3.1.ran.same.mem ∙ m2 in
+    let x : ℕ = value frame s.mem left in
+    let y : ℕ = value frame s.mem right in
+    let n : ℕ = value frame s.mem count in
+    let va : t3.regs (suc d) ≡ x =
+      r3.1.ran.same.low (suc d) omega ∙ r2.1.ran.same.low (suc d) omega ∙ r1.1.val in
+    let vb : t3.regs (suc (suc d)) ≡ y =
+      r3.1.ran.same.low (suc (suc d)) omega
+      ∙ r2.1.val
+      ∙ ap (λ m. value frame m right) r1.1.ran.same.mem in
+    let vc : t3.regs (suc (suc (suc d))) ≡ n = r3.1.val ∙ ap (λ m. value frame m count) m2 in
+    let wx : x < 2 ^ 64 =
+      value_is_word {frame = frame} {rights = rights} {bytes = s.mem} fits left can.0 in
+    let wy : y < 2 ^ 64 =
+      value_is_word {frame = frame} {rights = rights} {bytes = s.mem} fits right can.1 in
+    let mr : t3.may_read ≡ rights.may_read =
+      r3.1.ran.same.may_read ∙ r2.1.ran.same.may_read ∙ r1.1.ran.same.may_read ∙ fixed.may_read in
+    let r4 : (t : State) × Ran T (suc d - 1) t3 t
+        × (t.regs (suc d)
+            ≡ compared (t3.regs (suc (suc (suc d)))) (t3.regs (suc d)) (t3.regs (suc (suc d)))
+                t3.mem) =
+      compare_runs (suc d) t3 rights.may_read omega (omega h)
+        (rw (va, vc) (ends_low rights.may_read x n wx can.3 fixed.low.0))
+        (rw (vb, vc) (ends_low rights.may_read y n wy can.4 fixed.low.0)) (rw (va, vc) can.3)
+        (rw (vb, vc) can.4) mr (subst (λ m. (z : ℕ) → m z < 256) (sym m3) fixed.bytes) l3
+        (omega (e1, low, r1.1.ran.pc, r2.1.ran.pc, r3.1.ran.pc)) in
+    (r4.0,
+      record {
+        ran = ran_append A (B ++ (C ++ T)) d s t1 r4.0 r1.1.ran (
+            ran_append B (C ++ T) d t1 t2 r4.0 (ran_less B (suc d) d t1 t2 omega r2.1.ran) (
+              ran_append C T d t2 t3 r4.0 (ran_less C (suc (suc d)) d t2 t3 omega r3.1.ran)
+                (ran_less T (suc d - 1) d t3 r4.0 omega r4.1)));
+        val = r4.2 ∙ rw (va, vb, vc, m3) refl;
+      })

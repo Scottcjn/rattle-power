@@ -1,0 +1,187 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Runs of the model, read as upstream's `Reaches` (RattleFunction.Simulation) over the A64 `Processor`.
+from A64.Compile use compile_top
+from A64.Exec use Outcome, exec_word, fault, next, plain_word, run, step, steps, stuck, trap
+from A64.Expr use Expr, height
+from A64.Proc.Processor use Abi, a64, cpu_of, fetch, rights_state
+use A64.State
+from A64.State use word_at
+from A64.Theorem use Compiled, compile_runs, len, step_rights, word_keeps, word_rights
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from RattleFunction.Processor use Image, Setting
+from RattleFunction.Simulation use Reaches, State, by_instruction, plain_rights
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- the image's code holds these instruction words from this address on
+unfoldable pub Placed : Image → ℕ → List ℕ → Type 0
+Placed image address [] = Unit {0}
+Placed image address (w ∷ ws) = (fetch image address ≡ some w) × Placed image (address + 4) ws
+
+-- the count of instructions after the code has run
+pub ahead : List ℕ → ℕ → ℕ
+ahead [] n = n
+ahead (w ∷ ws) n = ahead ws (suc n)
+
+pub ahead_is : (code : List ℕ) (n : ℕ) → ahead code n ≡ len code + n
+unfolding ahead len
+ahead_is [] n = omega
+ahead_is (w ∷ ws) n = omega (ahead_is ws (suc n))
+
+mod _ (abi : Abi) (setting : Setting) where
+  -- the model's state for upstream's state of the two sides, under the rights upstream gives a plain
+  -- instruction there
+  abbrev pub model_of : State (a64 abi) → State.State
+  model_of now = rights_state (plain_rights (a64 abi) setting now) now.cpu
+
+  -- THEOREM. Let the image's code hold a list of plain instruction words at the program counter, and let the
+  -- model run them from the state of upstream's `now` to t. Then, in upstream's own sense, `now` reaches every
+  -- goal that is reached from the state whose processor is t: each instruction is one `by_instruction`.
+  pub line_reaches :
+      (Goal : State (a64 abi) → Type 0) (code : List ℕ) (now : State (a64 abi)) (t : State.State)
+      → Placed setting.image now.cpu.registers.pc code
+      → run code (model_of now) ≡ some t
+      → Reaches
+          (a64 abi)
+          setting Goal
+          (record now { cpu = cpu_of t; instructions = ahead code now.instructions })
+      → Reaches (a64 abi) setting Goal now
+  unfolding Placed ahead run
+  line_reaches Goal [] now t placed ran goal =
+      let e : model_of now ≡ t = grind ran in
+      subst
+        (λ x.
+          Reaches (a64 abi) setting Goal
+            (record now { cpu = cpu_of x; instructions = now.instructions }))
+        (sym e) goal
+  line_reaches Goal (w ∷ ws) now t placed ran goal =
+      go (plain_word w (model_of now)) refl λ later p q g. line_reaches Goal ws later t p q g
+    where
+      go : (o : Outcome)
+          → plain_word w (model_of now) ≡ o
+          → ((later : State (a64 abi))
+              → Placed setting.image later.cpu.registers.pc ws
+              → run ws (model_of later) ≡ some t
+              → Reaches
+                  (a64 abi)
+                  setting Goal
+                  (record later { cpu = cpu_of t; instructions = ahead ws later.instructions })
+              → Reaches (a64 abi) setting Goal later)
+          → Reaches (a64 abi) setting Goal now
+      go (next u) e ih =
+          let k : (exec_word w (model_of now) ≡ next u)
+              × (u.mem ≡ (model_of now).mem)
+              × (u.pc ≡ (model_of now).pc + 4) =
+            word_keeps w (model_of now) u e in
+          let r : (u.may_read ≡ (model_of now).may_read)
+              × (u.may_write ≡ (model_of now).may_write) =
+            word_rights w (model_of now) u e in
+          by_instruction (w, placed.0, u, k.0)
+            λ cpu step.
+              let same : cpu ≡ cpu_of u = grind (step, k.0) in
+              let now' : State (a64 abi) = record now {
+                cpu = cpu_of u;
+                instructions = suc now.instructions;
+              } in
+              let back : model_of now' ≡ u = grind (r.0, r.1) in
+              rw same (ih now' (rw k.2 placed.1) (rw back (grind (ran, e))) goal)
+      go (trap i u) e ih = absurd (grind (ran, e))
+      go stuck e ih = absurd (grind (ran, e))
+      go (fault a u) e ih = absurd (grind (ran, e))
+
+  -- COROLLARY (the expression compiler of the first milestone, in upstream's terms). If the image's code holds
+  -- the compiled code of e at the program counter, then `now` reaches every goal that is reached from the
+  -- state in which X0 holds the value of e at the old X0, memory and the stack pointer are as they were, the
+  -- program counter is past the code, and one instruction was counted for each word.
+  pub expression_reaches : (Goal : State (a64 abi) → Type 0) (e : Expr) (now : State (a64 abi))
+      → height e ≤ 15
+      → Placed setting.image now.cpu.registers.pc (compile_top e)
+      → ((t : State.State)
+          → Compiled e (model_of now) t
+          → Reaches (a64 abi) setting Goal (record now {
+            cpu = cpu_of t;
+            instructions = ahead (compile_top e) now.instructions;
+          }))
+      → Reaches (a64 abi) setting Goal now
+  expression_reaches Goal e now h placed goal =
+      let r : (t : State.State) × (run (compile_top e) (model_of now) ≡ some t)
+          × Compiled e (model_of now) t =
+        compile_runs e (model_of now) h in
+      line_reaches Goal (compile_top e) now r.0 placed r.1 (goal r.0 r.2)
+
+-- the count of instructions after n more
+pub later : ℕ → ℕ → ℕ
+later zero m = m
+later (suc n) m = later n (suc m)
+
+pub later_is : (n m : ℕ) → later n m ≡ n + m
+unfolding later
+later_is zero m = omega
+later_is (suc n) m = omega (later_is n (suc m))
+
+-- Each of the first n states of the model's run from s fetches, from memory, the very word that the image's
+-- code holds at its program counter. (A64.Proc.Ranged proves it for runs that stay inside a range of code
+-- which the image holds and which may not be written; the runs of Up.Words and Up.Commands are such.)
+abbrev pub OnImage : Image → State.State → ℕ → Type 0
+OnImage image s n =
+    (k : ℕ) (u : State.State)
+    → k < n
+    → steps k s ≡ next u
+    → fetch image u.pc ≡ some (word_at u.mem u.pc)
+
+mod _ (abi : Abi) (setting : Setting) where
+  -- THEOREM. If the model, fetching from memory, takes n steps from the state of upstream's `now` to t, and on
+  -- the way it stays on the image's code (`OnImage`), then `now` reaches, in upstream's sense, every goal
+  -- reached from the state whose processor is t, n instructions later.
+  pub steps_reach :
+      (Goal : State (a64 abi) → Type 0) (n : ℕ) (now : State (a64 abi)) (t : State.State)
+      → OnImage setting.image (model_of abi setting now) n
+      → steps n (model_of abi setting now) ≡ next t
+      → Reaches
+          (a64 abi)
+          setting Goal
+          (record now { cpu = cpu_of t; instructions = later n now.instructions })
+      → Reaches (a64 abi) setting Goal now
+  unfolding later steps
+  steps_reach Goal zero now t on ran goal =
+      let e : model_of abi setting now ≡ t = grind ran in
+      subst
+        (λ x.
+          Reaches (a64 abi) setting Goal
+            (record now { cpu = cpu_of x; instructions = now.instructions }))
+        (sym e) goal
+  steps_reach Goal (suc n) now t on ran goal =
+      go (step (model_of abi setting now)) refl λ after o r g. steps_reach Goal n after t o r g
+    where
+      go : (o : Outcome)
+          → step (model_of abi setting now) ≡ o
+          → ((after : State (a64 abi))
+              → OnImage setting.image (model_of abi setting after) n
+              → steps n (model_of abi setting after) ≡ next t
+              → Reaches
+                  (a64 abi)
+                  setting Goal
+                  (record after { cpu = cpu_of t; instructions = later n after.instructions })
+              → Reaches (a64 abi) setting Goal after)
+          → Reaches (a64 abi) setting Goal now
+      go (next u) e ih =
+          let s : State.State = model_of abi setting now in
+          let w : ℕ = word_at s.mem s.pc in
+          let x : exec_word w s ≡ next u = unfold step in e in
+          let r : (u.may_read ≡ s.may_read) × (u.may_write ≡ s.may_write) = step_rights s u e in
+          by_instruction (w, on 0 s omega refl, u, x)
+            λ cpu taken.
+              let same : cpu ≡ cpu_of u = grind (taken, x) in
+              let now' : State (a64 abi) = record now {
+                cpu = cpu_of u;
+                instructions = suc now.instructions;
+              } in
+              let back : model_of abi setting now' ≡ u = grind (r.0, r.1) in
+              let on' : OnImage setting.image u n = λ k v h q. on (suc k) v omega (rw e q) in
+              rw same (ih now' (rw back on') (rw back (grind (ran, e))) goal)
+      go (trap i u) e ih = absurd (grind (ran, e))
+      go stuck e ih = absurd (grind (ran, e))
+      go (fault a u) e ih = absurd (grind (ran, e))

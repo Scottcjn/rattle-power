@@ -1,0 +1,18 @@
+// Copyright 2026 Elyan Labs
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Lab-written: a program with `std` that prints a line and then panics with a formatted message.
+#![dialect(Rust)]
+
+fn check(n: u32) -> u32 {
+    if n > 3 {
+        panic!("lab control: {} is over 3", n);
+    }
+    n
+}
+
+fn main() -> u8 {
+    println!("before the panic");
+    let n = check(7);
+    println!("not reached {}", n);
+    0
+}

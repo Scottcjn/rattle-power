@@ -1,0 +1,20 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- A64 as an instance of upstream's abstract `Processor` (RattleFunction.Processor, mounted unmodified), and
+-- runs of the model read as upstream's `Reaches` (RattleFunction.Simulation).
+pub mod Processor
+pub mod Reaches
+pub mod Kept
+pub mod Ranged
+pub mod Last
+pub mod Commands
+pub mod Backend
+pub mod Enter
+pub mod FromX86
+pub mod Aapcs
+pub mod Leaf
+pub mod Framed
+pub mod Function
+pub mod Call
+pub mod Convention

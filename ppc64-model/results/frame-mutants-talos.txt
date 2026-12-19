@@ -1,0 +1,22 @@
+unchanged code: check exit 0; 9 of 9 programs as expected
+mutant 1 (Store Eight 5 31 65512 ∷ Store Eight 4 31 65504): check exit 1; programs that differ: 2 of 3
+mutant 2 (Load Eight 0 31 (65536 - (32 + 8 * index))): check exit 1; programs that differ: 2 of 3
+mutant 3 (Addi 25 31 16 ∷ Load Eight 31 31 0): check exit 1; programs that differ: 2 of 3
+mutant 4 (      ∷ Store Eight 31 25 65520): check exit 1; programs that differ: 2 of 3
+mutant 5 (Store Eight 0 25 65528 ∷ Addi 25 25 65520 ∷ []): check exit 1; programs that differ: 2 of 3
+mutant 6 (      ∷ BranchCond 4 0 over false false): check exit 1; programs that differ: 3 of 3
+mutant 7 (calling depth = Addi 11 31 (65528 - depth)): check exit 1; programs that differ: 2 of 3
+mutant 8 (returning depth = Load Eight 4 31 (65536 - depth)): check exit 1; programs that differ: 2 of 3
+mutant 9 (      ∷ Addi 31 25 65520): check exit 1; programs that differ: 2 of 3
+mutant 10 (Load Eight 0 25 0 ∷ Addi 25 25 16 ∷ Mtspr 0 Lr): check exit 1; programs that differ: 2 of 3
+mutant 11 ((Store Eight 11 31 65528 ∷ Store Eight 3 31 65520 ∷ []))): check exit 1; programs that differ: 2 of 3
+same arg0: 256 bytes as AnTT says, exit status 0
+same arg1: 256 bytes as AnTT says, exit status 0
+same arg2: 256 bytes as AnTT says, exit status 0
+same arg3: 256 bytes as AnTT says, exit status 0
+same arg4: 256 bytes as AnTT says, exit status 0
+same arg5: 256 bytes as AnTT says, exit status 0
+same home80: 256 bytes as AnTT says, exit status 0
+same other: 256 bytes as AnTT says, exit status 0
+same overflow: 256 bytes as AnTT says, exit status 0
+9 of 9 programs as expected

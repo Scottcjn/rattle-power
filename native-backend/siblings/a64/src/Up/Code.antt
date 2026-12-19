@@ -1,0 +1,287 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The compiler from upstream's words and commands to A64 instruction words.
+--
+-- Registers: a word at depth d is computed into X(d+1), using X(d+1) .. X(d + height); X16 and X17 are
+-- temporaries inside one operation; X27 holds the address of the executable's first byte, X28 the thread
+-- pointer, X29 the frame pointer. A command computes its words from depth 0.
+-- The byte loops of copy, move_bytes, fill_bytes and spread use X1 .. X5; compare_bytes at depth d uses
+-- X(d+1) .. X(d+4).
+--
+-- Not compiled: long_quotient and long_remainder. For these the code is the single word 0, which is no
+-- instruction, and `Covered` below is empty.
+from A64.Compile use compile, enc_bin
+use A64.Expr
+from A64.Expr use const
+from A64.Theorem use len
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.assembler.specs.Instructions use Bits16, Bits32, Bits64, Bits8, Width
+from Rattle.assembler.specs.Machine use bit_count
+from RattleMini.Item use Item, Places
+from RattleMini.Words use
+    Binary, Command, Unary, Word, above, add, address_of, and, below, binary, branch, choose,
+    compare_bytes, copy, count_ones, divide, fill_bytes, is_below, is_equal, is_less, leading_zeros,
+    load, long_quotient, long_remainder, move_bytes, multiply, multiply_high, number, or, remainder,
+    shift_left, shift_right, shift_right_signed, sign_extend_from, skip, spread, store, store_long,
+    subtract, then, thread_pointer, trailing_zeros, unary, xor, zero_extend
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+
+-- UDIV 2, LSLV 8, LSRV 9, ASRV 10:  op Xrd, Xrn, Xrm
+unfoldable pub enc_two : ℕ → ℕ → ℕ → ℕ → ℕ
+enc_two opcode rd rn rm = 0x9ac00000 + rm * 0x10000 + opcode * 1024 + rn * 32 + rd
+
+-- RBIT 0, CLZ 4:  op Xrd, Xrn
+unfoldable pub enc_one : ℕ → ℕ → ℕ → ℕ
+enc_one opcode rd rn = 0xdac00000 + opcode * 1024 + rn * 32 + rd
+
+-- UMULH Xrd, Xrn, Xrm
+unfoldable pub enc_umulh : ℕ → ℕ → ℕ → ℕ
+enc_umulh rd rn rm = 0x9bc07c00 + rm * 0x10000 + rn * 32 + rd
+
+-- MSUB Xrd, Xrn, Xrm, Xra:  Xrd = Xra - Xrn * Xrm
+unfoldable pub enc_msub : ℕ → ℕ → ℕ → ℕ → ℕ
+enc_msub rd rn rm ra = 0x9b008000 + rm * 0x10000 + ra * 1024 + rn * 32 + rd
+
+-- UBFM and SBFM Xrd, Xrn, #immr, #imms
+unfoldable pub enc_ubfm : ℕ → ℕ → ℕ → ℕ → ℕ
+enc_ubfm rd rn immr imms = 0xd3400000 + immr * 0x10000 + imms * 1024 + rn * 32 + rd
+
+unfoldable pub enc_sbfm : ℕ → ℕ → ℕ → ℕ → ℕ
+enc_sbfm rd rn immr imms = 0x93400000 + immr * 0x10000 + imms * 1024 + rn * 32 + rd
+
+-- CMP Xrn, Xrm, which is SUBS XZR, Xrn, Xrm
+unfoldable pub enc_cmp : ℕ → ℕ → ℕ
+enc_cmp rn rm = 0xeb00001f + rm * 0x10000 + rn * 32
+
+-- CSINC Xrd, XZR, XZR, c: 0 if condition c holds, else 1. (CSET with the inverse condition.)
+unfoldable pub enc_cset : ℕ → ℕ → ℕ
+enc_cset rd c = 0x9a9f07e0 + c * 4096 + rd
+
+-- CBZ Xrt, forward by `over` instructions; B forward by `over` instructions
+unfoldable pub enc_cbz : ℕ → ℕ → ℕ
+enc_cbz rt over = 0xb4000000 + over * 32 + rt
+
+unfoldable pub enc_b : ℕ → ℕ
+enc_b over = 0x14000000 + over
+
+-- B backward by `back` instructions
+unfoldable pub enc_back : ℕ → ℕ
+enc_back back = 0x18000000 - back
+
+-- ADD Xrd, Xrn, #imm and SUB Xrd, Xrn, #imm
+unfoldable pub enc_addi : ℕ → ℕ → ℕ → ℕ
+enc_addi rd rn imm = 0x91000000 + imm * 1024 + rn * 32 + rd
+
+unfoldable pub enc_subi : ℕ → ℕ → ℕ → ℕ
+enc_subi rd rn imm = 0xd1000000 + imm * 1024 + rn * 32 + rd
+
+unfoldable pub log_size : Width → ℕ
+log_size Bits8 = 0
+log_size Bits16 = 1
+log_size Bits32 = 2
+log_size Bits64 = 3
+
+-- LDR and STR of the width, Xrt at [Xrn + index * size]
+unfoldable pub enc_load : Width → ℕ → ℕ → ℕ
+enc_load w rt rn = 0x39400000 + log_size w * 0x40000000 + rn * 32 + rt
+
+unfoldable pub enc_store : Width → ℕ → ℕ → ℕ → ℕ
+enc_store w rt rn index = 0x39000000 + log_size w * 0x40000000 + index * 1024 + rn * 32 + rt
+
+-- while Xr is not zero: body. The body must count Xr down.
+unfoldable pub loop : ℕ → List ℕ → List ℕ
+loop r body = enc_cbz r (len body + 2) ∷ (body ++ [ enc_back (len body + 1) ])
+
+-- one byte from [X2] to [X1]; both addresses up by one; X3 down by one
+unfoldable pub forward_body : List ℕ
+forward_body =
+    [ enc_load Bits8 16 2, enc_store Bits8 16 1 0, enc_addi 1 1 1, enc_addi 2 2 1, enc_subi 3 3 1 ]
+
+-- both addresses down by one; one byte from [X2] to [X1]; X3 down by one
+unfoldable pub backward_body : List ℕ
+backward_body =
+    [ enc_subi 1 1 1, enc_subi 2 2 1, enc_load Bits8 16 2, enc_store Bits8 16 1 0, enc_subi 3 3 1 ]
+
+-- the low byte of X2 to [X1]; the address up by one; X3 down by one
+unfoldable pub fill_body : List ℕ
+fill_body = [ enc_store Bits8 2 1 0, enc_addi 1 1 1, enc_subi 3 3 1 ]
+
+-- X16 += the low bit of Xr; Xr >>= 1; n times
+unfoldable pub ones_loop : ℕ → ℕ → List ℕ
+ones_loop zero r = []
+ones_loop (suc n) r =
+    enc_ubfm 17 r 0 0 ∷ enc_bin Expr.add 16 16 17 ∷ enc_ubfm r r 1 63 ∷ ones_loop n r
+
+-- the operand and the result are in Xr
+unfoldable pub unary_code : Unary → ℕ → List ℕ
+unary_code (zero_extend w) r = [ enc_ubfm r r 0 (bit_count w - 1) ]
+unary_code (sign_extend_from w) r = [ enc_sbfm r r 0 (bit_count w - 1) ]
+unary_code leading_zeros r = [ enc_one 4 r r ]
+unary_code trailing_zeros r = [ enc_one 0 r r, enc_one 4 r r ]
+unary_code count_ones r = enc_bin Expr.sub 16 r r ∷ (ones_loop 64 r ++ [ enc_ubfm r 16 0 63 ])
+
+-- the operands are in Xr and X(r+1), the result in Xr
+unfoldable pub binary_code : Binary → ℕ → List ℕ
+binary_code add r = [ enc_bin Expr.add r r (suc r) ]
+binary_code subtract r = [ enc_bin Expr.sub r r (suc r) ]
+binary_code multiply r = [ enc_bin Expr.mul r r (suc r) ]
+binary_code multiply_high r = [ enc_umulh r r (suc r) ]
+binary_code divide r = [ enc_two 2 r r (suc r) ]
+binary_code remainder r = [ enc_two 2 16 r (suc r), enc_msub r 16 (suc r) r ]
+binary_code and r = [ enc_bin Expr.and r r (suc r) ]
+binary_code or r = [ enc_bin Expr.or r r (suc r) ]
+binary_code xor r = [ enc_bin Expr.xor r r (suc r) ]
+binary_code shift_left r = [ enc_two 8 r r (suc r) ]
+binary_code shift_right r = [ enc_two 9 r r (suc r) ]
+binary_code shift_right_signed r = [ enc_two 10 r r (suc r) ]
+binary_code is_equal r = [ enc_cmp r (suc r), enc_cset r 1 ]
+binary_code is_below r = [ enc_cmp r (suc r), enc_cset r 2 ]
+binary_code is_less r = [ enc_cmp r (suc r), enc_cset r 10 ]
+
+-- test in Xr; if it is zero, jump over `first` and the jump that ends it, to `second`
+unfoldable pub fork : ℕ → (first second : List ℕ) → List ℕ
+fork r first second = enc_cbz r (len first + 2) ∷ (first ++ (enc_b (len second + 1) ∷ second))
+
+-- The comparison of two runs of bytes, with the addresses in Xp and X(p+1) and the count in X(p+2).
+-- One round: if X16 is still zero, the difference of the two bytes into X16.
+unfoldable pub compare_step : ℕ → List ℕ
+compare_step p = [ enc_load Bits8 (suc (suc (suc p))) p, enc_load Bits8 17 (suc p),
+    enc_bin Expr.sub 16 (suc (suc (suc p))) 17 ]
+
+unfoldable pub compare_body : ℕ → List ℕ
+compare_body p =
+    fork 16 [] (compare_step p)
+    ++ [ enc_addi p p 1, enc_addi (suc p) (suc p) 1, enc_subi (suc (suc p)) (suc (suc p)) 1 ]
+
+-- from the difference t in X16: Xp = (1 if t is not 0) - 2 * (the top bit of t)
+unfoldable pub compare_post : ℕ → List ℕ
+compare_post p =
+    [ enc_addi p 16 0 ]
+    ++ ([ enc_addi (suc p) p 0 ]
+        ++ (compile (const 63) (suc p)
+            ++ (binary_code shift_right (suc p)
+                ++ ([ enc_addi (suc (suc p)) p 0 ]
+                    ++ ([ enc_bin Expr.add p (suc p) (suc p) ]
+                        ++ (binary_code is_below (suc p) ++ [ enc_bin Expr.sub p (suc p) p ]))))))
+
+unfoldable pub compare_tail : ℕ → List ℕ
+compare_tail p =
+    [ enc_bin Expr.sub 16 (suc (suc p)) (suc (suc p)) ]
+    ++ (loop (suc (suc p)) (compare_body p) ++ compare_post p)
+
+-- both addresses to the ends, then the bytes highest first
+unfoldable pub backward_part : List ℕ
+backward_part = enc_bin Expr.add 1 1 3 ∷ (enc_bin Expr.add 2 2 3 ∷ loop 3 backward_body)
+
+-- X3 bytes from [X2] to [X1], which may overlap: highest first if the source is below the target
+unfoldable pub move_tail : List ℕ
+move_tail =
+    [ enc_addi 4 2 0 ]
+    ++ ([ enc_addi 5 1 0 ]
+        ++ (binary_code is_below 4 ++ fork 4 backward_part (loop 3 forward_body)))
+
+unfoldable pub word_code : Places → Word → ℕ → List ℕ
+word_code places (number n) d = compile (const n) d
+word_code places (below offset) d =
+    compile (const offset) d ++ [ enc_bin Expr.sub (suc d) 29 (suc d) ]
+word_code places (above offset) d =
+    compile (const offset) d ++ [ enc_bin Expr.add (suc d) 29 (suc d) ]
+word_code places (address_of item) d = elim (places item) [
+  | some offset ↦ compile (const offset) d ++ [ enc_bin Expr.add (suc d) 27 (suc d) ]
+  | none ↦ compile (const 0) d
+]
+word_code places thread_pointer d = compile (const 0) d ++ [ enc_bin Expr.add (suc d) 28 (suc d) ]
+word_code places (load w address) d = word_code places address d ++ [ enc_load w (suc d) (suc d) ]
+word_code places (unary op a) d = word_code places a d ++ unary_code op (suc d)
+word_code places (binary op a b) d =
+    word_code places a d ++ (word_code places b (suc d) ++ binary_code op (suc d))
+word_code places (choose test a b) d =
+    word_code places test d ++ fork (suc d) (word_code places a d) (word_code places b d)
+word_code places (long_quotient half a b c e) d = [ 0 ]
+word_code places (long_remainder half a b c e) d = [ 0 ]
+word_code places (compare_bytes left right count) d =
+    word_code places left d
+    ++ (word_code places right (suc d)
+        ++ (word_code places count (suc (suc d)) ++ compare_tail (suc d)))
+
+unfoldable pub command_code : Places → Command → List ℕ
+command_code places skip = []
+command_code places (then first rest) = command_code places first ++ command_code places rest
+command_code places (branch test a b) =
+    word_code places test 0 ++ fork 1 (command_code places a) (command_code places b)
+command_code places (store w to a) =
+    word_code places to 0 ++ (word_code places a 1 ++ [ enc_store w 2 1 0 ])
+command_code places (store_long to a b) =
+    word_code places to 0
+    ++ (word_code places a 1
+        ++ (word_code places b 2 ++ [ enc_store Bits64 2 1 0, enc_store Bits64 3 1 1 ]))
+command_code places (copy size to from) =
+    word_code places to 0
+    ++ (word_code places from 1 ++ (word_code places (number size) 2 ++ loop 3 forward_body))
+command_code places (move_bytes to from count) =
+    word_code places to 0 ++ (word_code places from 1 ++ (word_code places count 2 ++ move_tail))
+command_code places (fill_bytes to byte count) =
+    word_code places to 0
+    ++ (word_code places byte 1 ++ (word_code places count 2 ++ loop 3 fill_body))
+command_code places (spread to size count) =
+    word_code places (binary add to (number size)) 0
+    ++ (word_code places to 1
+        ++ (word_code places (number (size * (count - 1))) 2 ++ loop 3 forward_body))
+
+-- scratch registers the code of a word needs
+unfoldable pub height : Word → ℕ
+height (number n) = 1
+height (below offset) = 1
+height (above offset) = 1
+height (address_of item) = 1
+height thread_pointer = 1
+height (load w address) = height address
+height (unary op a) = height a
+height (binary op a b) = max (height a) (suc (height b))
+height (choose test a b) = max (height test) (max (height a) (height b))
+height (long_quotient half a b c e) = 0
+height (long_remainder half a b c e) = 0
+height (compare_bytes left right count) =
+    max 4 (max (height left) (max (suc (height right)) (suc (suc (height count)))))
+
+-- The words this compiler covers, needing at most `room` scratch registers.
+unfoldable pub Covered : Word → Type 0
+Covered (number n) = Unit {0}
+Covered (below offset) = Unit {0}
+Covered (above offset) = Unit {0}
+Covered (address_of item) = Unit {0}
+Covered thread_pointer = Unit {0}
+Covered (load w address) = Covered address
+Covered (unary op a) = Covered a
+Covered (binary op a b) = Covered a × Covered b
+Covered (choose test a b) = Covered test × Covered a × Covered b
+Covered (long_quotient half a b c e) = ⊥
+Covered (long_remainder half a b c e) = ⊥
+Covered (compare_bytes left right count) = Covered left × Covered right × Covered count
+
+-- The commands this compiler covers: their words are covered and fit the scratch registers X1 .. X15.
+unfoldable pub Compiles : Command → Type 0
+Compiles skip = Unit {0}
+Compiles (then first rest) = Compiles first × Compiles rest
+Compiles (branch test a b) = Covered test × (height test ≤ 15) × Compiles a × Compiles b
+Compiles (store w to a) = Covered to × Covered a × (height to ≤ 15) × (height a ≤ 14)
+Compiles (store_long to a b) =
+    Covered to × Covered a × Covered b × (height to ≤ 15) × (height a ≤ 14) × (height b ≤ 13)
+Compiles (copy size to from) = Covered to × Covered from × (height to ≤ 15) × (height from ≤ 14)
+Compiles (move_bytes to from count) =
+    Covered to
+    × Covered from
+    × Covered count
+    × (height to ≤ 15)
+    × (height from ≤ 14)
+    × (height count ≤ 13)
+Compiles (fill_bytes to byte count) =
+    Covered to
+    × Covered byte
+    × Covered count
+    × (height to ≤ 15)
+    × (height byte ≤ 14)
+    × (height count ≤ 13)
+Compiles (spread to size count) = Covered to × (height to ≤ 14)

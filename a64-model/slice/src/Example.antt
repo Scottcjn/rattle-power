@@ -1,0 +1,414 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- NON-VACUITY. A closed example of the function theorem: a MIR function, a program that holds it, places, a linked
+-- text with the function's A64 code, an image and a seat, all given outright; and upstream's `Implements` for the
+-- function there, with no hypothesis left (`example_implements`).
+--
+-- The function is what `fn f(a: u64, b: u64) -> u64 { a.wrapping_add(b) ^ a }` is in MIR, written here by hand in
+-- upstream's syntax: the sum goes to one variable, its exclusive or with `a` to another, which is returned. Nothing
+-- that is compiled is written by hand: the plan is upstream's `plan_for`, the received arguments upstream's `receive_all`,
+-- the statements' commands upstream's `simple`, the returned word's place upstream's `as_word`, and the code `compiled_a64`.
+--
+-- The text holds only this function. Nothing is said about the bytes at the overflow routine's place: the theorem
+-- needs its address alone, since reaching it is the end of the simulation (`aborts`).
+from A64.Proc.Processor use join
+from A64.Up.Code use Compiles
+from A64Slice.Function use
+    Fits, IsBuilt, TextHolds, code_of, compiled_a64, fits_compiled, function_code_a64,
+    implements_function_a64
+from A64Slice.Steps use AreSimple, body_of, steps_code
+from A64Slice.Target use ImplementsOn
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Follows use HasCode
+from Rattle.assembler.specs.Loaded use Linked, Text
+from Rattle.object.types use symbol-Runtime as Runtime
+from RattleDenotation.Context use Context
+from RattleDenotation.Program use Program, no_foreign_code
+from RattleFunction.Function use CallSite, routine_of
+from RattleFunction.Processor use Image, Routine, Setting
+from RattleInstances.Program use no_instances
+from RattleLanguage.Bytes use Range, in_range, range
+from RattleLanguage.Options use bind
+from RattleLanguage.Proofs.Options use bind_found
+from RattleLanguage.Syntax use
+    Function, FunctionId, Statement, add, assign, binary, bit_xor, copy, int, return, skip, u64,
+    wrapping, ◌⨾◌
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete, Declarations, scalar
+from RattleLanguage.Value use Callee
+from RattleMini.Control use plan_for
+from RattleMini.Frames use Plan
+from RattleMini.Item use Item, Places, function_item, routine_item
+from RattleMini.Simple use simple
+from RattleMini.Statements.Calls use Passed, a_number, as_word, receive_all
+use RattleMini.Words
+from RattleMini.Words use Command
+from RattleMiniProof.Host use item_for
+from RattleNeutral.Seat use Seat
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some, some-injective
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- ---- The program
+
+abbrev pub example_id : FunctionId
+example_id = 7
+
+abbrev pub example_sum : Statement
+example_sum = assign 2 (binary (add wrapping) (int u64) (copy 0) (copy 1))
+
+abbrev pub example_mix : Statement
+example_mix = assign 3 (binary bit_xor (int u64) (copy 2) (copy 0))
+
+abbrev pub example_f : Function
+example_f = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [ int u64, int u64 ];
+  result = int u64;
+  variables = [ int u64, int u64 ];
+  body = example_sum ⨾ example_mix ⨾ return (copy 3) ⨾ skip;
+}
+
+abbrev pub example_declarations : Declarations
+example_declarations = record {
+  target = x86_64;
+  limits = record { max_type_depth = 64 };
+  types = λ _. none;
+  impls = λ _. none;
+  any_trait = 0;
+  thread_locals = λ _. none;
+}
+
+abbrev pub example_functions : FunctionId → Option Function
+example_functions id = cond (eqb id example_id) (some example_f) none
+
+abbrev pub example_program : Program
+example_program = record {
+  declarations = example_declarations;
+  functions = example_functions;
+  statics = [];
+  system_calls = λ _. none;
+  foreign = no_foreign_code;
+}
+
+-- ---- Where things are
+
+-- the function 4096 bytes into the executable, and the overflow routine 8192 bytes into it
+abbrev pub example_start : ℕ
+example_start = 4096
+
+abbrev pub example_target : ℕ
+example_target = 8192
+
+abbrev pub function_place : FunctionId → List Concrete → Option ℕ
+function_place id [] = cond (eqb id example_id) (some example_start) none
+function_place id (_ ∷ _) = none
+
+abbrev pub example_places : Places
+example_places (function_item callee) = function_place callee.id callee.generic_args
+example_places (routine_item Runtime.Overflow) = some example_target
+example_places _ = none
+
+-- ---- Compiled
+
+abbrev pub example_context : Context
+example_context = record { declarations = example_declarations; environment = [] }
+
+-- what upstream's compiler functions and this backend's compute by
+pub unfolding Compiling = (AreSimple, steps_code, body_of, RattleMini.Arithmetic.Terms.differ,
+    A64.Up.Code.enc_store, A64.Frame.Result.result_code, A64.Frame.Result.IsNear,
+    A64.Frame.Result.numbering, A64.Theorem.len, A64.Proc.Framed.framed_code,
+    A64.Up.Code.command_code, A64.Up.Code.word_code, Compiles, A64.Up.Code.Covered,
+    A64.Up.Code.height, RattleMini.Objects.load_integer, RattleMini.Objects.store_integer,
+    RattleMini.Objects.get, RattleMini.Objects.set, RattleMini.Objects.size,
+    RattleMini.Layouts.level, RattleMini.Layouts.extent, RattleMini.Settled.settled,
+    RattleMini.Operands.local, RattleMini.Operands.read, RattleMini.Simple.evaluate,
+    RattleMini.Simple.simple, RattleMini.Arithmetic.Terms.is_zero, RattleMini.Arithmetic.Terms.plus,
+    RattleMini.Arithmetic.Terms.sum, RattleMini.Statements.Scalars.computed,
+    RattleMini.Control.in_groups, RattleMini.Control.in_group, RattleMini.Control.homes_from,
+    RattleMini.Control.plan_with, RattleMini.Control.plan_for, RattleMini.Statements.Calls.word_in,
+    RattleMini.Statements.Calls.receive, RattleMini.Statements.Calls.receive_all,
+    RattleMini.Statements.Calls.as_word, A64.Compile.compile, A64.Up.Code.loop,
+    A64.Up.Code.forward_body, A64.Up.Code.binary_code)
+
+-- and the instruction words
+pub unfolding Encoding = (A64.Up.Code.enc_subi, A64.Up.Code.enc_cmp, A64.Up.Code.enc_cset,
+    A64.Up.Code.enc_cbz, A64.Up.Code.enc_store, A64.Up.Code.log_size, A64.Up.Code.enc_addi,
+    A64.Up.Calls.enc_adr_back, A64.Up.Code.enc_load, A64.Compile.enc_movz, A64.Compile.enc_movk,
+    A64.Compile.enc_bin, A64.Up.Code.enc_back, A64.Frame.Rest.enc_br, A64.Frame.Open.opening,
+    A64.Frame.Rest.spills, A64.Frame.Whole.returning, A64.Frame.Rest.leaving, function_code_a64)
+
+unfoldable pub or_else : {A : Type 0} → A → Option A → A
+or_else a none = a
+or_else _ (some a) = a
+
+-- upstream's plan
+pub example_plan : Plan
+unfolding or_else
+example_plan =
+    or_else (record { home = λ _. none; homes_end = 0; limit = 0; size = 0 })
+      (plan_for example_context example_f)
+
+-- upstream's command that receives the arguments
+pub example_receiving : Command
+unfolding or_else
+example_receiving = or_else Words.skip (receive_all example_plan 2)
+
+-- upstream's command for a statement
+pub example_doing : Statement → Command
+unfolding or_else
+example_doing statement =
+    or_else Words.skip (simple example_context example_plan example_places statement)
+
+-- upstream's place for the returned word
+pub example_passed : Passed
+unfolding or_else
+example_passed = or_else (a_number 0) (as_word example_context example_plan (copy 3))
+
+pub example_callee : Callee
+example_callee = record { id = example_id; generic_args = [] }
+
+pub example_fits :
+    Fits example_places example_declarations example_f
+      (record { id = example_id; generic_args = [] })
+      example_start
+unfolding example_plan example_receiving example_doing example_passed or_else Compiling
+example_fits = record {
+  context = example_context;
+  has_context = refl;
+  has_values = refl;
+  result = scalar (int u64);
+  has_result = refl;
+  is_a_word = refl;
+  bytes = 8;
+  has_size = refl;
+  plan = example_plan;
+  has_plan = refl;
+  steps = [ (example_sum, example_doing example_sum), (example_mix, example_doing example_mix) ];
+  source = copy 3;
+  is_body = refl;
+  are_simple = (refl, refl, (tt, (tt, tt), omega, omega), omega, (refl, refl,
+      (tt, (tt, tt), omega, omega), omega, tt));
+  receiving = example_receiving;
+  receives = refl;
+  passed = example_passed;
+  is_code = refl;
+  target = example_target;
+  has_overflow = refl;
+  is_near = omega;
+  is_small = omega;
+  quads = 1024;
+  starts = refl;
+  few_quads = omega;
+  over = 1021;
+  lands = refl;
+  is_close = omega;
+  short_receiving = omega;
+  short_body = omega;
+}
+
+-- the instruction words, as `antt nf` prints them
+pub example_code : List ℕ
+example_code = code_of example_fits
+
+-- that is what `compiled_a64` gives for the function at its place
+pub example_compiled :
+    compiled_a64 example_places example_context example_plan example_f example_start
+    ≡ some example_code
+unfolding example_code example_fits
+example_compiled = fits_compiled example_fits
+
+-- ---- The linked file, the image and the seat
+
+abbrev pub example_base : ℕ
+example_base = 4194304
+
+abbrev pub example_range : Range
+example_range = range (example_base + example_start) (4 * length example_code)
+
+-- byte i of a word, counted from the low one
+abbrev pub byte_of : ℕ → (i : ℕ) → ℕ
+byte_of w i = w / 256 ^ i % 256
+
+-- the code's bytes from the function's address on, and nothing elsewhere
+pub example_text : Text
+example_text address =
+    cond (in_range example_range address)
+      (bind (get_elem? example_code ((address - (example_base + example_start)) / 4))
+        λ w. some (byte_of w ((address - (example_base + example_start)) % 4)))
+      none
+
+pub example_linked : Linked
+example_linked = record {
+  text = example_text;
+  address = λ _. example_base;
+  start = example_base;
+  end = example_base + 65536;
+  has_symbol = λ _. omega;
+  in_user_space = omega;
+}
+
+abbrev pub example_entry : Routine → Option ℕ
+example_entry routine =
+    bind (item_for routine)
+      λ item. bind (example_places item) λ offset. some (example_base + offset)
+
+abbrev pub example_image : Image
+example_image = record {
+  bytes = example_text;
+  code = example_range;
+  entry = example_entry;
+  static_address = λ _. 0;
+  thread_local_offset = λ _ _ _. none;
+  cache_words = range 0 0;
+  table_space = range 0 0;
+  instance = no_instances;
+}
+
+abbrev pub example_setting : Setting
+example_setting = record {
+  program = example_program;
+  image = example_image;
+  stack = range 1073741824 8388608;
+  thread_pointer = 1090519040;
+}
+
+example_has_code : HasCode example_image example_linked
+unfolding example_linked example_text
+example_has_code address n found = go (in_range example_range address) refl found
+  where
+    go : (inside : Bool)
+        → in_range example_range address ≡ inside
+        → cond inside
+            (bind
+              (get_elem? example_code ((address - (example_base + example_start)) / 4))
+              λ w. some (byte_of w ((address - (example_base + example_start)) % 4)))
+            none
+          ≡ some n
+        → (example_text address ≡ some n) × (in_range example_range address ≡ true)
+    go true is e = (rw is e, is)
+    go false is e = absurd (grind e)
+
+places_fit :
+    (item : Item) (offset : ℕ) → example_places item ≡ some offset → offset ≤ example_target
+places_fit (function_item callee) offset found = go callee.id callee.generic_args found
+  where
+    go : (id : FunctionId) (all : List Concrete)
+        → function_place id all ≡ some offset
+        → offset ≤ example_target
+    go id [] e = grind e
+    go id (_ ∷ _) e = absurd (grind e)
+places_fit (routine_item Runtime.Overflow) offset found = omega (some-injective _ _ found)
+places_fit _ offset found = absurd (grind found)
+
+pub example_seat : Seat example_linked
+unfolding example_linked
+example_seat = record {
+  places = example_places;
+  setting = example_setting;
+  has_code = example_has_code;
+  is_for_x86 = refl;
+  is_not_null = omega;
+  places_fit = λ item offset found. omega (places_fit item offset found);
+  has_no_instances = λ _. refl;
+  entry = λ routine item address is_item is_at. rw (is_item, is_at.1, is_at.2) refl;
+  static_address = λ id address is_at. absurd (grind is_at.1);
+  local_offset = λ id address it is_at _. absurd (grind is_at.1);
+  has_tables = record {
+    descriptor = λ _ _ is_at. absurd (grind is_at.1);
+    method = λ _ _ _ _ _ is_at _. absurd (grind is_at.1);
+    part = λ _ _ _ _ is_at _. absurd (grind is_at.1);
+    has_all = λ _ _ _ _ is_at _. absurd (grind is_at.1);
+    layout = λ _ _ _ is_at _. absurd (grind is_at.1);
+    differ = λ _ _ _ is_at _. absurd (grind is_at.1);
+  };
+}
+
+-- ---- The theorem, with no hypothesis
+
+holds_at : Text → (address : ℕ) → List ℕ → Bool
+holds_at text address [] = true
+holds_at text address (w ∷ ws) =
+    elim (join (text address) (text (address + 1)) (text (address + 2)) (text (address + 3))) [
+      | some v ↦ eqb v w && holds_at text (address + 4) ws
+      | none ↦ false
+    ]
+
+first_holds : (found : Option ℕ) (w : ℕ) (rest : Bool)
+    → elim found [ some v ↦ eqb v w && rest | none ↦ false ] ≡ true
+    → (found ≡ some w) × (rest ≡ true)
+first_holds (some v) w rest e = grind e
+first_holds none w rest e = absurd (grind e)
+
+holds_found : (text : Text) (address : ℕ) (ws : List ℕ)
+    → holds_at text address ws ≡ true
+    → TextHolds text address ws
+unfolding TextHolds holds_at
+holds_found text address [] e = tt
+holds_found text address (w ∷ ws) e =
+    let (is, rest) =
+      first_holds
+        (join (text address) (text (address + 1)) (text (address + 2)) (text (address + 3))) w _
+        e in
+    (is, holds_found text (address + 4) ws rest)
+
+-- the text holds the code: computed, byte by byte
+example_computed : holds_at example_text (example_base + example_start) example_code ≡ true
+unfolding holds_at example_text example_code example_fits example_plan example_receiving
+    example_doing example_passed or_else Compiling Encoding
+example_computed = refl
+
+example_holds : TextHolds example_text (example_base + example_start) example_code
+example_holds =
+    holds_found example_text (example_base + example_start) example_code example_computed
+
+was_entered : (site : CallSite) (address : ℕ)
+    → site.callee.id ≡ example_id
+    → example_entry (routine_of site) ≡ some address
+    → (offset : ℕ) × (site.way ≡ 1) × (example_places (function_item site.callee) ≡ some offset)
+was_entered site address _ found = by_way site.way found
+  where
+    by_way : (way : ℕ)
+        → example_entry (RattleFunction.Processor.function site.callee site.result_type way)
+          ≡ some address
+        → (offset : ℕ) × (way ≡ 1) × (example_places (function_item site.callee) ≡ some offset)
+    by_way (suc zero) e =
+        let (offset, placed, _) = bind_found (example_places (function_item site.callee)) _ e in
+        (offset, refl, placed)
+    by_way zero e = absurd (grind e)
+    by_way (suc (suc _)) e = absurd (grind e)
+
+is_built : (callee : Callee) (offset : ℕ)
+    → callee.id ≡ example_id
+    → example_places (function_item callee) ≡ some offset
+    → IsBuilt example_seat callee offset
+unfolding example_seat example_linked example_code
+is_built callee offset named placed = go callee.id callee.generic_args named placed
+  where
+    go : (id : FunctionId) (all : List Concrete)
+        → id ≡ example_id
+        → function_place id all ≡ some offset
+        → IsBuilt example_seat (record { id = id; generic_args = all }) offset
+    go id [] same e =
+        let at : example_start ≡ offset = grind (same, e) in
+        subst (λ o. IsBuilt example_seat (record { id = id; generic_args = [] }) o) at
+          (subst (λ i. IsBuilt example_seat (record { id = i; generic_args = [] }) example_start)
+            (sym same)
+            (record {
+              f = example_f;
+              has_function = refl;
+              fits = example_fits;
+              has_text = example_holds;
+            }))
+    go id (_ ∷ _) same e = absurd (grind e)
+
+-- THEOREM. On the A64 chip, the example's image implements the example's function: upstream's own `Implements`,
+-- for a closed seat, image and program.
+pub example_implements : ImplementsOn example_seat example_id
+unfolding example_seat example_linked
+example_implements = implements_function_a64 example_seat example_id refl was_entered is_built

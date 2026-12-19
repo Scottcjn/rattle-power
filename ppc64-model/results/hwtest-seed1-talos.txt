@@ -1,0 +1,3 @@
+machine: ppc64le; cpu		: POWER9 (raw), altivec supported; revision	: 2.3 (pvr 004e 1203)
+runs: 1600; machine output and exit status equal AnTT's eval: 1600; differ: 0
+AnTT eval against the separate Python evaluator: 0 differ of 1600

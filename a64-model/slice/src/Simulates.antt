@@ -1,0 +1,201 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- THEOREM `implements_a64`: upstream's `Implements` (the statement `ImplementsOn` of A64Slice.Target) for a
+-- function whose body is any number of simple statements and then the return of one word (in the
+-- frame, or a constant), on the A64 chip, from one thing that is not proved here:
+--
+-- `Laid`, at every entry of the function: what the image and the program are, namely the plan (upstream's
+--      `Planned`), the body's shape, and where the A64 opening, spills, received arguments, statements and
+--      return stand in the image. `laid_a64` (A64Slice.Function) proves it for an image that holds the code
+--      `function_code_a64` gives; A64Slice.Example has a closed one.
+--
+-- The simulation is upstream's `stub_simulates` shape (bootstrap/proof/src/Functions.antt): the invariant
+-- is `start ≡ now`, kept by one run from the entry to the exit, with no call on the way:
+-- `prologue_runs_a64`, then `body_runs_a64`.
+use A64.Frame.Open as Open
+use A64.Frame.Rest as Rest
+from A64.Frame.Result use IsNear, result_code
+from A64.Proc.Backend use IsPlaced
+from A64.Proc.Framed use framed_code
+from A64.Proc.Reaches use Placed
+from A64.Theorem use len
+from A64Slice.Prologue use prologue_runs_a64
+from A64Slice.Seat use Call, host_of
+from A64Slice.Steps use AreSimple, Steps, body_of, steps_code
+from A64Slice.Target use ImplementsOn
+from A64Slice.Walk use body_runs_a64
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Running use Goal, the_processor
+from Rattle.object.types use symbol-Runtime as Runtime
+from RattleDenotation.Context use concrete
+from RattleDenotation.Denotation use or_fault, returned_value, run_body
+from RattleDenotation.Operations use call
+from RattleFunction.Function use BothMoved, CallSite, CallsThen, IsExit, IsOwnEntry, Simulation
+from RattleFunction.Operations use resumed
+from RattleFunction.Processor use program_in
+from RattleFunction.Simulation use Reaches, State
+from RattleInstances.Program use or_instance
+from RattleLanguage.Syntax use Body, FunctionId, Operand, local_types
+from RattleLanguage.Types use Concrete
+from RattleMini.Item use routine_item
+from RattleMini.Statements.Calls use Passed, as_word, is_word, receive_all
+from RattleMini.Words use Command
+from RattleMiniProof.Control.Entering use Planned, activation_of
+from RattleMiniProof.Host use runner_of
+from RattleMiniProof.Invariant use At
+from RattleNeutral.Seat use Seat
+from RattleTrees.Tree use ◌>>=◌
+from native.List use get_elem?, length
+from std.Bool use true
+from std.List use ◌++◌
+from std.Logic use inl, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, subst⁻¹, ◌∙◌, ◌≡◌
+
+mod _ {linked : Linked} {seat : Seat linked} (site : CallSite)
+    (start : State (the_processor (runner_of (host_of seat))))
+    (own : IsOwnEntry (the_processor (runner_of (host_of seat))) seat.setting site start) where
+  abbrev pc : ℕ
+  pc = start.cpu.registers.pc
+
+  -- What the image and the program are at this entry.
+  pub record Laid : Type 0 where
+    pub offset : ℕ
+    pub is_at : pc ≡ linked.start + offset
+    pub planned : Planned (host_of seat) site start own
+    -- the body: statements that are each one command, then the return of one word
+    pub steps : Steps
+    pub source : Operand
+    pub is_body : planned.f.body ≡ body_of steps source
+    pub are_simple : AreSimple planned.context planned.plan seat.places steps
+    pub passed : Passed
+    pub is_a_word : (result : Concrete)
+        → concrete planned.context planned.f.result ≡ some result
+        → is_word result ≡ true
+    pub is_code : as_word planned.context planned.plan source ≡ some passed
+    pub is_near : IsNear passed
+    -- the prologue, as `prologue_runs_a64` wants it
+    pub receiving : Command
+    pub quads : ℕ
+    pub over : ℕ
+    pub target : ℕ
+    pub receives : receive_all planned.plan (length planned.f.parameters) ≡ some receiving
+    pub at_opening : Placed seat.setting.image pc (Open.opening planned.plan.size quads over)
+    pub at_spills : Placed seat.setting.image (pc + 48) Rest.spills
+    pub at_receiving : IsPlaced seat.setting.image (framed_code seat.places receiving) (pc + 76)
+    pub is_aligned : pc % 4 ≡ 0
+    pub is_small : planned.plan.size + 8 < 4096
+    pub is_back : pc - 4 * quads ≡ linked.start
+    pub few_quads : quads + 8 ≤ 2 ^ 18
+    pub is_close : over < 2 ^ 18
+    pub is_inside : 4 * quads ≤ pc
+    pub ends_low : pc + 4 * over + 76 < 2 ^ 64
+    pub has_overflow : seat.places (routine_item Runtime.Overflow) ≡ some target
+    pub lands : pc + 12 + 4 * over ≡ linked.start + target
+    -- the body's code and the return's
+    pub at_body :
+        Placed seat.setting.image
+          (pc + 76 + 4 * len (framed_code seat.places receiving))
+          (steps_code seat.places steps ++ (result_code passed ++ Rest.leaving))
+    pub body_ends :
+        pc
+          + 76
+          + 4 * len (framed_code seat.places receiving)
+          + 4 * len (steps_code seat.places steps)
+        < 2 ^ 64
+
+  abbrev Exits : Type 1
+  Exits =
+      Simulation (the_processor (runner_of (host_of seat))) seat.setting start
+        (IsExit (the_processor (runner_of (host_of seat))) seat.setting site start)
+
+  pub own_simulates_a64 : Laid → Exits
+  own_simulates_a64 laid = record {
+    Invariant = λ now. start ≡ now;
+    at_start = refl;
+    is_kept = λ now same.
+        let Goal_at = λ (it next : State (the_processor (runner_of (host_of seat)))).
+          IsExit (the_processor (runner_of (host_of seat))) seat.setting site start next
+          ⊎ (BothMoved (the_processor (runner_of (host_of seat))) seat.setting it next
+              × ((start ≡ next)
+                  ⊎ CallsThen (the_processor (runner_of (host_of seat))) seat.setting
+                      (λ any. start ≡ any) next)) in
+        let goal : Goal (runner_of (host_of seat)) = record {
+          Holds = Goal_at start;
+          steps = start.steps;
+          instructions = start.instructions;
+        } in
+        let planned = laid.planned in
+        subst
+          (λ it. Reaches (the_processor (runner_of (host_of seat))) seat.setting (Goal_at it) it)
+          same
+          (prologue_runs_a64 {seat = seat} site start own goal (omega only) laid.offset laid.is_at
+            planned laid.receiving laid.quads laid.over laid.target laid.receives laid.at_opening
+            laid.at_spills laid.at_receiving laid.is_aligned laid.is_small laid.is_back
+            laid.few_quads laid.is_close laid.is_inside laid.ends_low laid.has_overflow laid.lands
+            λ entered h s ready.
+              let call : Call seat = record {
+                f = planned.f;
+                context = planned.context;
+                plan = planned.plan;
+                site = site;
+                start = start;
+                is_entry = own;
+                is_valid = entered.is_valid;
+                by_words = planned.by_words;
+                has_function = planned.has_function;
+                has_context = planned.has_context;
+                same_declarations = planned.same_declarations;
+                has_started = planned.has_started;
+                has_result = entered.has_result;
+                is_planned = planned.is_planned;
+                has_room = entered.has_room;
+              } in
+              subst⁻¹
+                (λ (body : Body).
+                  At (activation_of (host_of seat) site start own planned entered) goal start.frames
+                    (run_body planned.context (local_types planned.f) body
+                        (get_elem? site.arguments)
+                      >>= λ flow. or_fault (returned_value planned.context planned.f.result flow))
+                    h (pc + 76 + 4 * len (framed_code seat.places laid.receiving)) s)
+                laid.is_body
+                (body_runs_a64 {call = call} laid.steps laid.source laid.passed goal
+                  (get_elem? site.arguments) h _ s
+                  (record {
+                    are_simple = laid.are_simple;
+                    is_a_word = laid.is_a_word site.result_type entered.has_result;
+                    is_code = laid.is_code;
+                    is_near = laid.is_near;
+                    is_at = laid.at_body;
+                    is_aligned = omega laid.is_aligned;
+                    ends = laid.body_ends;
+                  })
+                  (λ _ is_exit. inl is_exit) ready));
+  }
+
+-- An entry is the function's own entry in a seat, which has no instances (as in upstream's `simulates`).
+pub implements_a64 : {linked : Linked} (seat : Seat linked) (f : FunctionId)
+    → ((site : CallSite) (start : State (the_processor (runner_of (host_of seat))))
+        → site.callee.id ≡ f
+        → (own : IsOwnEntry (the_processor (runner_of (host_of seat))) seat.setting site start)
+        → Laid {seat = seat} site start own)
+    → ImplementsOn seat f
+implements_a64 seat f laid site start named is_entry =
+    let own : IsOwnEntry (the_processor (runner_of (host_of seat))) seat.setting site start =
+      record {
+        has_entered =
+            is_entry.has_entered
+            ∙ ap
+                (λ all.
+                  resumed
+                    (or_instance (program_in seat.setting) all
+                      (call site.callee site.arguments site.result_type))
+                    site.callers)
+                (seat.has_no_instances site.callee);
+        is_call = is_entry.is_call;
+        has_frame = is_entry.has_frame;
+      } in
+    own_simulates_a64 site start own (laid site start named own)

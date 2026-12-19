@@ -1,0 +1,74 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The tests of `Machine.proved_command` are sound: a command that passes them satisfies the
+-- premises about the command alone of `PPC64Rattle.CommandRuns.command_runs`.
+
+from PPC64Proof.Runs use len
+from PPC64Rattle.R64 use Plain, PlainCommand, command_code, registers
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleMini.Item use Places
+from RattleMini.Words use
+    Command, Word, above, address_of, below, binary, branch, choose, compare_bytes, copy,
+    fill_bytes, load, long_quotient, long_remainder, move_bytes, number, skip, spread, store,
+    store_long, then, thread_pointer, unary
+from RattleNative.Machine use is_plain_command, takes
+from native.Bool use leb, ltb
+from std.Bool use Bool, false, true, ◌&&◌
+from std.Path use refl, ◌≡◌
+
+split : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+split true true e = (refl, refl)
+split true false e = grind e
+split false b e = grind e
+
+-- Every word is plain.
+pub plain : (w : Word) → Plain w
+unfolding Plain
+plain (number n) = tt
+plain (below offset) = tt
+plain (above offset) = tt
+plain (address_of item) = tt
+plain thread_pointer = tt
+plain (load w address) = plain address
+plain (unary op a) = plain a
+plain (binary op a b) = (plain a, plain b)
+plain (choose test a b) = (plain test, plain a, plain b)
+plain (long_quotient half a b c d) = (plain a, plain b, plain c, plain d)
+plain (long_remainder half a b c d) = (plain a, plain b, plain c, plain d)
+plain (compare_bytes left right count) = (plain left, plain right, plain count)
+
+pub fits_sound : (n m : ℕ) → leb n m ≡ true → n ≤ m
+fits_sound n m e = grind e
+
+pub short_sound : (n m : ℕ) → ltb n m ≡ true → n < m
+short_sound n m e = grind e
+
+pub command_sound : (c : Command) → is_plain_command c ≡ true → PlainCommand c
+unfolding is_plain_command PlainCommand
+command_sound skip e = tt
+command_sound (then first rest) e =
+    let both = split (is_plain_command first) (is_plain_command rest) e in
+    (command_sound first both.0, command_sound rest both.1)
+command_sound (branch test a b) e =
+    let both = split (is_plain_command a) (is_plain_command b) e in
+    (plain test, command_sound a both.0, command_sound b both.1)
+command_sound (store w to a) e = (plain to, plain a)
+command_sound (store_long to a b) e = (plain to, plain a, plain b)
+command_sound (fill_bytes to byte count) e = (plain to, plain byte, plain count)
+command_sound (copy size to from) e = (plain to, plain from, short_sound size (2 ^ 64) e)
+command_sound (move_bytes to from count) e = (plain to, plain from, plain count)
+command_sound (spread to size count) e = (plain to, short_sound (size * count) (2 ^ 64) e)
+
+-- What `Machine.proved_command` asks of a command before it uses the proved compiler's code.
+pub takes_sound : (places : Places) (c : Command)
+    → takes places c ≡ true
+    → PlainCommand c × (registers c ≤ 10) × (len (command_code places c) < 2 ^ 22)
+unfolding takes
+takes_sound places c e =
+    let first =
+      split (is_plain_command c)
+        (leb (registers c) 10 && ltb (len (command_code places c)) (2 ^ 22)) e in
+    let rest = split (leb (registers c) 10) (ltb (len (command_code places c)) (2 ^ 22)) first.1 in
+    (command_sound c first.0, fits_sound (registers c) 10 rest.0,
+      short_sound (len (command_code places c)) (2 ^ 22) rest.1)

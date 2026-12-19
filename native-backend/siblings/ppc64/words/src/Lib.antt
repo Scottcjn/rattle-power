@@ -1,0 +1,15 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- A part of the word language of Rattle's bootstrap backend, compiled to 64-bit POWER.
+-- Reading order: Words, Meaning, P64; then Reaches, Pieces, Theorem.
+
+pub mod Words
+pub mod Meaning
+pub mod P64
+pub mod Reaches
+pub mod Pieces
+pub mod Jumps
+pub mod WordRuns
+pub mod CommandRuns
+pub mod Program

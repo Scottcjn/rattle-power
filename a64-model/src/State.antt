@@ -1,0 +1,79 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- The machine state of the integer subset, and the two readings of register number 31.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, true, ◌&&◌
+
+-- regs k is X k for k from 0 to 30; other k are not part of the machine.
+-- mem a is the byte at address a. No instruction of the subset writes it.
+pub record State : Type 0 where
+  pub regs : ℕ → ℕ
+  pub sp : ℕ
+  pub pc : ℕ
+  pub flag_n : Bool
+  pub flag_z : Bool
+  pub flag_c : Bool
+  pub flag_v : Bool
+  pub mem : ℕ → ℕ
+  -- the bytes instructions are fetched from: a table apart from `mem`, which no instruction changes (for a
+  -- processor thread it is the code of the executable's image, see A64.Proc.Processor)
+  pub code : ℕ → ℕ
+  -- which bytes a load may read and a store may write; no instruction changes these
+  pub may_read : ℕ → Bool
+  pub may_write : ℕ → Bool
+
+-- register r where 31 means the zero register
+unfoldable pub read_zr : State → ℕ → ℕ
+read_zr s r = cond (eqb r 31) 0 (s.regs r)
+
+-- register r where 31 means the stack pointer
+unfoldable pub read_sp : State → ℕ → ℕ
+read_sp s r = cond (eqb r 31) s.sp (s.regs r)
+
+unfoldable pub set_reg : ℕ → ℕ → State → State
+set_reg r v s = record s { regs = λ k. cond (eqb k r) v (s.regs k) }
+
+-- write where 31 means the zero register: the value is dropped
+unfoldable pub write_zr : ℕ → ℕ → State → State
+write_zr r v s = cond (eqb r 31) s (set_reg r v s)
+
+-- write where 31 means the stack pointer
+unfoldable pub write_sp : ℕ → ℕ → State → State
+write_sp r v s = cond (eqb r 31) (record s { sp = v }) (set_reg r v s)
+
+unfoldable pub set_flags : Bool → Bool → Bool → Bool → State → State
+set_flags n z c v s = record s { flag_n = n; flag_z = z; flag_c = c; flag_v = v }
+
+-- on to the next instruction
+unfoldable pub bump : State → State
+bump s = record s { pc = s.pc + 4 }
+
+-- the 32-bit word at address a, little-endian
+unfoldable pub word_at : (ℕ → ℕ) → ℕ → ℕ
+word_at m a = m a + m (a + 1) * 256 + m (a + 2) * 65536 + m (a + 3) * 16777216
+
+-- Words in memory, low byte first. These two have the shape of `load` and `stored` in upstream's
+-- assembler/specs/Machine.antt (count, address, bytes), so that code written against either lines up.
+unfoldable pub load : (count address : ℕ) (bytes : ℕ → ℕ) → ℕ
+load zero address bytes = 0
+load (suc count) address bytes = bytes address % 256 + 256 * load count (address + 1) bytes
+
+-- memory once the low `count` bytes of a word are stored at an address
+unfoldable pub stored : (count address word : ℕ) (bytes : ℕ → ℕ) → ℕ → ℕ
+stored zero address word bytes a = bytes a
+stored (suc count) address word bytes a =
+    cond (eqb a address) (word % 256) (stored count (address + 1) (word / 256) bytes a)
+
+unfoldable pub set_mem : (ℕ → ℕ) → State → State
+set_mem m s = record s { mem = m }
+
+unfoldable pub set_pc : ℕ → State → State
+set_pc a s = record s { pc = a }
+
+-- the test holds at each of the `count` addresses from `address`
+unfoldable pub allowed : (test : ℕ → Bool) (address count : ℕ) → Bool
+allowed test address zero = true
+allowed test address (suc count) = test address && allowed test (address + 1) count

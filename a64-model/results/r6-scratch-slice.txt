@@ -1,0 +1,18 @@
+Sat Dec 19 07:21:17 UTC 2026
+patched: Follows.antt (record Executes), Lemmas/Running.antt (run lemmas take it)
+patch: 42 changed lines, sha256 b9a6878c3bc139fc9bad81e2aeece4e64026d05a8bb08050c8005c9eb76b3eaa
+== upstream files, patched and unchanged, on the scratch copy
+src/specs/Follows.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes; native code enabled (nat, char, 
+src/specs/Running.antt: 13 declaration(s) admitted, 0 rejected, 0 with holes; native code enabled (nat, char, 
+src/specs/Lemmas/Running.antt: 45 declaration(s) admitted, 0 rejected, 0 with holes; native code enabled (nat,
+src/Host.antt: 11 declaration(s) admitted, 0 rejected, 0 with holes; native code enabled (nat, char, string: "
+src/Invariant.antt: 25 declaration(s) admitted, 0 rejected, 0 with holes; native code enabled (nat, char, stri
+src/Simple.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes; native code enabled (nat, char, string: 
+== slice
+src/Chip.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+src/Lib.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+src/Simple.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+antt-project.json: library `A64Slice`: 3 module(s), 6 declaration(s) admitted, 0 not, with 278 module(s) of its dependencies (278 elaborated); native code enabled (nat, char, string: "native-extensions" in the project file): it answered in the checks of 6527 kernel item(s) of this library or of what it reaches
+antt-project.json: 1 library checked together: 3 module(s), 6 declaration(s) admitted, 0 not, in 4.87 s
+exit status of the slice check: 0
+Sat Dec 19 07:21:34 UTC 2026

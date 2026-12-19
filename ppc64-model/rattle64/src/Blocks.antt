@@ -1,0 +1,118 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- What the loops of `Loops` leave in memory, in the terms of Rattle's meaning (`written`),
+-- and that Rattle's commands keep every byte of memory below 256.
+
+from PPC64.Memory use stored as put
+from PPC64Rattle.Loops use backward, filled, forward
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Machine use byte_count, stored
+from RattleLanguage.Bytes use in_range, range
+from RattleMini.Words use
+    Command, branch, copy, fill_bytes, move_bytes, skip, spread, store, store_long, then
+from RattleMiniProof.Machine.Meaning use Frame, after, joined, value, written
+from native.Bool use eqb, leb, ltb
+from native.Nat use add-mod_left, mod-eq_of_lt
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Path use refl, ◌≡◌
+
+-- Every byte of memory is below 256.
+abbrev pub Small : (ℕ → ℕ) → Type 0
+Small m = (a : ℕ) → m a < 256
+
+pub filled_written : (k to v : ℕ) (m : ℕ → ℕ) (x : ℕ)
+    → filled k to v m x ≡ written to k (λ _. v % 256) m x
+unfolding filled put
+filled_written zero to v m x = grind
+filled_written (suc k) to v m x = grind (filled_written k to v m x)
+
+-- the lowest byte first, where the bytes go to a place that is not above where they come from
+pub forward_down : (k to from : ℕ) (m : ℕ → ℕ) (x : ℕ)
+    → Small m
+    → to ≤ from
+    → forward k to from m x ≡ written to k (λ i. m (from + i)) m x
+unfolding forward put
+forward_down zero to from m x small le = grind
+forward_down (suc k) to from m x small le =
+    grind (forward_down k to from m x small le, forward_down k to from m (from + k) small le,
+           small (from + k), le)
+
+-- the lowest byte first, where the bytes that are read lie wholly below those written
+pub forward_apart : (k to from : ℕ) (m : ℕ → ℕ) (x : ℕ)
+    → Small m
+    → from + k ≤ to
+    → forward k to from m x ≡ written to k (λ i. m (from + i)) m x
+unfolding forward put
+forward_apart zero to from m x small le = grind
+forward_apart (suc k) to from m x small le =
+    grind (forward_apart k to from m x small omega, forward_apart k to from m (from + k) small omega,
+           small (from + k), le)
+
+-- the highest byte first, where the bytes go to a place that is not below where they come from
+backward_part : (k count to from : ℕ) (m : ℕ → ℕ) (x : ℕ)
+    → Small m
+    → from ≤ to
+    → k ≤ count
+    → backward k count to from m x
+      ≡ cond (leb (to + (count - k)) x && ltb x (to + count)) (m (from + (x - to))) (m x)
+unfolding backward put
+backward_part zero count to from m x small le most = grind
+backward_part (suc k) count to from m x small le most =
+    grind (backward_part k count to from m x small le omega,
+           backward_part k count to from m (from + (count - suc k)) small le omega,
+           small (from + (count - suc k)), le, most)
+
+pub backward_up : (count to from : ℕ) (m : ℕ → ℕ) (x : ℕ)
+    → Small m
+    → from ≤ to
+    → backward count count to from m x ≡ written to count (λ i. m (from + i)) m x
+backward_up count to from m x small le = grind (backward_part count count to from m x small le omega)
+
+-- a number below `size` is its own remainder
+mod_case_at : (a size : ℕ) (b : Bool) → ltb a size ≡ b → cond b (a % size) a ≡ a
+mod_case_at a size true e = mod-eq_of_lt {n = a} {m = size} (grind e)
+mod_case_at a size false e = refl
+
+mod_case : (a size : ℕ) → cond (ltb a size) (a % size) a ≡ a
+mod_case a size = mod_case_at a size (ltb a size) refl
+
+-- the lowest byte first, from a place to the place `size` bytes on: the first `size` bytes
+-- come again and again
+pub forward_spread : (k to size : ℕ) (m : ℕ → ℕ) (x : ℕ)
+    → Small m
+    → 0 < size
+    → forward k (to + size) to m x ≡ written to (size + k) (λ i. m (to + i % size)) m x
+unfolding forward put
+forward_spread zero to size m x small pos = grind (mod_case (x - to) size, pos)
+forward_spread (suc k) to size m x small pos =
+    grind (forward_spread k to size m x small pos, forward_spread k to size m (to + k) small pos,
+           small (to + k % size), add-mod_left size k, pos)
+
+-- ---- Rattle's commands keep bytes small
+
+stored_small : (count address word : ℕ) (m : ℕ → ℕ) (x : ℕ)
+    → Small m → stored count address word m x < 256
+unfolding stored
+stored_small zero address word m x small = small x
+stored_small (suc count) address word m x small =
+    grind (stored_small count (address + 1) (word / 256) m x small)
+
+pub after_small : (frame : Frame) (c : Command) (m : ℕ → ℕ)
+    → Small m → Small (after frame c m)
+unfolding after
+after_small frame skip m small = small
+after_small frame (then a b) m small = after_small frame b (after frame a m) (after_small frame a m small)
+after_small frame (branch test a b) m small =
+    λ x. grind (after_small frame a m small x, after_small frame b m small x)
+after_small frame (store w to v) m small =
+    λ x. stored_small (byte_count w) (value frame m to) (value frame m v) m x small
+after_small frame (store_long to a b) m small =
+    λ x. stored_small 16 (value frame m to) (joined (value frame m a) (value frame m b)) m x small
+after_small frame (copy size to from) m small =
+    λ x. grind (small x, small (value frame m from + (x - value frame m to)))
+after_small frame (move_bytes to from count) m small =
+    λ x. grind (small x, small (value frame m from + (x - value frame m to)))
+after_small frame (fill_bytes to byte count) m small = λ x. grind (small x)
+after_small frame (spread to size count) m small =
+    λ x. grind (small x, small (value frame m to + (x - value frame m to) % size))

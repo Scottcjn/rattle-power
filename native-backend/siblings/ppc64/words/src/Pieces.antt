@@ -1,0 +1,199 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Pieces of code that leave a value in a register, and how they are put together.
+
+from PPC64.Bits use add3, complement, sext
+from PPC64.Core use Core, Profile, Rights, advance, gpr_or_zero, set_gpr
+from PPC64.Exec use
+    access_of, addends, arith, arith_sum, byte_count, carries, destination, effective, execute,
+    is_sum, next, product, when
+from PPC64.Insn use Add, Arith, Bits16, Bits32, Bits64, Bits8, Insn, Load, Subf, Width
+from PPC64.Machine use allowed, call_level, done, perform, step, step_insn, steps, wraps
+from PPC64.Memory use all_pass, load
+from PPC64Proof.Follows use fetches
+from PPC64Proof.Loaded use HasCode, Is, Lies, Text, none_left, one_more
+from PPC64Proof.Runs use Ran, Straight, go, len, stop
+from PPC64Words.Reaches use
+    Reaches, lies_at, lies_left, lies_right, reaches_then, straight_ends, straight_reaches
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The instructions `is` lie at `cia`, and the processor gets from s to a state `last` at
+-- their end, in which register r holds v. Of the other registers, those below r and those
+-- from r + h on are as in s, and so are LR, CTR and memory. CR and XER may have changed.
+pub record Went (p : Profile) (rights : Rights) (is : List Insn) (r h v : ℕ) (s : Core) : Type 0 where
+  pub last : Core
+  pub reaches : Reaches p rights s last
+  pub value : last.gpr r ≡ v
+  pub below : (i : ℕ) → i < r → last.gpr i ≡ s.gpr i
+  pub above : (i : ℕ) → r + h ≤ i → last.gpr i ≡ s.gpr i
+  pub lr : last.lr ≡ s.lr
+  pub ctr : last.ctr ≡ s.ctr
+  pub bytes : last.bytes ≡ s.bytes
+  pub cia : last.cia ≡ s.cia + 4 * len is
+
+pub len_append : (xs ys : List Insn) → len (xs ++ ys) ≡ len xs + len ys
+unfolding len
+len_append [] ys = omega
+len_append (x ∷ xs) ys = omega (len_append xs ys)
+
+pub lies_head : (text : Text) (i : Insn) (is : List Insn) (from : ℕ)
+    → Lies text from (i ∷ is) → Is i text from (from + 4)
+lies_head text i is from (one_more _ _ _ here rest) = here
+
+pub lies_tail : (text : Text) (i : Insn) (is : List Insn) (from : ℕ)
+    → Lies text from (i ∷ is) → Lies text (from + 4) is
+lies_tail text i is from (one_more _ _ _ here rest) = rest
+
+-- code that is not empty ends below the top of the address space
+pub lies_low : (text : Text) (i : Insn) (is : List Insn) (from : ℕ)
+    → Lies text from (i ∷ is) → from + 4 * len (i ∷ is) < 2 ^ 64
+unfolding len
+lies_low text i [] from (one_more _ _ _ here rest) = omega here.is_low
+lies_low text i (j ∷ js) from (one_more _ _ _ here rest) = omega (lies_low text j js (from + 4) rest)
+
+-- a straight run that wrote one register
+pub went_ran :
+    (p : Profile) (rights : Rights) (text : Text) (is : List Insn) (r h v n : ℕ) (s : Core)
+    → Ran p rights is r h v n s
+    → Lies text s.cia is
+    → HasCode text rights s.bytes
+    → Went p rights is r h v s
+went_ran p rights text is r h v n s ran lies has = record {
+  last = ran.last;
+  reaches = straight_reaches p rights text is s ran.last ran.straight lies has;
+  value = ran.value;
+  below = ran.below;
+  above = ran.above;
+  lr = ran.lr;
+  ctr = ran.ctr;
+  bytes = ran.bytes;
+  cia = straight_ends p rights text is s ran.last s.cia ran.straight lies refl;
+}
+
+-- the same, with the value written another way, and with room for more registers
+pub went_value : (p : Profile) (rights : Rights) (is : List Insn) (r h k v w : ℕ) (s : Core)
+    → Went p rights is r h v s → v ≡ w → h ≤ k → Went p rights is r k w s
+went_value p rights is r h k v w s went e more = record {
+  last = went.last;
+  reaches = went.reaches;
+  value = went.value ∙ e;
+  below = went.below;
+  above = λ i above. went.above i omega;
+  lr = went.lr;
+  ctr = went.ctr;
+  bytes = went.bytes;
+  cia = went.cia;
+}
+
+-- one more instruction that writes register r, from what r held
+pub went_write :
+    (p : Profile) (rights : Rights) (text : Text) (xs : List Insn) (i : Insn) (r h v : ℕ)
+    (s : Core) (f : ℕ → ℕ)
+    → (a : Went p rights xs r h v s)
+    → 0 < h
+    → step_insn p rights i a.last ≡ done (advance (set_gpr r (f (a.last.gpr r)) a.last))
+    → Lies text s.cia (xs ++ (i ∷ []))
+    → HasCode text rights s.bytes
+    → Went p rights (xs ++ (i ∷ [])) r h (f v) s
+unfolding set_gpr advance len
+went_write p rights text xs i r h v s f a pos step lies has =
+    let t = advance (set_gpr r (f (a.last.gpr r)) a.last) in
+    let single : Straight p rights (i ∷ []) a.last t = go i [] a.last t t step refl refl (stop t) in
+    let here : Lies text a.last.cia (i ∷ []) =
+          lies_at text (i ∷ []) (s.cia + 4 * len xs) a.last.cia a.cia
+            (lies_right text xs (i ∷ []) s.cia lies) in
+    record {
+      last = t;
+      reaches =
+        reaches_then p rights s a.last t a.reaches
+          (straight_reaches p rights text (i ∷ []) a.last t single here (rw a.bytes has));
+      value = grind a.value;
+      below = λ j below. grind (a.below j below);
+      above = λ j above. grind (a.above j above);
+      lr = a.lr;
+      ctr = a.ctr;
+      bytes = a.bytes;
+      cia =
+        omega (straight_ends p rights text (i ∷ []) a.last t a.last.cia single here refl, a.cia,
+               len_append xs (i ∷ []));
+    }
+
+-- two pieces, the second one register up, and an instruction that writes register r from
+-- what r and the register above it held
+pub went_join :
+    (p : Profile) (rights : Rights) (text : Text) (xs ys : List Insn) (i : Insn)
+    (r ha hb va vb : ℕ) (s : Core) (f : ℕ → ℕ → ℕ)
+    → (a : Went p rights xs r ha va s)
+    → (b : Went p rights ys (suc r) hb vb a.last)
+    → step_insn p rights i b.last
+      ≡ done (advance (set_gpr r (f (b.last.gpr r) (b.last.gpr (suc r))) b.last))
+    → Lies text s.cia (xs ++ (ys ++ (i ∷ [])))
+    → HasCode text rights s.bytes
+    → Went p rights (xs ++ (ys ++ (i ∷ []))) r (max ha (hb + 1)) (f va vb) s
+unfolding set_gpr advance len
+went_join p rights text xs ys i r ha hb va vb s f a b step lies has =
+    let t = advance (set_gpr r (f (b.last.gpr r) (b.last.gpr (suc r))) b.last) in
+    let single : Straight p rights (i ∷ []) b.last t = go i [] b.last t t step refl refl (stop t) in
+    let rest : Lies text a.last.cia (ys ++ (i ∷ [])) =
+          lies_at text (ys ++ (i ∷ [])) (s.cia + 4 * len xs) a.last.cia a.cia
+            (lies_right text xs (ys ++ (i ∷ [])) s.cia lies) in
+    let here : Lies text b.last.cia (i ∷ []) =
+          lies_at text (i ∷ []) (a.last.cia + 4 * len ys) b.last.cia b.cia
+            (lies_right text ys (i ∷ []) a.last.cia rest) in
+    record {
+      last = t;
+      reaches =
+        reaches_then p rights s a.last t a.reaches
+          (reaches_then p rights a.last b.last t b.reaches
+            (straight_reaches p rights text (i ∷ []) b.last t single here
+              (rw (b.bytes, a.bytes) has)));
+      value = grind (b.value, b.below r omega, a.value);
+      below = λ j below. grind (b.below j omega, a.below j below);
+      above = λ j above. grind (b.above j omega, a.above j omega);
+      lr = b.lr ∙ a.lr;
+      ctr = b.ctr ∙ a.ctr;
+      bytes = b.bytes ∙ a.bytes;
+      cia =
+        omega (straight_ends p rights text (i ∷ []) b.last t b.last.cia single here refl, a.cia, b.cia,
+               len_append xs (ys ++ (i ∷ [])), len_append ys (i ∷ []));
+    }
+
+-- ---- single instructions
+
+pub step_add : (p : Profile) (rights : Rights) (r t : ℕ) (s : Core)
+    → step_insn p rights (Arith Add r r t false false) s
+      ≡ done (advance (set_gpr r ((s.gpr r + s.gpr t) % 2 ^ 64) s))
+unfolding step_insn perform call_level wraps allowed access_of destination next advance set_gpr execute arith arith_sum is_sum carries addends add3 product complement when
+step_add p rights r t s = ap (λ v. done (advance (set_gpr r v s))) omega
+
+-- register r takes what register t holds less what r held
+pub step_subtract_from : (p : Profile) (rights : Rights) (r t : ℕ) (s : Core)
+    → step_insn p rights (Arith Subf r r t false false) s
+      ≡ done (advance (set_gpr r ((s.gpr t + (2 ^ 64 - s.gpr r % 2 ^ 64)) % 2 ^ 64) s))
+unfolding step_insn perform call_level wraps allowed access_of destination next advance set_gpr execute arith arith_sum is_sum carries addends add3 product complement when
+step_subtract_from p rights r t s = ap (λ v. done (advance (set_gpr r v s))) omega
+
+pub byte_count_fits : (w : Width) → (0 < byte_count w) × (byte_count w ≤ 8)
+byte_count_fits Bits8 = (omega, omega)
+byte_count_fits Bits16 = (omega, omega)
+byte_count_fits Bits32 = (omega, omega)
+byte_count_fits Bits64 = (omega, omega)
+
+-- a base register that is not register 0, and no displacement
+pub effective_plain : (r : ℕ) (s : Core) → 0 < r → s.gpr r < 2 ^ 64 → effective r 0 s ≡ s.gpr r
+unfolding effective gpr_or_zero sext
+effective_plain r s pos small = grind
+
+pub step_load : (p : Profile) (rights : Rights) (w : Width) (r : ℕ) (s : Core)
+    → 0 < r
+    → all_pass rights.readable (byte_count w) (s.gpr r) ≡ true
+    → s.gpr r + byte_count w ≤ 2 ^ 64
+    → step_insn p rights (Load w r r 0) s
+      ≡ done (advance (set_gpr r (load (byte_count w) (s.gpr r) s.bytes) s))
+unfolding step_insn perform call_level wraps allowed access_of destination next advance set_gpr execute
+step_load p rights w r s pos pass low =
+    rw (effective_plain r s pos (omega (low, byte_count_fits w))) (grind (pass, low))

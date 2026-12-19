@@ -1,0 +1,325 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The statements. `compile_runs` is about the emitted list of words; `machine_correct` is the same
+-- about the machine fetching those words from memory at the program counter.
+from A64.Compile use compile, compile_top, enc_bin, enc_mov
+from A64.Correct use Done, correct, eval_lt, reg_other, run_append, run_cons, run_one
+from A64.Decode use decode
+from A64.Exec use
+    Outcome, add_carry, exec, exec_word, fault, logical_imm, misaligned, next, plain, plain_word,
+    read_sp_or_zr, run, step, steps, stuck, trap
+from A64.Expr use Expr, bin, const, eval, height, size, var
+from A64.Insn use
+    AddSubCarry, AddSubExt, AddSubImm, AddSubShift, Adr, Bitfield, Branch, BranchIf, BranchRegister,
+    CompareBranch, CondCompare, CondSel, Extract, Insn, Load, Logical, LogicalImm, MovWide, Mrs,
+    Msr, MulAdd, MulHigh, OneSource, Store, Svc, TwoSource
+from A64.State use State, bump, set_flags, set_mem, set_pc, set_reg, word_at, write_sp
+from A64.Steps use model, step_mov
+from A64.Word use trunc
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inr
+from std.Option use Option, none, some
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+-- What the compiled code of e has done when the machine in state s has become t.
+pub record Compiled (e : Expr) (s t : State) : Type 0 where
+  -- X0 holds the value of e at the old X0
+  pub value : t.regs 0 ≡ eval e (s.regs 0)
+  -- registers above X(height e) are as they were; X1 .. X(height e) are scratch
+  pub high : (k : ℕ) → height e < k → t.regs k ≡ s.regs k
+  pub sp : t.sp ≡ s.sp
+  -- the program counter is just past the code
+  pub pc : t.pc ≡ s.pc + 4 * suc (size e)
+  pub flag_n : t.flag_n ≡ s.flag_n
+  pub flag_z : t.flag_z ≡ s.flag_z
+  pub flag_c : t.flag_c ≡ s.flag_c
+  pub flag_v : t.flag_v ≡ s.flag_v
+  pub mem : t.mem ≡ s.mem
+
+-- THEOREM 1. For every expression that needs at most 15 scratch registers and every state,
+-- the emitted words run to the end, none stuck and none a trap, and leave a state as `Compiled` says.
+pub compile_runs : (e : Expr) (s : State)
+    → height e ≤ 15
+    → (t : State) × (run (compile_top e) s ≡ some t) × Compiled e s t
+unfolding compile_top bump set_reg trunc
+compile_runs e s h =
+    let t1 : State = (correct e 0 s omega).0 in
+    let d : Done e 0 s t1 = (correct e 0 s omega).1 in
+    let t : State = bump (set_reg 0 (trunc 64 (t1.regs 1)) t1) in
+    (t,
+      run_append (compile e 0) [ enc_mov 0 1 ] s t1 d.ran
+        ∙ run_one (enc_mov 0 1) t1 t (step_mov 0 1 t1 omega omega),
+      record {
+        value = omega (d.val, eval_lt e (s.regs 0));
+        high = λ k hk. reg_other 0 _ k t1 (inr omega) ∙ d.frame.high k omega;
+        sp = d.frame.sp;
+        pc = omega d.frame.pc;
+        flag_n = d.frame.flag_n;
+        flag_z = d.frame.flag_z;
+        flag_c = d.frame.flag_c;
+        flag_v = d.frame.flag_v;
+        mem = d.frame.mem;
+      })
+
+-- the words ws lie in memory m from address a on, little-endian, four bytes each
+abbrev pub Loaded : (ℕ → ℕ) → ℕ → List ℕ → Type 0
+Loaded m a [] = Unit {0}
+Loaded m a (w ∷ ws) = (word_at m a ≡ w) × Loaded m (a + 4) ws
+
+unfoldable pub len : List ℕ → ℕ
+len [] = 0
+len (w ∷ ws) = suc (len ws)
+
+-- a plain instruction that completes leaves memory alone and moves the program counter on by four
+exec_keeps : (i : Insn) (s u : State)
+    → plain i ≡ true
+    → exec i s ≡ next u
+    → (u.mem ≡ s.mem) × (u.pc ≡ s.pc + 4)
+unfolding model bump set_reg set_flags write_sp add_carry logical_imm read_sp_or_zr
+exec_keeps (AddSubImm sf sub flags sh imm rn rd) s u p e = grind_qf
+exec_keeps (AddSubShift sf sub flags sh amount rm rn rd) s u p e = grind_qf
+exec_keeps (Logical sf op invert sh amount rm rn rd) s u p e = grind_qf
+exec_keeps (MovWide sf op hw imm rd) s u p e = grind_qf
+exec_keeps (MulAdd sf sub rm ra rn rd) s u p e = grind_qf
+exec_keeps (Load size imm rn rt) s u p e = grind_qf
+exec_keeps (AddSubExt sf sub flags rm option imm3 rn rd) s u p e = grind_qf
+exec_keeps (Adr off rd) s u p e = grind_qf
+exec_keeps (Mrs rt) s u p e = grind_qf
+exec_keeps (Msr rt) s u p e = grind_qf
+exec_keeps (CondSel sf op o2 rm c rn rd) s u p e = grind_qf
+exec_keeps (TwoSource sf opcode rm rn rd) s u p e = grind_qf
+exec_keeps (OneSource sf opcode rn rd) s u p e = grind_qf
+exec_keeps (MulHigh unsigned rm rn rd) s u p e = grind_qf
+exec_keeps (Bitfield sf opc immr imms rn rd) s u p e = grind_qf
+exec_keeps (Extract sf rm imms rn rd) s u p e = grind_qf
+exec_keeps (AddSubCarry sf sub flags rm rn rd) s u p e = grind_qf
+exec_keeps (CondCompare sf sub immediate m c rn nzcv) s u p e = grind_qf
+exec_keeps (LogicalImm sf op mask rn rd) s u p e = grind_qf
+exec_keeps (Svc imm) s u p e = absurd grind
+exec_keeps (Store size imm rn rt) s u p e = absurd grind
+exec_keeps (Branch link off) s u p e = absurd grind
+exec_keeps (BranchIf c off) s u p e = absurd grind
+exec_keeps (CompareBranch sf nonzero off rt) s u p e = absurd grind
+exec_keeps (BranchRegister link rn) s u p e = absurd grind
+
+-- and it leaves the rights as they were
+exec_rights : (i : Insn) (s u : State)
+    → plain i ≡ true
+    → exec i s ≡ next u
+    → (u.may_read ≡ s.may_read) × (u.may_write ≡ s.may_write)
+unfolding model bump set_reg set_flags write_sp add_carry logical_imm read_sp_or_zr
+exec_rights (AddSubImm sf sub flags sh imm rn rd) s u p e = grind_qf
+exec_rights (AddSubShift sf sub flags sh amount rm rn rd) s u p e = grind_qf
+exec_rights (Logical sf op invert sh amount rm rn rd) s u p e = grind_qf
+exec_rights (MovWide sf op hw imm rd) s u p e = grind_qf
+exec_rights (MulAdd sf sub rm ra rn rd) s u p e = grind_qf
+exec_rights (Load size imm rn rt) s u p e = grind_qf
+exec_rights (AddSubExt sf sub flags rm option imm3 rn rd) s u p e = grind_qf
+exec_rights (Adr off rd) s u p e = grind_qf
+exec_rights (Mrs rt) s u p e = grind_qf
+exec_rights (Msr rt) s u p e = grind_qf
+exec_rights (CondSel sf op o2 rm c rn rd) s u p e = grind_qf
+exec_rights (TwoSource sf opcode rm rn rd) s u p e = grind_qf
+exec_rights (OneSource sf opcode rn rd) s u p e = grind_qf
+exec_rights (MulHigh unsigned rm rn rd) s u p e = grind_qf
+exec_rights (Bitfield sf opc immr imms rn rd) s u p e = grind_qf
+exec_rights (Extract sf rm imms rn rd) s u p e = grind_qf
+exec_rights (AddSubCarry sf sub flags rm rn rd) s u p e = grind_qf
+exec_rights (CondCompare sf sub immediate m c rn nzcv) s u p e = grind_qf
+exec_rights (LogicalImm sf op mask rn rd) s u p e = grind_qf
+exec_rights (Svc imm) s u p e = absurd grind
+exec_rights (Store size imm rn rt) s u p e = absurd grind
+exec_rights (Branch link off) s u p e = absurd grind
+exec_rights (BranchIf c off) s u p e = absurd grind
+exec_rights (CompareBranch sf nonzero off rt) s u p e = absurd grind
+exec_rights (BranchRegister link rn) s u p e = absurd grind
+
+-- every instruction that completes leaves the rights as they were
+exec_rights_all : (i : Insn) (s u : State)
+    → exec i s ≡ next u
+    → (u.may_read ≡ s.may_read) × (u.may_write ≡ s.may_write)
+unfolding model bump set_reg set_flags write_sp add_carry logical_imm read_sp_or_zr set_mem set_pc
+exec_rights_all (AddSubImm sf sub flags sh imm rn rd) s u e = grind_qf
+exec_rights_all (AddSubShift sf sub flags sh amount rm rn rd) s u e = grind_qf
+exec_rights_all (Logical sf op invert sh amount rm rn rd) s u e = grind_qf
+exec_rights_all (MovWide sf op hw imm rd) s u e = grind_qf
+exec_rights_all (MulAdd sf sub rm ra rn rd) s u e = grind_qf
+exec_rights_all (Load size imm rn rt) s u e = grind_qf
+exec_rights_all (AddSubExt sf sub flags rm option imm3 rn rd) s u e = grind_qf
+exec_rights_all (Adr off rd) s u e = grind_qf
+exec_rights_all (Mrs rt) s u e = grind_qf
+exec_rights_all (Msr rt) s u e = grind_qf
+exec_rights_all (CondSel sf op o2 rm c rn rd) s u e = grind_qf
+exec_rights_all (TwoSource sf opcode rm rn rd) s u e = grind_qf
+exec_rights_all (OneSource sf opcode rn rd) s u e = grind_qf
+exec_rights_all (MulHigh unsigned rm rn rd) s u e = grind_qf
+exec_rights_all (Bitfield sf opc immr imms rn rd) s u e = grind_qf
+exec_rights_all (Extract sf rm imms rn rd) s u e = grind_qf
+exec_rights_all (AddSubCarry sf sub flags rm rn rd) s u e = grind_qf
+exec_rights_all (CondCompare sf sub immediate m c rn nzcv) s u e = grind_qf
+exec_rights_all (LogicalImm sf op mask rn rd) s u e = grind_qf
+exec_rights_all (Svc imm) s u e = absurd grind
+exec_rights_all (Store size imm rn rt) s u e = grind_qf
+exec_rights_all (Branch link off) s u e = grind_qf
+exec_rights_all (BranchIf c off) s u e = grind_qf
+exec_rights_all (CompareBranch sf nonzero off rt) s u e = grind_qf
+exec_rights_all (BranchRegister link rn) s u e = grind_qf
+
+-- every instruction that completes leaves the code table as it was
+exec_code : (i : Insn) (s u : State) → exec i s ≡ next u → u.code ≡ s.code
+unfolding model bump set_reg set_flags write_sp add_carry logical_imm read_sp_or_zr set_mem set_pc
+exec_code (AddSubImm sf sub flags sh imm rn rd) s u e = grind_qf
+exec_code (AddSubShift sf sub flags sh amount rm rn rd) s u e = grind_qf
+exec_code (Logical sf op invert sh amount rm rn rd) s u e = grind_qf
+exec_code (MovWide sf op hw imm rd) s u e = grind_qf
+exec_code (MulAdd sf sub rm ra rn rd) s u e = grind_qf
+exec_code (Load size imm rn rt) s u e = grind_qf
+exec_code (AddSubExt sf sub flags rm option imm3 rn rd) s u e = grind_qf
+exec_code (Adr off rd) s u e = grind_qf
+exec_code (Mrs rt) s u e = grind_qf
+exec_code (Msr rt) s u e = grind_qf
+exec_code (CondSel sf op o2 rm c rn rd) s u e = grind_qf
+exec_code (TwoSource sf opcode rm rn rd) s u e = grind_qf
+exec_code (OneSource sf opcode rn rd) s u e = grind_qf
+exec_code (MulHigh unsigned rm rn rd) s u e = grind_qf
+exec_code (Bitfield sf opc immr imms rn rd) s u e = grind_qf
+exec_code (Extract sf rm imms rn rd) s u e = grind_qf
+exec_code (AddSubCarry sf sub flags rm rn rd) s u e = grind_qf
+exec_code (CondCompare sf sub immediate m c rn nzcv) s u e = grind_qf
+exec_code (LogicalImm sf op mask rn rd) s u e = grind_qf
+exec_code (Svc imm) s u e = absurd grind
+exec_code (Store size imm rn rt) s u e = grind_qf
+exec_code (Branch link off) s u e = grind_qf
+exec_code (BranchIf c off) s u e = grind_qf
+exec_code (CompareBranch sf nonzero off rt) s u e = grind_qf
+exec_code (BranchRegister link rn) s u e = grind_qf
+
+-- a plain word that completes leaves the code table as it was
+pub word_code : (w : ℕ) (s u : State) → plain_word w s ≡ next u → u.code ≡ s.code
+word_code w s u e = go (decode w) refl
+  where
+    go : (o : Option Insn) → decode w ≡ o → u.code ≡ s.code
+    go none q = absurd unfold plain_word in grind
+    go (some i) q = at (plain i) refl
+      where
+        at : (b : Bool) → plain i ≡ b → u.code ≡ s.code
+        at false r = absurd unfold plain_word in grind
+        at true r = let x : exec i s ≡ next u = unfold plain_word in grind in exec_code i s u x
+
+-- a word that the machine executes to completion leaves the code table as it was
+pub exec_word_code : (w : ℕ) (s u : State) → exec_word w s ≡ next u → u.code ≡ s.code
+exec_word_code w s u e = go (decode w) refl
+  where
+    go : (o : Option Insn) → decode w ≡ o → u.code ≡ s.code
+    go none q = absurd unfold exec_word in grind
+    go (some i) q = let x : exec i s ≡ next u = unfold exec_word in grind in exec_code i s u x
+
+-- a step of the machine that completes leaves the code table as it was
+pub step_code : (s u : State) → step s ≡ next u → u.code ≡ s.code
+step_code s u e = go (decode (word_at s.code s.pc)) refl
+  where
+    go : (o : Option Insn) → decode (word_at s.code s.pc) ≡ o → u.code ≡ s.code
+    go none q = absurd unfold step in unfold exec_word in grind
+    go (some i) q =
+        let x : exec i s ≡ next u = unfold step in unfold exec_word in grind in exec_code i s u x
+
+-- a plain word that completes is a step of the machine's own `exec_word`
+pub word_keeps : (w : ℕ) (s u : State)
+    → plain_word w s ≡ next u
+    → (exec_word w s ≡ next u) × (u.mem ≡ s.mem) × (u.pc ≡ s.pc + 4)
+word_keeps w s u e = go (decode w) refl
+  where
+    go : (o : Option Insn)
+        → decode w ≡ o
+        → (exec_word w s ≡ next u) × (u.mem ≡ s.mem) × (u.pc ≡ s.pc + 4)
+    go none q = absurd unfold plain_word in grind
+    go (some i) q = at (plain i) refl
+      where
+        at : (b : Bool)
+            → plain i ≡ b
+            → (exec_word w s ≡ next u) × (u.mem ≡ s.mem) × (u.pc ≡ s.pc + 4)
+        at false r = absurd unfold plain_word in grind
+        at true r =
+            let x : exec i s ≡ next u = unfold plain_word in grind in
+            (unfold exec_word in grind, (exec_keeps i s u r x).0, (exec_keeps i s u r x).1)
+
+-- a run over a list of words is a run of the machine, if the words are where the program counter points
+pub steps_of_run : (ws : List ℕ) (s t : State)
+    → Loaded s.code s.pc ws
+    → run ws s ≡ some t
+    → steps (len ws) s ≡ next t
+unfolding run steps len step
+steps_of_run [] s t l h = grind
+steps_of_run (w ∷ ws) s t l h = go (plain_word w s) refl λ u. steps_of_run ws u t
+  where
+    go : (o : Outcome)
+        → plain_word w s ≡ o
+        → ((u : State) → Loaded u.code u.pc ws → run ws u ≡ some t → steps (len ws) u ≡ next t)
+        → steps (suc (len ws)) s ≡ next t
+    go (next u) e ih =
+        rw (l.0, (word_keeps w s u e).0)
+          (ih u (rw (word_code w s u e, (word_keeps w s u e).2) l.1)
+            (sym (run_cons w ws s u e) ∙ h))
+    go (trap i u) e ih = absurd grind
+    go stuck e ih = absurd grind
+    go (fault a u) e ih = absurd grind
+    go (misaligned u) e ih = absurd grind
+
+pub len_append : (xs ys : List ℕ) → len (xs ++ ys) ≡ len xs + len ys
+unfolding len
+len_append [] ys = omega
+len_append (x ∷ xs) ys = omega (len_append xs ys)
+
+len_compile : (e : Expr) (d : ℕ) → len (compile e d) ≡ size e
+unfolding len compile size
+len_compile (const c) d = refl
+len_compile var d = refl
+len_compile (bin o a b) d =
+    omega
+      (len_append (compile a d) (compile b (suc d) ++ [ enc_bin o (suc d) (suc d) (suc (suc d)) ]),
+        len_append (compile b (suc d)) [ enc_bin o (suc d) (suc d) (suc (suc d)) ], len_compile a d,
+        len_compile b (suc d))
+
+pub len_compile_top : (e : Expr) → len (compile_top e) ≡ suc (size e)
+unfolding len compile_top
+len_compile_top e = omega (len_append (compile e 0) [ enc_mov 0 1 ], len_compile e 0)
+
+-- THEOREM 2. Let the compiled code of e lie in memory at the program counter. Then suc (size e) steps
+-- of the machine (fetch, decode, execute) all complete, and leave a state as `Compiled` says.
+pub machine_correct : (e : Expr) (s : State)
+    → height e ≤ 15
+    → Loaded s.code s.pc (compile_top e)
+    → (t : State) × (steps (suc (size e)) s ≡ next t) × Compiled e s t
+machine_correct e s h l =
+    let r : (t : State) × (run (compile_top e) s ≡ some t) × Compiled e s t = compile_runs e s h in
+    (r.0, rw (← len_compile_top e) (steps_of_run (compile_top e) s r.0 l r.1), r.2)
+
+-- a plain word that completes leaves the rights as they were
+pub word_rights : (w : ℕ) (s u : State)
+    → plain_word w s ≡ next u
+    → (u.may_read ≡ s.may_read) × (u.may_write ≡ s.may_write)
+word_rights w s u e = go (decode w) refl
+  where
+    go : (o : Option Insn) → decode w ≡ o → (u.may_read ≡ s.may_read) × (u.may_write ≡ s.may_write)
+    go none q = absurd unfold plain_word in grind
+    go (some i) q = at (plain i) refl
+      where
+        at : (b : Bool) → plain i ≡ b → (u.may_read ≡ s.may_read) × (u.may_write ≡ s.may_write)
+        at false r = absurd unfold plain_word in grind
+        at true r = let x : exec i s ≡ next u = unfold plain_word in grind in exec_rights i s u r x
+
+-- a step of the machine that completes leaves the rights as they were
+pub step_rights :
+    (s u : State) → step s ≡ next u → (u.may_read ≡ s.may_read) × (u.may_write ≡ s.may_write)
+step_rights s u e = go (decode (word_at s.code s.pc)) refl
+  where
+    go : (o : Option Insn)
+        → decode (word_at s.code s.pc) ≡ o
+        → (u.may_read ≡ s.may_read) × (u.may_write ≡ s.may_write)
+    go none q = absurd unfold step in unfold exec_word in grind
+    go (some i) q =
+        let x : exec i s ≡ next u = unfold step in unfold exec_word in grind in
+        exec_rights_all i s u x

@@ -1,0 +1,148 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The A64 backend of the word language, as a `Backend` of RattleNeutral.Neutral, and the neutral `Performs` for
+-- every command the compiler covers.
+from A64.Proc.Commands use command_reaches
+from A64.Proc.Processor use Abi, Registers, a64, cpu_of
+from A64.Proc.Reaches use Placed, model_of
+use A64.State
+from A64.Theorem use len
+from A64.Up.Code use Compiles, command_code
+from A64.Up.Loops use Bytes, Low
+from A64.Up.Words use Holds
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+use RattleFunction.Processor as Function
+from RattleFunction.Processor use Cpu, Image, Rights, Setting, atomic, plain
+from RattleFunction.Simulation use Reaches, State, plain_rights
+from RattleMini.Words use Command
+use RattleMiniProof.Machine.Meaning as Meaning
+from RattleMiniProof.Machine.Meaning use CanRun, Frame, after
+from RattleMiniProof.Machine.Scene use Fits
+from RattleMiniProof.Machine.Words use AreWithin, after_has_bytes, can_run_more
+from RattleNeutral.Neutral use Backend, Performs
+from std.Bool use Bool, false
+from std.List use List
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- what a plain instruction may read and write under these rights
+abbrev pub readable_under : Function.Rights → ℕ → Bool
+readable_under (plain readable writable) = readable
+readable_under (atomic access) = λ address. false
+
+abbrev pub writable_under : Function.Rights → ℕ → Bool
+writable_under (plain readable writable) = writable
+writable_under (atomic access) = λ address. false
+
+-- The code is in the image at an address that is a multiple of 4, ends below 2^64 and is under 2^18 words.
+pub record IsPlaced (image : Image) (code : List ℕ) (from : ℕ) : Type 0 where
+  pub words : Placed image from code
+  pub aligned : from % 4 ≡ 0
+  pub ends : from + 4 * len code < 2 ^ 64
+  pub small : len code < 2 ^ 18
+
+-- X27, X28 and X29 hold the frame; memory is these bytes, each below 256.
+pub record IsAt (setting : Setting) (frame : Frame) (bytes : ℕ → ℕ) (cpu : Cpu Registers)
+    : Type 0 where
+  pub pointer : cpu.registers.regs 29 ≡ frame.pointer
+  pub thread : cpu.registers.regs 28 ≡ frame.thread
+  pub image : cpu.registers.regs 27 ≡ frame.image
+  pub mem : cpu.bytes ≡ bytes
+  pub are_bytes : Bytes bytes
+
+-- X18 and up and the stack pointer are as they were.
+abbrev pub KeepsSaved : (before after : Cpu Registers) → Type 0
+KeepsSaved before after =
+    ((k : ℕ) → 17 < k → after.registers.regs k ≡ before.registers.regs k)
+    × (after.registers.sp ≡ before.registers.sp)
+
+mod _ (abi : Abi) where
+  -- the rights upstream gives a plain instruction in this state, as rights of the word language
+  abbrev pub held_rights : Setting → State (a64 abi) → Meaning.Rights
+  held_rights setting now = record {
+    may_read = readable_under (plain_rights (a64 abi) setting now);
+    may_write = writable_under (plain_rights (a64 abi) setting now);
+  }
+
+  -- The frame fits; the command's rights are within the rights upstream gives a plain instruction in this
+  -- state; those reach no address from 2^64 - 1 on; and the command's rights do not let the 24 bytes from the frame pointer be written, where the backend's prologue
+  -- keeps X29, X30 and X27.
+  pub record Suits (setting : Setting) (frame : Frame) (rights : Meaning.Rights)
+      (now : State (a64 abi)) : Type 0 where
+    pub fits : Fits frame
+    pub within : AreWithin rights (held_rights setting now)
+    pub low : Low (held_rights setting now)
+    pub saved : (a : ℕ) → frame.pointer ≤ a → a < frame.pointer + 24 → rights.may_write a ≡ false
+
+  abbrev pub a64_backend : Backend (a64 abi)
+  a64_backend = record {
+    Code = List ℕ;
+    code = command_code;
+    Placed = IsPlaced;
+    past = λ code from. from + 4 * len code;
+    Suits = Suits;
+    IsAt = IsAt;
+    KeepsSaved = KeepsSaved;
+  }
+
+mod _ (abi : Abi) (setting : Setting) where
+  -- The same with what `performs` uses of `Suits` given field by field (the save area is not among them), for
+  -- backends that keep something else for themselves.
+  pub performs_on : (frame : Frame) (rights : Meaning.Rights) (c : Command)
+      → Compiles c
+      → (Goal : State (a64 abi) → Type 0) (now : State (a64 abi)) (bytes : ℕ → ℕ)
+      → CanRun frame rights bytes c
+      → Fits frame
+      → AreWithin rights (held_rights abi setting now)
+      → Low (held_rights abi setting now)
+      → IsPlaced setting.image (command_code frame.places c) now.cpu.registers.pc
+      → IsAt setting frame bytes now.cpu
+      → ((cpu : Cpu Registers) (steps instructions : ℕ)
+          → IsAt setting frame (after frame c bytes) cpu
+          → KeepsSaved now.cpu cpu
+          → cpu.registers.pc ≡ now.cpu.registers.pc + 4 * len (command_code frame.places c)
+          → now.steps ≤ steps
+          → now.instructions ≤ instructions
+          → Reaches
+              (a64 abi)
+              setting Goal
+              (record now { cpu = cpu; steps = steps; instructions = instructions }))
+      → Reaches (a64 abi) setting Goal now
+  performs_on frame rights c cov Goal now bytes can fits within low placed at goal =
+      let s : State.State = model_of abi setting now in
+      let code : List ℕ = command_code frame.places c in
+      let pc : ℕ = now.cpu.registers.pc in
+      let full : Meaning.Rights = held_rights abi setting now in
+      let held : Holds frame full s = record {
+        pointer = at.pointer;
+        thread = at.thread;
+        image = at.image;
+        may_read = refl;
+        may_write = refl;
+        low = low;
+        bytes = subst (λ m. (x : ℕ) → m x < 256) (sym at.mem) at.are_bytes;
+      } in
+      let can_now : CanRun frame full now.cpu.bytes c =
+        can_run_more {frame = frame} {rights = rights} within c
+          (subst (λ m. CanRun frame rights m c) (sym at.mem) can) in
+      command_reaches abi setting Goal frame full c now fits cov held can_now placed.words
+        placed.aligned placed.ends placed.small
+        λ t fit count more done.
+          goal (cpu_of t fit) now.steps count
+            (record {
+              pointer = done.high 29 omega ∙ at.pointer;
+              thread = done.high 28 omega ∙ at.thread;
+              image = done.high 27 omega ∙ at.image;
+              mem = done.mem ∙ ap (after frame c) at.mem;
+              are_bytes = after_has_bytes frame c bytes at.are_bytes;
+            })
+            (done.high, done.sp) done.pc omega more
+
+  -- THEOREM. For the A64 backend, every command that the compiler covers performs, in the neutral sense, what
+  -- upstream's `after` says it means.
+  pub performs : (frame : Frame) (rights : Meaning.Rights) (c : Command)
+      → Compiles c
+      → Performs (a64 abi) setting (a64_backend abi) frame rights c
+  performs frame rights c cov Goal now bytes can suits placed at goal =
+      performs_on frame rights c cov Goal now bytes can suits.fits suits.within suits.low placed at
+        goal

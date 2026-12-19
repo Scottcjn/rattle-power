@@ -1,0 +1,69 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- For a scratch copy of upstream with patches/neutral-owed/upstream-invariant.patch applied
+-- (it does not check against the unmodified upstream: `IsOwedIn` and `rights_over` are what
+-- the patch adds). What upstream's simulation owes for a statement that compiles to a
+-- command, in the patch's processor-neutral form, is met by the POWER code of the command.
+--
+-- The hypothesis `WritesWritable` is the fact of Avoiding.antt that upstream does not give
+-- at this level.
+
+from PPC64.Core use Profile
+from PPC64Rattle.Avoiding use WritesWritable, suited_from
+from PPC64Rattle.Performs use Kept, backend, command_performs
+from PPC64Rattle.R64 use PlainCommand, command_code, registers
+from PPC64Rattle.Target use Abi, power
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌≤◌
+from RattleFunction.Agreement use IsWellFormed
+from RattleFunction.Processor use Cpu, Setting
+from RattleFunction.Simulation use Reaches, State
+from PPC64Proof.Runs use len
+from RattleMini.Words use Command
+from RattleMiniProof.Invariant use Heap, IsOwedIn, rights_over
+from RattleMiniProof.Machine.Meaning use Frame, after
+from RattleMiniProof.Machine.Scene use Fits
+from std.Path use ap, refl, ◌≡◌
+
+mod _ (p : Profile) (abi : Abi) (setting : Setting) where
+  abbrev heap_of : State (power p abi) → Heap
+  heap_of now = record { memory = now.memory; touched = now.touched }
+
+  pub owed_is_done : (frame : Frame) (stack : ℕ) (Then : (ℕ → ℕ) → Type 0) (command : Command)
+      (Goal : State (power p abi) → Type 0) (now : State (power p abi)) (bytes : ℕ → ℕ)
+      → PlainCommand command
+      → registers command ≤ 10
+      → Fits frame
+      → IsWellFormed setting now.memory now.cpu.bytes
+      → WritesWritable now.memory now.touched
+      → IsOwedIn setting frame stack Then command (heap_of now) bytes
+      → (backend p abi).Placed setting.image (command_code frame.places command)
+          now.cpu.registers.cia
+      → (backend p abi).IsAt setting frame bytes now.cpu
+      → ((cpu : Cpu (power p abi).Registers) (steps instructions : ℕ)
+          → Then cpu.bytes
+          → (backend p abi).IsAt setting frame cpu.bytes cpu
+          → Kept now.cpu cpu
+          → cpu.registers.cia
+            ≡ now.cpu.registers.cia + 4 * len (command_code frame.places command)
+          → now.steps ≤ steps
+          → now.instructions ≤ instructions
+          → Reaches (power p abi) setting Goal
+              (record now { cpu = cpu; steps = steps; instructions = instructions }))
+      → Reaches (power p abi) setting Goal now
+  owed_is_done frame stack Then command Goal now bytes plain room fits valid inside owed placed at
+      rest =
+      let rights = rights_over setting frame stack (heap_of now) in
+      command_performs p abi setting frame rights command plain room Goal now bytes owed.can_run
+        (suited_from p abi setting frame rights now valid inside fits
+          (λ address can. grind (can))
+          (λ address can. grind (can)))
+        placed at
+        (λ cpu steps instructions there kept pc more_steps more_instructions.
+          rest cpu steps instructions
+            (owed.gives cpu.bytes
+              (λ address aside.
+                let same : cpu.bytes ≡ after frame command bytes = there.0 in
+                ap (λ (f : ℕ → ℕ). f address) same))
+            (refl, there.1) kept pc more_steps more_instructions)

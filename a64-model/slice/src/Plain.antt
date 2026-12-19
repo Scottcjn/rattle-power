@@ -1,0 +1,83 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- THEOREM `plain_runs_a64`: a run of the model through plain instruction words that the image holds, in the
+-- terms in which upstream's bootstrap proof runs code: `From` (assembler/specs/Running.antt). It is how
+-- A64 code that is not the code of a command of the word language (the opening, the spills, the leaving)
+-- gets to stand where upstream's proofs step through x86 instructions.
+--
+-- From a core at `from`, the goal is reached if, for whatever registers show that core, the model runs the
+-- words, staying inside them, to a state at their end from whose core the goal is reached.
+use A64.Proc.Processor as Model
+from A64.Proc.Ranged use agrees_of, ranged_reaches
+from A64.Proc.Reaches use Placed, model_of
+use A64.State as State
+from A64.Theorem use len
+use A64.Up.Run as Run
+from A64.Width use Narrow
+from A64Slice.Chip use a64_chip
+from A64Slice.Runs use a64_runner, abi_of
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌
+from Rattle.assembler.specs.Follows use HasCode, Shows, core_of
+from Rattle.assembler.specs.Lemmas.Running use From, Goal, Runner, World, state_of
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Machine use Core
+use Rattle.assembler.specs.Running as Running
+from RattleFunction.Processor use Setting
+from std.List use List
+from std.Path use refl, subst, sym, ◌≡◌
+
+mod _ {linked : Linked} (abi : Running.Abi a64_chip) (setting : Setting)
+    (has : HasCode setting.image linked) where
+  abbrev runner : Runner linked
+  runner = a64_runner abi setting has
+
+  -- The same when the run ends somewhere else than after the words (a branch out of them): `to` is where.
+  pub jump_runs_a64 :
+      (goal : Goal runner) (w : World runner) (code : List ℕ) (from to : ℕ) (s : Core)
+      → Placed setting.image from code
+      → from % 4 ≡ 0
+      → ((registers : Model.Registers) (steps count : ℕ)
+          → Shows a64_chip registers from s
+          → (t : State.State) × Run.Reaches from
+              (from + 4 * len code)
+              (model_of (abi_of abi) setting (state_of w registers s.bytes steps count))
+              t
+            × (t.pc ≡ to)
+            × ((fit : Narrow t) → From goal w to (core_of a64_chip (Model.cpu_of t fit))))
+      → From goal w from s
+  jump_runs_a64 goal w code from to s placed aligned rest = record {
+    reaches = λ registers steps count shows counts.
+        let (t, run, pc, next) = rest registers steps count shows in
+        ranged_reaches (abi_of abi) setting goal.Holds from (len code)
+          (state_of w registers s.bytes steps count) t run
+          (subst (λ x. x % 4 ≡ 0) (sym shows.is_at) aligned) aligned
+          (agrees_of code setting.image from placed)
+          λ fit count' more.
+            (next fit).reaches (Model.cpu_of t fit).registers steps count'
+              (record {
+                is_at = pc;
+                register = refl;
+                xmm = refl;
+                wide = refl;
+                flags = runner.follows.has_unknown_flags (Model.cpu_of t fit).registers;
+              })
+              (omega (counts, more));
+  }
+
+  pub plain_runs_a64 : (goal : Goal runner) (w : World runner) (code : List ℕ) (from : ℕ) (s : Core)
+      → Placed setting.image from code
+      → from % 4 ≡ 0
+      → ((registers : Model.Registers) (steps count : ℕ)
+          → Shows a64_chip registers from s
+          → (t : State.State) × Run.Reaches from
+              (from + 4 * len code)
+              (model_of (abi_of abi) setting (state_of w registers s.bytes steps count))
+              t
+            × (t.pc ≡ from + 4 * len code)
+            × ((fit : Narrow t)
+                → From goal w (from + 4 * len code) (core_of a64_chip (Model.cpu_of t fit))))
+      → From goal w from s
+  plain_runs_a64 goal w code from s placed aligned rest =
+      jump_runs_a64 goal w code from (from + 4 * len code) s placed aligned rest

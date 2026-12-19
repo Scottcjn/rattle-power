@@ -1,0 +1,67 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- A command's code as a linked program: the run from its start reaches its end, and is
+-- never stuck on the way.
+
+from PPC64.Core use Core, Profile, Rights
+from PPC64.Machine use done, steps
+from PPC64Proof.Loaded use HasCode, Lies, Linked
+from PPC64Proof.Runs use len
+from PPC64Proof.Safe use goes_on, goes_on_before, is_fault, is_stuck, never_faults, never_stuck
+from PPC64Words.CommandRuns use Performed, Protected, command_runs
+from PPC64Words.Meaning use CanRun, Frame, after
+from PPC64Words.P64 use command_code, registers
+from PPC64Words.Reaches use Reaches, lies_at
+from PPC64Words.WordRuns use IsAt
+from PPC64Words.Words use Command
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from std.Bool use false, true
+from std.Path use sym, ◌∙◌, ◌≡◌
+
+-- The text of the linked program is the code of c, from its start to its end.
+pub record Holds (l : Linked) (c : Command) : Type 0 where
+  pub lies : Lies l.text l.start (command_code c)
+  pub ends : l.end ≡ l.start + 4 * len (command_code c)
+
+-- From s, `count` steps end in `last`, at the end of the program, with memory as the
+-- command leaves it. At every step up to there the processor went on: it was not stuck, met
+-- no fault and made no system call.
+pub record Finishes (p : Profile) (rights : Rights) (l : Linked) (frame : Frame) (c : Command) (s : Core) : Type 0 where
+  pub last : Core
+  pub count : ℕ
+  pub runs : steps p rights count s ≡ done last
+  pub went_on : (k : ℕ) → k ≤ count → goes_on (steps p rights k s) ≡ true
+  pub never_stuck : (k : ℕ) → k ≤ count → is_stuck (steps p rights k s) ≡ false
+  pub never_faults : (k : ℕ) → k ≤ count → is_fault (steps p rights k s) ≡ false
+  pub at_end : last.cia ≡ l.end
+  pub bytes : last.bytes ≡ after frame c s.bytes
+  pub has : HasCode l.text rights last.bytes
+
+pub program_finishes :
+    (p : Profile) (rights : Rights) (l : Linked) (frame : Frame) (c : Command)
+    → Protected l.text rights
+    → Holds l c
+    → registers c ≤ 10
+    → len (command_code c) < 2 ^ 22
+    → (s : Core)
+    → s.cia ≡ l.start
+    → HasCode l.text rights s.bytes
+    → IsAt frame s
+    → CanRun frame rights s.bytes c
+    → Finishes p rights l frame c s
+program_finishes p rights l frame c protected holds fits short s at has is_at can =
+    let done_it : Performed p rights l.text frame c s =
+          command_runs p rights l.text frame protected c fits short s
+            (lies_at l.text (command_code c) l.start s.cia at holds.lies) has is_at can in
+    record {
+      last = done_it.last;
+      count = done_it.reaches.count;
+      runs = done_it.reaches.runs;
+      went_on = λ k le. goes_on_before p rights k done_it.reaches.count s done_it.last done_it.reaches.runs le;
+      never_stuck = λ k le. never_stuck p rights k done_it.reaches.count s done_it.last done_it.reaches.runs le;
+      never_faults = λ k le. never_faults p rights k done_it.reaches.count s done_it.last done_it.reaches.runs le;
+      at_end = done_it.cia ∙ omega (at, holds.ends);
+      bytes = done_it.bytes;
+      has = done_it.has;
+    }

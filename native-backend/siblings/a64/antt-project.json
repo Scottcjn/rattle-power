@@ -1,0 +1,24 @@
+{
+  "name": "A64",
+  "mounts": {
+    "std": "/path/to/build/rattle-a64-model/upstream-copy/antt/lib",
+    "native": "/path/to/build/rattle-a64-model/upstream-copy/antt/lib/native",
+    "Rattle.assembler": "/path/to/build/rattle-a64-model/upstream-copy/rattle/build/mounts/assembler",
+    "RattleLemmas": "/path/to/build/rattle-a64-model/upstream-copy/rattle/compiler/lemmas",
+    "RattleMini": "/path/to/build/rattle-a64-model/upstream-copy/rattle/bootstrap/backend",
+    "RattleMiniProof": "/path/to/build/rattle-a64-model/upstream-copy/rattle/bootstrap/proof",
+    "RattleFunction": "/path/to/build/rattle-a64-model/upstream-copy/rattle/compiler/backend/refinement/function",
+    "RattleDenotation": "/path/to/build/rattle-a64-model/upstream-copy/rattle/logic/semantics/denotation",
+    "RattleInstances": "/path/to/build/rattle-a64-model/upstream-copy/rattle/compiler/backend/refinement/instances",
+    "RattleLanguage": "/path/to/build/rattle-a64-model/upstream-copy/rattle/logic/semantics/language",
+    "RattleMachine": "/path/to/build/rattle-a64-model/upstream-copy/rattle/logic/semantics/machine",
+    "RattleMemory": "/path/to/build/rattle-a64-model/upstream-copy/rattle/logic/semantics/memory",
+    "RattleTrees": "/path/to/build/rattle-a64-model/upstream-copy/rattle/logic/semantics/trees",
+    "Rattle.x64_refinement": "/path/to/build/rattle-a64-model/upstream-copy/rattle/build/mounts/x64_refinement"
+  },
+  "native-extensions": [
+    "nat",
+    "char",
+    "string"
+  ]
+}

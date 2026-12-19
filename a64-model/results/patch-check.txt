@@ -1,0 +1,6 @@
+src/Machine/Neutral.antt: note: 1 note(s) or warning(s) in 1 imported module(s) aren't shown. `antt report src
+src/Machine/Neutral.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes; from the cache ON TRUST, neithe
+exit 0
+src/Machine/NeutralX64.antt: note: 1 note(s) or warning(s) in 1 imported module(s) aren't shown. `antt report 
+src/Machine/NeutralX64.antt: 3 declaration(s) admitted, 0 rejected, 0 with holes; from the cache ON TRUST, nei
+exit 0

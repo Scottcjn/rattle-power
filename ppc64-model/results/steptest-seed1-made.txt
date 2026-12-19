@@ -1,0 +1,136 @@
+600 programs, 1 to 101 instructions; the model says: 503 run to the end, 97 fault
+programs with each kind of instruction (ending at the end, ending in a fault):
+  access base r27 displacement positive          148   25
+  access base r27 displacement zero                1    0
+  access base r28 displacement negative          131   26
+  access base r29 displacement positive          129   23
+  access base r30 displacement negative           70   19
+  access base r30 displacement positive           69   23
+  access base r30 displacement zero                2    0
+  access base r31 displacement positive          135   30
+  access base r31 displacement zero                2    0
+  b forward                                       49    7
+  b forward lk                                    40    2
+  ba                                             136   23
+  ba lk                                           87   19
+  ba to a place that is not mapped                10   22
+  bc backward bo=0                                20    3
+  bc backward bo=0 lk                             18    2
+  bc backward bo=10                               25    5
+  bc backward bo=10 lk                            13    4
+  bc backward bo=16                               16    6
+  bc backward bo=16 lk                            19    1
+  bc backward bo=18                               26    1
+  bc backward bo=18 lk                            15    3
+  bc backward bo=2                                30    2
+  bc backward bo=2 lk                             20    4
+  bc backward bo=24                               24    9
+  bc backward bo=24 lk                            22    2
+  bc backward bo=25                               22    4
+  bc backward bo=25 lk                            12    7
+  bc backward bo=26                               14    7
+  bc backward bo=26 lk                            14    2
+  bc backward bo=27                               17    7
+  bc backward bo=27 lk                            14    4
+  bc backward bo=8                                26    2
+  bc backward bo=8 lk                             15    3
+  bc forward bo=0                                  8    4
+  bc forward bo=0 lk                               7    2
+  bc forward bo=10                                10    1
+  bc forward bo=10 lk                              8    3
+  bc forward bo=12                                 8    1
+  bc forward bo=12 lk                              2    2
+  bc forward bo=14                                10    5
+  bc forward bo=14 lk                              9    2
+  bc forward bo=15                                 6    2
+  bc forward bo=15 lk                              7    0
+  bc forward bo=16                                11    0
+  bc forward bo=16 lk                              5    2
+  bc forward bo=18                                12    1
+  bc forward bo=18 lk                              7    0
+  bc forward bo=2                                  5    3
+  bc forward bo=2 lk                               7    3
+  bc forward bo=20                                 9    0
+  bc forward bo=20 lk                              7    1
+  bc forward bo=24                                12    3
+  bc forward bo=24 lk                              9    1
+  bc forward bo=25                                 8    2
+  bc forward bo=25 lk                              7    3
+  bc forward bo=26                                 8    2
+  bc forward bo=26 lk                              8    2
+  bc forward bo=27                                 9    3
+  bc forward bo=27 lk                              6    0
+  bc forward bo=4                                 14    2
+  bc forward bo=4 lk                               9    1
+  bc forward bo=6                                 11    3
+  bc forward bo=6 lk                               8    2
+  bc forward bo=7                                 12    0
+  bc forward bo=7 lk                               9    1
+  bc forward bo=8                                 12    1
+  bc forward bo=8 lk                               3    0
+  bca                                             18   15
+  bcctr bo=12                                     25    3
+  bcctr bo=12 lk                                  17    5
+  bcctr bo=14                                     26    5
+  bcctr bo=14 lk                                  19    4
+  bcctr bo=15                                     29    4
+  bcctr bo=15 lk                                  15    9
+  bcctr bo=20                                     25    5
+  bcctr bo=20 lk                                  20    2
+  bcctr bo=4                                      24    9
+  bcctr bo=4 lk                                   14    2
+  bcctr bo=6                                      31    5
+  bcctr bo=6 lk                                   29    4
+  bcctr bo=7                                      33    8
+  bcctr bo=7 lk                                   26    7
+  bcl backward bo=20                             116   13
+  bclr bo=0                                       10    2
+  bclr bo=0 lk                                     7    2
+  bclr bo=10                                       9    2
+  bclr bo=10 lk                                    6    1
+  bclr bo=12                                      41    6
+  bclr bo=12 lk                                    7    1
+  bclr bo=14                                      40    6
+  bclr bo=14 lk                                    2    4
+  bclr bo=15                                      41    5
+  bclr bo=15 lk                                    7    2
+  bclr bo=16                                      16    2
+  bclr bo=16 lk                                    8    0
+  bclr bo=18                                      11    1
+  bclr bo=18 lk                                    6    0
+  bclr bo=2                                       11    1
+  bclr bo=2 lk                                     5    2
+  bclr bo=20                                      42    9
+  bclr bo=20 lk                                   16    1
+  bclr bo=24                                       7    4
+  bclr bo=24 lk                                    4    1
+  bclr bo=25                                      12    2
+  bclr bo=25 lk                                    6    4
+  bclr bo=26                                      18    3
+  bclr bo=26 lk                                    8    0
+  bclr bo=27                                       7    4
+  bclr bo=27 lk                                   11    4
+  bclr bo=4                                       44    3
+  bclr bo=4 lk                                     8    1
+  bclr bo=6                                       41    6
+  bclr bo=6 lk                                    10    1
+  bclr bo=7                                       31    8
+  bclr bo=7 lk                                     7    1
+  bclr bo=8                                       14    2
+  bclr bo=8 lk                                     1    1
+  bl backward                                    200   41
+  blr                                            214   40
+  blr lk                                         103   16
+  load Bits16                                     78   20
+  load Bits32                                     89   20
+  load Bits64                                     82   18
+  load Bits8                                     103   11
+  load base 0                                      6   27
+  load from the program                           26    7
+  store Bits16                                    89   23
+  store Bits32                                    89   21
+  store Bits64                                   101   16
+  store Bits8                                     85   25
+  store base 0                                     9   25
+  store into the program                           0   20
+9cd499f4ca94a00b3a869ecc503a3eff334dd09b658f982232f13b47903a48c6  bundle.tgz

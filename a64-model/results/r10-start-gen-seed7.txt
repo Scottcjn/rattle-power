@@ -1,0 +1,6 @@
+t00  no change: 30 programs
+t01  the region is mapped for reading only: 30 programs
+t02  X25 is twice the region's size, not its end: 30 programs
+t03  the overflow routine is the undefined word: 30 programs
+t04  the limit is 2056, not in the region: 30 programs
+t05  the panic routine is the breakpoint: 30 programs

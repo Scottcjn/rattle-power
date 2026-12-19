@@ -1,0 +1,158 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Division of a number below 2^128 by 128 rounds of shift and subtract, as a function on numbers, and the
+-- proof that it gives the quotient and the remainder. This file imports nothing of any processor: a backend
+-- shows that its loop body does `round_r` and `round_a` (`round_words` says so for two-word registers and
+-- carries), keeps `Inv` by `inv_round`, and gets the result from `inv_end`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleNeutral.LongDivision use Dividing, bit, divide_first, divided, divides_on, remainder_low
+from native.Bool use leb
+from std.Bool use Bool, cond, false, true
+from std.Path use refl, subst, ◌≡◌
+
+-- One round. `r` is the remainder so far and `a` holds the dividend's bits that are left, in its high end,
+-- above the quotient's bits so far. The top bit of `a` comes into `r`; if the divisor fits it is subtracted;
+-- `a` moves up by one and takes the new quotient bit.
+unfoldable pub fits : (b r a : ℕ) → Bool
+fits b r a = leb b (2 * r + a / 2 ^ 127)
+
+unfoldable pub round_r : (b r a : ℕ) → ℕ
+round_r b r a = cond (fits b r a) (2 * r + a / 2 ^ 127 - b) (2 * r + a / 2 ^ 127)
+
+unfoldable pub round_a : (b r a : ℕ) → ℕ
+round_a b r a = 2 * a % 2 ^ 128 + cond (fits b r a) 1 0
+
+-- After k rounds on the dividend a0 and the divisor b: the remainder is r and the dividend's register holds
+-- a. This is `Dividing` of the shared module with its count of rounds left turned round.
+pub record Inv (a0 b k r a : ℕ) : Type 0 where
+  pub left : ℕ
+  pub count : k + left ≡ 128
+  pub small : a0 < 2 ^ 128
+  pub held : Dividing a0 b left a r
+
+pub inv_start : (a0 b : ℕ) → a0 < 2 ^ 128 → 0 < b → Inv a0 b 0 0 a0
+inv_start a0 b h pos = record {
+  left = 128;
+  count = refl;
+  small = h;
+  held = divide_first a0 b h pos;
+}
+
+-- the round of this file is the round of the shared module
+same_round : (b r a : ℕ) (t : Bool)
+    → (2 * (a % 2 ^ 127) + bit t ≡ 2 * a % 2 ^ 128 + cond t 1 0)
+      × (2 * r + a / 2 ^ 127 - bit t * b ≡ cond t (2 * r + a / 2 ^ 127 - b) (2 * r + a / 2 ^ 127))
+same_round b r a true = (omega, omega)
+same_round b r a false = (omega, omega)
+
+moved : (N D n W W' R R' : ℕ) → W ≡ W' → R ≡ R' → Dividing N D n W R → Dividing N D n W' R'
+moved N D n W W' R R' e1 e2 d =
+    subst (λ z. Dividing N D n W' z) e2 (subst (λ z. Dividing N D n z R) e1 d)
+
+pub inv_round :
+    (a0 b k r a : ℕ) → Inv a0 b k r a → k < 128 → Inv a0 b (suc k) (round_r b r a) (round_a b r a)
+unfolding round_r round_a fits
+inv_round a0 b k r a inv h = go inv.left inv.count inv.held
+  where
+    go : (left : ℕ)
+        → k + left ≡ 128
+        → Dividing a0 b left a r
+        → Inv a0 b (suc k) (round_r b r a) (round_a b r a)
+    go zero e d = absurd (omega (e, h))
+    go (suc n) e d =
+        let same = same_round b r a (leb b (2 * r + a / 2 ^ 127)) in
+        record {
+          left = n;
+          count = omega e;
+          small = inv.small;
+          held = moved a0 b n _ _ _ _ same.0 same.1 (divides_on a0 b n a r d);
+        }
+
+by_test : {Goal : Type 0} (test : Bool) → (test ≡ true → Goal) → (test ≡ false → Goal) → Goal
+by_test true holds otherwise = holds refl
+by_test false holds otherwise = otherwise refl
+
+-- Before each of the 128 rounds the remainder is below 2^127 (`remainder_low` of RattleNeutral.LongDivision), so moving
+-- it up by one bit loses nothing; and after the round it is below the divisor.
+pub round_fits : (a0 b k r a : ℕ) → Inv a0 b k r a → k < 128 → (r < 2 ^ 127) × (round_r b r a < b)
+round_fits a0 b k r a inv h =
+    (go inv.left inv.count inv.held, (inv_round a0 b k r a inv h).held.less)
+  where
+    go : (left : ℕ) → k + left ≡ 128 → Dividing a0 b left a r → r < 2 ^ 127
+    go zero e d = absurd (omega (e, h))
+    go (suc n) e d = remainder_low a0 b n a r d inv.small
+
+pub inv_end : (a0 b r a : ℕ) → Inv a0 b 128 r a → (r ≡ a0 % b) × (a ≡ a0 / b)
+inv_end a0 b r a inv =
+    let none : inv.left ≡ 0 = omega inv.count in
+    let d : Dividing a0 b 0 a r = subst (λ z. Dividing a0 b z a r) none inv.held in
+    let r' = divided a0 b a r d in (r'.1, r'.0)
+
+-- The same round on numbers held as two 64-bit words each, said with carries: what a processor with
+-- add-with-carry and subtract-with-carry computes.
+
+-- The remainder (rl, rh) moved up by one, with the top bit of the dividend's high word `ah` coming in.
+abbrev pub shifted_low : (rl ah : ℕ) → ℕ
+shifted_low rl ah = (rl + rl + ah / 2 ^ 63) % 2 ^ 64
+
+abbrev pub shifted_high : (rl rh ah : ℕ) → ℕ
+shifted_high rl rh ah = (rh + rh + (rl + rl + ah / 2 ^ 63) / 2 ^ 64) % 2 ^ 64
+
+-- (xl, xh) less the divisor (bl, bh), by adding the complement with a carry in of 1, and the carry out: 1 if
+-- the divisor fits
+abbrev pub less_low : (xl bl : ℕ) → ℕ
+less_low xl bl = (xl + (2 ^ 64 - 1 - bl) + 1) % 2 ^ 64
+
+abbrev pub less_high : (xl xh bl bh : ℕ) → ℕ
+less_high xl xh bl bh = (xh + (2 ^ 64 - 1 - bh) + (xl + (2 ^ 64 - 1 - bl) + 1) / 2 ^ 64) % 2 ^ 64
+
+abbrev pub fits_bit : (xl xh bl bh : ℕ) → ℕ
+fits_bit xl xh bl bh = (xh + (2 ^ 64 - 1 - bh) + (xl + (2 ^ 64 - 1 - bl) + 1) / 2 ^ 64) / 2 ^ 64
+
+-- the dividend (al, ah) moved up by one, with the new quotient bit coming in
+abbrev pub next_low : (al bit : ℕ) → ℕ
+next_low al bit = (al + al + bit) % 2 ^ 64
+
+abbrev pub next_high : (al ah bit : ℕ) → ℕ
+next_high al ah bit = (ah + ah + (al + al + bit) / 2 ^ 64) % 2 ^ 64
+
+-- The round on words. If the new remainder (rl', rh') is the difference where the divisor fits and the moved
+-- remainder where it does not, then the words are the round's numbers. The remainder before the round is
+-- below 2^127 (`round_fits` above), so moving it up loses no bit.
+pub round_words : (al ah rl rh bl bh rl' rh' : ℕ)
+    → al < 2 ^ 64
+    → ah < 2 ^ 64
+    → bl < 2 ^ 64
+    → bh < 2 ^ 64
+    → rl < 2 ^ 64
+    → rl + 2 ^ 64 * rh < 2 ^ 127
+    → (fits_bit (shifted_low rl ah) (shifted_high rl rh ah) bl bh ≡ 1
+        → (rl' ≡ less_low (shifted_low rl ah) bl)
+          × (rh' ≡ less_high (shifted_low rl ah) (shifted_high rl rh ah) bl bh))
+    → (fits_bit (shifted_low rl ah) (shifted_high rl rh ah) bl bh ≡ 0
+        → (rl' ≡ shifted_low rl ah) × (rh' ≡ shifted_high rl rh ah))
+    → (rl' + 2 ^ 64 * rh' ≡ round_r (bl + 2 ^ 64 * bh) (rl + 2 ^ 64 * rh) (al + 2 ^ 64 * ah))
+      × (next_low al (fits_bit (shifted_low rl ah) (shifted_high rl rh ah) bl bh)
+            + 2 ^ 64 * next_high al ah (fits_bit (shifted_low rl ah) (shifted_high rl rh ah) bl bh)
+          ≡ round_a (bl + 2 ^ 64 * bh) (rl + 2 ^ 64 * rh) (al + 2 ^ 64 * ah))
+unfolding round_r round_a fits
+round_words al ah rl rh bl bh rl' rh' h1 h2 h5 h6 h3 small taken left =
+    let top : (al + 2 ^ 64 * ah) / 2 ^ 127 ≡ ah / 2 ^ 63 = omega (h1, h2) in
+    by_test (leb (bl + 2 ^ 64 * bh) (2 * (rl + 2 ^ 64 * rh) + (al + 2 ^ 64 * ah) / 2 ^ 127))
+      (λ fit.
+        let le : bl + 2 ^ 64 * bh ≤ 2 * (rl + 2 ^ 64 * rh) + (al + 2 ^ 64 * ah) / 2 ^ 127 =
+          grind fit in
+        let one : fits_bit (shifted_low rl ah) (shifted_high rl rh ah) bl bh ≡ 1 =
+          omega (h1, h2, h3, h5, h6, small, le, top) in
+        let got : (rl' ≡ less_low (shifted_low rl ah) bl)
+            × (rh' ≡ less_high (shifted_low rl ah) (shifted_high rl rh ah) bl bh) =
+          taken one in
+        rw fit (omega (h1, h2, h3, h5, h6, small, le, top, got.0, got.1), omega (h1, h2, one)))
+      λ unfit.
+        let lt : 2 * (rl + 2 ^ 64 * rh) + (al + 2 ^ 64 * ah) / 2 ^ 127 < bl + 2 ^ 64 * bh =
+          grind unfit in
+        let none : fits_bit (shifted_low rl ah) (shifted_high rl rh ah) bl bh ≡ 0 =
+          omega (h1, h2, h3, h5, h6, small, lt, top) in
+        let got : (rl' ≡ shifted_low rl ah) × (rh' ≡ shifted_high rl rh ah) = left none in
+        rw unfit (omega (h1, h2, h3, h5, h6, small, lt, top, got.0, got.1), omega (h1, h2, none))

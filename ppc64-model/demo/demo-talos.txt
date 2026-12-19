@@ -1,0 +1,8 @@
+5d9c1989f2abc9a0d775c60f9b80604a6899c4622d2b50882df6750c53bb1897  demo.elf
+e7aa5e4fb457b41073e132c2e6032478d402afc81e918b56e060cf3ac85cf0ce  demo-other.elf
+demo.elf exit status 186
+demo-other.elf exit status 100
+ppc64le
+cpu		: POWER9 (raw), altivec supported
+revision	: 2.3 (pvr 004e 1203)
+page size 65536

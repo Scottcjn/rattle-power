@@ -1,0 +1,6 @@
+mutant 7 (fill_loop = if_zero_jump 5 5 ++ (Store One 5 3 0): check exit 1; commands whose bytes differ: 58; exit programs whose status differs: 0
+mutant 8 (Addi 3 3 1 ∷ Addi 4 4 2 ∷ close 8)): check exit 1; commands whose bytes differ: 106; exit programs whose status differs: 0
+mutant 9 (either 6 (move 6 3 ∷ move 7 4 ∷ below_code 6)): check exit 1; commands whose bytes differ: 35; exit programs whose status differs: 0
+mutant 10 ((load_constant 5 (size * count) ++ copy_loop)): check exit 1; commands whose bytes differ: 67; exit programs whose status differs: 0
+mutant 11 (Load One 6 4 0 ∷ Store One 6 3 1 ∷ close 8)): check exit 1; commands whose bytes differ: 33; exit programs whose status differs: 0
+mutant 12 (fill_loop = if_zero_jump 5 5 ++ (Store One 4 3 0 ∷ Addi 3 3 1 ∷ close 5)): check exit 1; commands whose bytes differ: 60; exit programs whose status differs: 60

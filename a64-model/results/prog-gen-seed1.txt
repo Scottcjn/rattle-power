@@ -1,0 +1,1 @@
+programs: 400  words: 40367  by kind: {'b': 1801, 'b.cond': 1353, 'bl': 577, 'br/blr/ret': 2057, 'cbz/cbnz': 1170, 'load': 3836, 'other': 26003, 'store': 3570}  programs the model ends in a fault: 0

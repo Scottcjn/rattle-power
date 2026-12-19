@@ -1,0 +1,6 @@
+src/Lib.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+src/Power.antt:5:23: TypeMismatch: in `power64le_is_x86_64`: computed as far as they go, the two types differ only where one has `4096` (expected) and the other has `65536` (found)
+  expected type `power64le ≡ x86_64`, but this has type `power64le ≡ power64le`
+src/Power.antt: 0 declaration(s) admitted, 1 rejected, 0 with holes
+antt-project.json: library `TargetTest`: 2 module(s) (1 with errors), 2 declaration(s) admitted, 1 not, with 42 module(s) of its dependencies (42 elaborated); native code enabled (nat, char, string: "native-extensions" in the project file): it answered in the checks of 92 kernel item(s) of this library or of what it reaches
+antt-project.json: 1 library checked together: 2 module(s), 1 with errors, 2 declaration(s) admitted, 1 not, in 0.88 s

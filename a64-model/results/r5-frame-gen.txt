@@ -1,0 +1,5 @@
+f00  no change: 40 programs, locals 0..3760
+f01  the prologue saves X30 and X27 in each other's place: 40 programs, locals 0..3760
+f02  the epilogue gives back 16 bytes of the save area only: 40 programs, locals 0..3760
+f03  the prologue's ADR is one word off: 40 programs, locals 0..3760
+f04  the epilogue reloads X29 from the return address's place: 40 programs, locals 0..3760

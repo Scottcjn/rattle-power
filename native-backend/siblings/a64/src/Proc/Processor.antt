@@ -1,0 +1,127 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- A64 as a `Processor` of upstream's compiler/backend/refinement/function/src/Processor.antt. The
+-- backend supplies the ABI, as for x86 there. One step is the model's `exec_word` on the word that the
+-- image holds at the program counter.
+--
+-- Limit: under `atomic` rights nothing may run (this model has no atomic instruction), so upstream's
+-- rules `by_cache` and `by_atomic` cannot be used with this instance.
+from A64.Exec use exec_word, next
+use A64.State
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌
+from RattleDenotation.Program use Program
+from RattleFunction.Cache use Cache
+from RattleFunction.Processor use
+    Cpu, Encoding, Image, Processor, Rights, Routine, Setting, atomic, plain
+from RattleLanguage.Bytes use in_range
+from RattleLanguage.Value use Value
+from std.Bool use Bool, cond, false
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- X0 .. X30, the stack pointer, the program counter and the four flags
+pub record Registers : Type 0 where
+  pub regs : ℕ → ℕ
+  pub sp : ℕ
+  pub pc : ℕ
+  pub flag_n : Bool
+  pub flag_z : Bool
+  pub flag_c : Bool
+  pub flag_v : Bool
+
+-- the model's state for a processor thread with these rights
+abbrev pub state_of : (readable writable : ℕ → Bool) → Cpu Registers → State.State
+state_of readable writable cpu = record {
+  regs = cpu.registers.regs;
+  sp = cpu.registers.sp;
+  pc = cpu.registers.pc;
+  flag_n = cpu.registers.flag_n;
+  flag_z = cpu.registers.flag_z;
+  flag_c = cpu.registers.flag_c;
+  flag_v = cpu.registers.flag_v;
+  mem = cpu.bytes;
+  may_read = readable;
+  may_write = writable;
+}
+
+abbrev pub cpu_of : State.State → Cpu Registers
+cpu_of s = record {
+  registers = record {
+    regs = s.regs;
+    sp = s.sp;
+    pc = s.pc;
+    flag_n = s.flag_n;
+    flag_z = s.flag_z;
+    flag_c = s.flag_c;
+    flag_v = s.flag_v;
+  };
+  bytes = s.mem;
+}
+
+abbrev pub rights_state : Rights → Cpu Registers → State.State
+rights_state (plain readable writable) cpu = state_of readable writable cpu
+rights_state (atomic access) cpu = state_of (λ a. false) (λ a. false) cpu
+
+-- a byte of the image's code
+abbrev pub code_byte : Image → ℕ → Option ℕ
+code_byte image address = cond (in_range image.code address) (image.bytes address) none
+
+abbrev pub join : Option ℕ → Option ℕ → Option ℕ → Option ℕ → Option ℕ
+join (some a) (some b) (some c) (some d) =
+    some (a % 256 + b % 256 * 256 + c % 256 * 65536 + d % 256 * 16777216)
+join _ _ _ _ = none
+
+-- the instruction word in the image's code at an address, low byte first
+abbrev pub fetch : Image → ℕ → Option ℕ
+fetch image address =
+    join (code_byte image address) (code_byte image (address + 1)) (code_byte image (address + 2))
+      (code_byte image (address + 3))
+
+-- The next instruction is in the image's code, and the model completes it: it is no supervisor call, no
+-- undefined word, and it reads and writes only what the rights allow.
+abbrev pub MayRun : Image → Rights → Cpu Registers → Type 0
+MayRun image (plain readable writable) cpu =
+    (word : ℕ) × (fetch image cpu.registers.pc ≡ some word)
+    × (t : State.State) × (exec_word word (state_of readable writable cpu) ≡ next t)
+MayRun image (atomic access) cpu = ⊥
+
+abbrev pub Step : Image → Rights → (before after : Cpu Registers) → Type 0
+Step image (plain readable writable) before after =
+    (word : ℕ) × (fetch image before.registers.pc ≡ some word)
+    × (t : State.State) × (exec_word word (state_of readable writable before) ≡ next t)
+    × (after ≡ cpu_of t)
+Step image (atomic access) before after = ⊥
+
+-- `Processor` describes these. (The same fields as upstream's x86 `Abi`.)
+pub record Abi : Type 1 where
+  pub Tables : Type 0
+  pub Passes :
+      Setting
+      → Tables
+      → Encoding
+      → (is_private : ℕ → Bool) → Routine
+      → List Value
+      → Cpu Registers
+      → Type 0
+  pub Returns :
+      Setting → Encoding → Routine → List Value → Cpu Registers → Value → Cpu Registers → Type 0
+  pub frame_top : Setting → Routine → List Value → Cpu Registers → ℕ
+  pub is_lent : Setting → Routine → List Value → Cpu Registers → ℕ → Bool
+  pub cache : Program → Image → Cache Tables
+
+abbrev pub a64 : Abi → Processor
+a64 abi = record {
+  Registers = Registers;
+  program_counter = λ registers. registers.pc;
+  MayRun = MayRun;
+  Step = Step;
+  Passes = abi.Passes;
+  Returns = abi.Returns;
+  frame_top = abi.frame_top;
+  is_lent = abi.is_lent;
+  Tables = abi.Tables;
+  cache = abi.cache;
+}

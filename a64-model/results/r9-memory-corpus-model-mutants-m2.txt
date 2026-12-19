@@ -1,0 +1,20 @@
+model mutant 1: no alignment rule
+programs: 1800  pass: 1400 (of these, died of SIGSEGV as the model's fault says: 499; of SIGBUS as the model's misaligned stack pointer says: 0)  fail: 400  machine: aarch64 7.0.0-44-generic
+status 1
+left in VM folder: 0
+left in Mac folder: 0
+model mutant 2: a store with Rt = 31 stores SP, not zero
+programs: 1800  pass: 1787 (of these, died of SIGSEGV as the model's fault says: 499; of SIGBUS as the model's misaligned stack pointer says: 400)  fail: 13  machine: aarch64 7.0.0-44-generic
+status 1
+left in VM folder: 0
+left in Mac folder: 0
+model mutant 3: a load's offset is not scaled by the size
+programs: 1800  pass: 1758 (of these, died of SIGSEGV as the model's fault says: 499; of SIGBUS as the model's misaligned stack pointer says: 400)  fail: 42  machine: aarch64 7.0.0-44-generic
+status 1
+left in VM folder: 0
+left in Mac folder: 0
+model mutant 4: a store needs the right to read, not to write
+programs: 1800  pass: 1695 (of these, died of SIGSEGV as the model's fault says: 394; of SIGBUS as the model's misaligned stack pointer says: 400)  fail: 105  machine: aarch64 7.0.0-44-generic
+status 1
+left in VM folder: 0
+left in Mac folder: 0

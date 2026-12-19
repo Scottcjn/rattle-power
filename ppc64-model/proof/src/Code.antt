@@ -1,0 +1,144 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- What the compiler's instructions do, one by one, and what the code of an expression does.
+
+from PPC64.Bits use add3, complement, mask, rotl, sext
+from PPC64.Exec use
+    addends, arith, arith_sum, carries, execute, imm_records, imm_value, is_sum, logic, logic_value,
+    product, rotate_value, when, access_of, destination, next
+from PPC64.Insn use Addis, Imm, Insn, Ori, Oris, Rldicr, Rotate
+from PPC64.Machine use allowed, call_level, done, perform, step_insn, wraps
+from PPC64.Core use Profile, Rights, Core, advance, gpr_or_zero, set_gpr
+from PPC64Compiler.Compile use code, count, load_constant, move, operate
+from PPC64Compiler.Expr use
+    Bin, BinOp, BitAnd, BitOr, BitXor, Const, Expr, Minus, Plus, Times, Var, apply, eval, height
+from PPC64Proof.Runs use Ran, ran_join, ran_one, ran_value, ran_write
+from Prim.Native.Nat use bit_and, bit_or, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from native.Bits use bit_and-eq-zero, bit_laws, bit_or_self
+from std.Bool use false
+from std.List use [], ◌∷◌
+from std.Path use ap, refl, ◌≡◌
+
+-- ---- single instructions
+
+pub step_move : (p : Profile) (rights : Rights) (r from : ℕ) (s : Core)
+    → step_insn p rights (move r from) s ≡ done (advance (set_gpr r (s.gpr from) s))
+unfolding step_insn perform call_level wraps allowed access_of destination next advance set_gpr execute logic logic_value when
+step_move p rights r from s = ap (λ v. done (advance (set_gpr r v s))) (bit_or_self (s.gpr from))
+
+pub step_operate : (p : Profile) (rights : Rights) (op : BinOp) (r : ℕ) (s : Core)
+    → step_insn p rights (operate op r (suc r)) s
+      ≡ done (advance (set_gpr r (apply op (s.gpr r) (s.gpr (suc r))) s))
+unfolding step_insn perform call_level wraps allowed access_of destination next advance set_gpr execute logic logic_value when operate apply arith arith_sum is_sum carries addends add3 product complement
+step_operate p rights Plus r s = ap (λ v. done (advance (set_gpr r v s))) omega
+step_operate p rights Minus r s = ap (λ v. done (advance (set_gpr r v s))) omega
+step_operate p rights Times r s = refl
+step_operate p rights BitAnd r s = refl
+step_operate p rights BitOr r s = refl
+step_operate p rights BitXor r s = refl
+
+-- ---- constants
+
+or_low16 : (a u : ℕ) → a % 2 ^ 16 ≡ 0 → u < 2 ^ 16 → bit_or a u ≡ a + u
+or_low16 a u h k = grind (bit_laws, bit_and-eq-zero 16)
+
+or_low32 : (a u : ℕ) → a % 2 ^ 32 ≡ 0 → u < 2 ^ 32 → bit_or a u ≡ a + u
+or_low32 a u h k = grind (bit_laws, bit_and-eq-zero 32)
+
+keep_high : (x : ℕ) → x < 2 ^ 64 → bit_and x (2 ^ 64 - 2 ^ 32) ≡ x / 2 ^ 32 * 2 ^ 32
+keep_high x h = grind bit_laws
+
+-- the high half: `lis`, `ori`, and the shift
+lis : ℕ → ℕ
+lis hh = (0 + sext 32 (hh * 2 ^ 16)) % 2 ^ 64
+
+lis_is : (hh : ℕ) → hh < 2 ^ 16
+    → (lis hh % 2 ^ 16 ≡ 0) × (lis hh < 2 ^ 64) × (lis hh * 2 ^ 32 % 2 ^ 64 ≡ hh * 2 ^ 48)
+unfolding lis sext
+lis_is hh a = grind
+
+top : ℕ → ℕ → ℕ
+top hh hl = bit_or (lis hh) hl
+
+top_is : (hh hl : ℕ) → hh < 2 ^ 16 → hl < 2 ^ 16
+    → (top hh hl < 2 ^ 64) × (top hh hl * 2 ^ 32 % 2 ^ 64 ≡ hh * 2 ^ 48 + hl * 2 ^ 32)
+unfolding top
+top_is hh hl a b =
+    (omega (lis_is hh a, or_low16 (lis hh) hl (lis_is hh a).0 b),
+      omega (lis_is hh a, or_low16 (lis hh) hl (lis_is hh a).0 b))
+
+shifted : (hh hl : ℕ) → hh < 2 ^ 16 → hl < 2 ^ 16
+    → bit_and (rotl (top hh hl) 32) (mask 0 31) ≡ hh * 2 ^ 48 + hl * 2 ^ 32
+unfolding rotl mask
+shifted hh hl a b =
+    omega (top_is hh hl a b,
+      keep_high (top hh hl * 2 ^ 32 % 2 ^ 64 + top hh hl / 2 ^ 32) (omega (top_is hh hl a b)))
+
+-- what the five instructions of `load_constant` make of a constant
+built : ℕ → ℕ
+built c =
+    bit_or
+      (bit_or (bit_and (rotl (top (c / 2 ^ 48 % 2 ^ 16) (c / 2 ^ 32 % 2 ^ 16)) 32) (mask 0 31))
+        (c / 2 ^ 16 % 2 ^ 16 * 2 ^ 16))
+      (c % 2 ^ 16)
+
+built_is : (c : ℕ) → built c ≡ c % 2 ^ 64
+unfolding built
+built_is c =
+    let hh : ℕ = c / 2 ^ 48 % 2 ^ 16 in
+    let hl : ℕ = c / 2 ^ 32 % 2 ^ 16 in
+    let lh : ℕ = c / 2 ^ 16 % 2 ^ 16 in
+    let ll : ℕ = c % 2 ^ 16 in
+    rw (shifted hh hl omega omega,
+        or_low32 (hh * 2 ^ 48 + hl * 2 ^ 32) (lh * 2 ^ 16) omega omega,
+        or_low16 (hh * 2 ^ 48 + hl * 2 ^ 32 + lh * 2 ^ 16) ll omega omega)
+      omega
+
+pub constant_ran : (p : Profile) (rights : Rights) (c r : ℕ) (s : Core)
+    → Ran p rights (load_constant r c) r 1 (c % 2 ^ 64) 5 s
+unfolding load_constant step_insn perform call_level wraps allowed access_of destination next advance set_gpr execute gpr_or_zero when imm_records imm_value rotate_value lis top built
+constant_ran p rights c r s =
+    let hh : ℕ = c / 2 ^ 48 % 2 ^ 16 in
+    let hl : ℕ = c / 2 ^ 32 % 2 ^ 16 in
+    let lh : ℕ = c / 2 ^ 16 % 2 ^ 16 in
+    let ll : ℕ = c % 2 ^ 16 in
+    let i0 : Insn = Addis r 0 hh in
+    let i1 : Insn = Imm Ori r r hl in
+    let i2 : Insn = Rotate Rldicr r r 32 31 false in
+    let i3 : Insn = Imm Oris r r lh in
+    let i4 : Insn = Imm Ori r r ll in
+    let r0 : Ran p rights (i0 ∷ []) r 1 (lis hh) 1 s = ran_one p rights i0 r (lis hh) s refl in
+    let r1 : Ran p rights (i0 ∷ i1 ∷ []) r 1 (top hh hl) 2 s =
+          ran_write p rights (i0 ∷ []) i1 r 1 (lis hh) 1 s (λ v. bit_or v hl) r0 omega refl in
+    let r2 : Ran p rights (i0 ∷ i1 ∷ i2 ∷ []) r 1 (bit_and (rotl (top hh hl) 32) (mask 0 31)) 3 s =
+          ran_write p rights (i0 ∷ i1 ∷ []) i2 r 1 (top hh hl) 2 s (λ v. bit_and (rotl v 32) (mask 0 31)) r1
+            omega refl in
+    let r3 : Ran p rights (i0 ∷ i1 ∷ i2 ∷ i3 ∷ []) r 1
+            (bit_or (bit_and (rotl (top hh hl) 32) (mask 0 31)) (lh * 2 ^ 16)) 4 s =
+          ran_write p rights (i0 ∷ i1 ∷ i2 ∷ []) i3 r 1 (bit_and (rotl (top hh hl) 32) (mask 0 31)) 3 s
+            (λ v. bit_or v (lh * 2 ^ 16)) r2 omega refl in
+    let r4 : Ran p rights (i0 ∷ i1 ∷ i2 ∷ i3 ∷ i4 ∷ []) r 1 (built c) 5 s =
+          ran_write p rights (i0 ∷ i1 ∷ i2 ∷ i3 ∷ []) i4 r 1
+            (bit_or (bit_and (rotl (top hh hl) 32) (mask 0 31)) (lh * 2 ^ 16)) 4 s
+            (λ v. bit_or v ll) r3 omega refl in
+    ran_value p rights (i0 ∷ i1 ∷ i2 ∷ i3 ∷ i4 ∷ []) r 1 (built c) (c % 2 ^ 64) 5 s r4 (built_is c)
+
+-- ---- expressions
+
+-- The code of e for register r, from any state in which r is above 3, leaves the value of
+-- e at the input in register r.
+pub code_ran : (p : Profile) (rights : Rights) (e : Expr) (r : ℕ) (s : Core)
+    → 3 < r
+    → Ran p rights (code e r) r (height e) (eval e (s.gpr 3)) (count e) s
+unfolding code height eval count
+code_ran p rights Var r s h = ran_one p rights (move r 3) r (s.gpr 3) s (step_move p rights r 3 s)
+code_ran p rights (Const c) r s h = constant_ran p rights c r s
+code_ran p rights (Bin op a b) r s h =
+    let x : ℕ = s.gpr 3 in
+    let ra : Ran p rights (code a r) r (height a) (eval a x) (count a) s = code_ran p rights a r s h in
+    let rb : Ran p rights (code b (suc r)) (suc r) (height b) (eval b x) (count b) ra.last =
+          ran_value p rights (code b (suc r)) (suc r) (height b) (eval b (ra.last.gpr 3)) (eval b x) (count b)
+            ra.last (code_ran p rights b (suc r) ra.last omega) (ap (eval b) (ra.below 3 h)) in
+    ran_join p rights (code a r) (code b (suc r)) (operate op r (suc r)) r (height a) (height b) (eval a x)
+      (eval b x) (count a) (count b) s (apply op) ra rb (step_operate p rights op r rb.last)

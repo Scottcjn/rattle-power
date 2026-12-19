@@ -1,0 +1,15 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The proof that the compiler's words compute the expression on the model.
+-- `Theorem` has the statements.
+
+pub mod Decoding
+pub mod Small
+pub mod Loaded
+pub mod Follows
+pub mod Forms
+pub mod Safe
+pub mod Runs
+pub mod Code
+pub mod Theorem

@@ -1,0 +1,12 @@
+w00  programs 36  failures 0  as it must be  (no change)  [('add:ok', 6), ('and:ok', 6), ('multiply:ok', 6), ('or:ok', 6), ('subtract:ok', 6), ('xor:ok', 6)]
+w01  programs 36  failures 35  as it must be  (returning: the result goes to X1, not X0)  [('add:0', 6), ('and:0', 5), ('and:ok', 1), ('multiply:0', 6), ('or:0', 6), ('subtract:0', 6), ('xor:0', 6)]
+w02  programs 36  failures 34  as it must be  (spills: the first argument is stored in the second one's slot)  [('add:102', 1), ('add:155', 1), ('add:181', 1), ('add:202', 1), ('add:235', 1), ('add:27', 1), ('and:0', 5), ('and:ok', 1), ('multiply:0', 6), ('or:107', 1), ('or:130', 1), ('or:200', 1), 
+w03  programs 36  failures 36  as it must be  (opening: the frame pointer is 8 too high)  [('add:-11', 6), ('and:-11', 6), ('multiply:-11', 6), ('or:-11', 6), ('subtract:-11', 6), ('xor:-11', 6)]
+w04  programs 36  failures 6  as it must be  (the command compiler subtracts for add)  [('add:121', 1), ('add:182', 1), ('add:215', 1), ('add:218', 1), ('add:231', 1), ('add:65', 1), ('and:ok', 6), ('multiply:ok', 6), ('or:ok', 6), ('subtract:ok', 6), ('xor:ok', 6)]
+w05  programs 36  failures 36  as it must be  (leaving: the return address is read 8 too high)  [('add:-11', 6), ('and:-11', 6), ('multiply:-11', 6), ('or:-11', 6), ('subtract:-11', 6), ('xor:-11', 6)]
+w06  programs 36  failures 5  as it must be  (the command compiler ors for xor)  [('add:ok', 6), ('and:ok', 6), ('multiply:ok', 6), ('or:ok', 6), ('subtract:ok', 6), ('xor:126', 1), ('xor:127', 1), ('xor:187', 1), ('xor:206', 1), ('xor:239', 1), ('xor:ok', 1)]
+mutants caught: 6 of 6; unchanged failures: 0; machine: aarch64
+status 0
+CPU implementer	: 0x61
+left in VM folder: 0
+left in Mac folder: 0

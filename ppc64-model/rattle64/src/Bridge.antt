@@ -1,0 +1,56 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- What Rattle's machine and this model both have, shown to be the same.
+
+from PPC64.Exec use byte_count as bytes_of
+from PPC64.Insn use Bits16 as Two, Bits32 as Four, Bits64 as Eight, Bits8 as One, Width as Size
+from PPC64.Memory use all_pass, load, stored
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Instructions use Bits16, Bits32, Bits64, Bits8, Width
+from Rattle.assembler.specs.Machine use byte_count, load as read, stored as written
+from RattleMiniProof.Machine.Meaning use AllIn
+from native.Bool use eqb
+from std.Bool use Bool, cond, true
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- Rattle's width as the model's
+unfoldable pub size_of : Width → Size
+size_of Bits8 = One
+size_of Bits16 = Two
+size_of Bits32 = Four
+size_of Bits64 = Eight
+
+pub same_count : (w : Width) → bytes_of (size_of w) ≡ byte_count w
+unfolding size_of
+same_count Bits8 = refl
+same_count Bits16 = refl
+same_count Bits32 = refl
+same_count Bits64 = refl
+
+pub count_fits : (w : Width) → (0 < byte_count w) × (byte_count w ≤ 8)
+count_fits Bits8 = (omega, omega)
+count_fits Bits16 = (omega, omega)
+count_fits Bits32 = (omega, omega)
+count_fits Bits64 = (omega, omega)
+
+pub same_read : (count address : ℕ) (bytes : ℕ → ℕ) → load count address bytes ≡ read count address bytes
+unfolding load read
+same_read zero address bytes = refl
+same_read (suc count) address bytes =
+    ap (λ rest. bytes address % 256 + 256 * rest) (same_read count (address + 1) bytes)
+
+pub same_stored : (count address word : ℕ) (bytes : ℕ → ℕ) (a : ℕ)
+    → stored count address word bytes a ≡ written count address word bytes a
+unfolding stored written
+same_stored zero address word bytes a = refl
+same_stored (suc count) address word bytes a =
+    ap (λ rest. cond (eqb a address) (word % 256) rest)
+      (same_stored count (address + 1) (word / 256) bytes a)
+
+-- Rattle says which bytes pass one address at a time; the model walks over them
+pub all_in : (test : ℕ → Bool) (size start : ℕ) → AllIn test start size → all_pass test size start ≡ true
+unfolding all_pass
+all_in test zero start all = refl
+all_in test (suc size) start all =
+    grind (all start omega omega, all_in test size (start + 1) (λ a low high. all a omega omega))

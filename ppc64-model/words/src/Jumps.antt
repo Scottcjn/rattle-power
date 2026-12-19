@@ -1,0 +1,214 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The test and the jumps of `either`.
+
+from PPC64.Bits use sext
+from PPC64.Core use Core, Profile, Rights, advance
+from PPC64.Exec use
+    access_of, compare, count_down, counts, destination, execute, holds, keeps_count, link, next,
+    set_cr_field, taken
+from PPC64.Insn use Branch, BranchCond, Cmpli, Insn
+from PPC64.Machine use allowed, and_then, call_level, done, perform, step, step_insn, steps, wraps
+from PPC64Proof.Follows use fetches
+from PPC64Proof.Loaded use HasCode, Is, Lies, Text
+from PPC64Proof.Runs use len
+from PPC64Words.P64 use either, if_zero_jump
+from PPC64Words.Pieces use len_append, lies_head, lies_low, lies_tail
+from PPC64Words.Reaches use Reaches, lies_at, lies_left, lies_right, reaches_then
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from native.Bool use eqb
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- one step, of the instruction that lies at `cia`
+pub one_reaches : (p : Profile) (rights : Rights) (text : Text) (i : Insn) (from : ℕ) (s t : Core)
+    → HasCode text rights s.bytes
+    → Is i text from (from + 4)
+    → s.cia ≡ from
+    → step_insn p rights i s ≡ done t
+    → Reaches p rights s t
+unfolding steps and_then
+one_reaches p rights text i from s t has is at step = record {
+  count = suc zero;
+  runs = rw (fetches p rights text i from (from + 4) s has is at, step) refl;
+}
+
+-- The processor gets from s to a state at `to` in which only CR and `cia` may differ.
+pub record Jumped (p : Profile) (rights : Rights) (s : Core) (to : ℕ) : Type 0 where
+  pub last : Core
+  pub reaches : Reaches p rights s last
+  pub cia : last.cia ≡ to
+  pub gpr : (i : ℕ) → last.gpr i ≡ s.gpr i
+  pub lr : last.lr ≡ s.lr
+  pub ctr : last.ctr ≡ s.ctr
+  pub bytes : last.bytes ≡ s.bytes
+
+-- ---- the three instructions
+
+-- the state after register r is compared with zero
+unfoldable pub tested : ℕ → Core → Core
+tested r s = advance (compare false true 0 (s.gpr r) 0 s)
+
+step_test : (p : Profile) (rights : Rights) (r : ℕ) (s : Core)
+    → step_insn p rights (Cmpli 0 true r 0) s ≡ done (tested r s)
+unfolding step_insn perform call_level wraps allowed access_of destination next advance execute tested compare set_cr_field
+step_test p rights r s = refl
+
+-- not zero: the conditional branch goes two instructions on
+step_skip : (p : Profile) (rights : Rights) (r : ℕ) (s : Core)
+    → eqb (s.gpr r) 0 ≡ false
+    → step_insn p rights (BranchCond 4 2 2 false false) (tested r s)
+      ≡ done (record (tested r s) { cia = ((tested r s).cia + 8) % 2 ^ 64 })
+unfolding step_insn perform call_level wraps allowed access_of destination next advance execute tested link count_down keeps_count taken counts holds compare set_cr_field sext
+step_skip p rights r s nonzero = grind nonzero
+
+-- zero: it goes one instruction on
+step_stay : (p : Profile) (rights : Rights) (r : ℕ) (s : Core)
+    → eqb (s.gpr r) 0 ≡ true
+    → step_insn p rights (BranchCond 4 2 2 false false) (tested r s)
+      ≡ done (record (tested r s) { cia = ((tested r s).cia + 4) % 2 ^ 64 })
+unfolding step_insn perform call_level wraps allowed access_of destination next advance execute tested link count_down keeps_count taken counts holds compare set_cr_field sext
+step_stay p rights r s is_zero = grind is_zero
+
+-- the branch goes `far` instructions on
+step_far : (p : Profile) (rights : Rights) (far : ℕ) (s : Core)
+    → far < 2 ^ 23
+    → s.cia + 4 * far < 2 ^ 64
+    → step_insn p rights (Branch far false false) s ≡ done (record s { cia = s.cia + 4 * far })
+unfolding step_insn perform call_level wraps allowed access_of destination next execute link sext
+step_far p rights far s short low = grind (short, low)
+
+is_at : (text : Text) (i : Insn) (a b : ℕ) → b ≡ a → Is i text a (a + 4) → Is i text b (b + 4)
+is_at text i a b e is = rw e is
+
+-- ---- the jumps
+
+-- not zero: on to the code after the two branches
+pub jump_nonzero :
+    (p : Profile) (rights : Rights) (text : Text) (r far : ℕ) (rest : List Insn) (s : Core)
+    → Lies text s.cia (if_zero_jump r far ++ rest)
+    → HasCode text rights s.bytes
+    → eqb (s.gpr r) 0 ≡ false
+    → Jumped p rights s (s.cia + 12)
+unfolding if_zero_jump tested advance compare set_cr_field len
+jump_nonzero p rights text r far rest s lies has nonzero =
+    let l1 = lies_tail text (Cmpli 0 true r 0) (BranchCond 4 2 2 false false ∷ Branch far false false ∷ rest) s.cia lies in
+    let l2 = lies_tail text (BranchCond 4 2 2 false false) (Branch far false false ∷ rest) (s.cia + 4) l1 in
+    let i0 = lies_head text (Cmpli 0 true r 0) (BranchCond 4 2 2 false false ∷ Branch far false false ∷ rest) s.cia lies in
+    let i1 = lies_head text (BranchCond 4 2 2 false false) (Branch far false false ∷ rest) (s.cia + 4) l1 in
+    let i2 = lies_head text (Branch far false false) rest (s.cia + 4 + 4) l2 in
+    let s2 = tested r s in
+    let s3 = record s2 { cia = (s2.cia + 8) % 2 ^ 64 } in
+    record {
+      last = s3;
+      reaches =
+        reaches_then p rights s s2 s3
+          (one_reaches p rights text (Cmpli 0 true r 0) s.cia s s2 has i0 refl (step_test p rights r s))
+          (one_reaches p rights text (BranchCond 4 2 2 false false) (s.cia + 4) s2 s3 has i1
+            (omega i0.is_low) (step_skip p rights r s nonzero));
+      cia = omega (i0.is_low, i1.is_low, i2.is_low);
+      gpr = λ i. refl;
+      lr = refl;
+      ctr = refl;
+      bytes = refl;
+    }
+
+-- zero: on to what lies `far` instructions after the second branch
+pub jump_zero :
+    (p : Profile) (rights : Rights) (text : Text) (r far : ℕ) (rest : List Insn) (s : Core)
+    → Lies text s.cia (if_zero_jump r far ++ rest)
+    → HasCode text rights s.bytes
+    → eqb (s.gpr r) 0 ≡ true
+    → far < 2 ^ 23
+    → s.cia + 8 + 4 * far < 2 ^ 64
+    → Jumped p rights s (s.cia + 8 + 4 * far)
+unfolding if_zero_jump tested advance compare set_cr_field len
+jump_zero p rights text r far rest s lies has is_zero short low =
+    let l1 = lies_tail text (Cmpli 0 true r 0) (BranchCond 4 2 2 false false ∷ Branch far false false ∷ rest) s.cia lies in
+    let l2 = lies_tail text (BranchCond 4 2 2 false false) (Branch far false false ∷ rest) (s.cia + 4) l1 in
+    let i0 = lies_head text (Cmpli 0 true r 0) (BranchCond 4 2 2 false false ∷ Branch far false false ∷ rest) s.cia lies in
+    let i1 = lies_head text (BranchCond 4 2 2 false false) (Branch far false false ∷ rest) (s.cia + 4) l1 in
+    let i2 = lies_head text (Branch far false false) rest (s.cia + 4 + 4) l2 in
+    let s2 = tested r s in
+    let s3 = record s2 { cia = (s2.cia + 4) % 2 ^ 64 } in
+    let s4 = record s3 { cia = s3.cia + 4 * far } in
+    record {
+      last = s4;
+      reaches =
+        reaches_then p rights s s2 s4
+          (one_reaches p rights text (Cmpli 0 true r 0) s.cia s s2 has i0 refl (step_test p rights r s))
+          (reaches_then p rights s2 s3 s4
+            (one_reaches p rights text (BranchCond 4 2 2 false false) (s.cia + 4) s2 s3 has i1
+              (omega i0.is_low) (step_stay p rights r s is_zero))
+            (one_reaches p rights text (Branch far false false) (s.cia + 4 + 4) s3 s4 has i2
+              (omega (i0.is_low, i1.is_low))
+              (step_far p rights far s3 short (omega (i0.is_low, i1.is_low, low)))));
+      cia = omega (i0.is_low, i1.is_low, i2.is_low);
+      gpr = λ i. refl;
+      lr = refl;
+      ctr = refl;
+      bytes = refl;
+    }
+
+-- over what lies between the branch and the end
+pub jump_over :
+    (p : Profile) (rights : Rights) (text : Text) (far : ℕ) (rest : List Insn) (s : Core)
+    → Lies text s.cia (Branch far false false ∷ rest)
+    → HasCode text rights s.bytes
+    → far < 2 ^ 23
+    → s.cia + 4 * far < 2 ^ 64
+    → Jumped p rights s (s.cia + 4 * far)
+jump_over p rights text far rest s lies has short low =
+    let s2 = record s { cia = s.cia + 4 * far } in
+    record {
+      last = s2;
+      reaches =
+        one_reaches p rights text (Branch far false false) s.cia s s2 has
+          (lies_head text (Branch far false false) rest s.cia lies) refl
+          (step_far p rights far s short low);
+      cia = refl;
+      gpr = λ i. refl;
+      lr = refl;
+      ctr = refl;
+      bytes = refl;
+    }
+
+-- ---- where the parts of `either` lie
+
+pub record Parts (text : Text) (from r : ℕ) (test a b : List Insn) : Type 0 where
+  pub before : Lies text from test
+  pub jump :
+      Lies text (from + 4 * len test)
+        (if_zero_jump r (len a + 2) ++ (a ++ (Branch (len b + 1) false false ∷ b)))
+  pub first : Lies text (from + 4 * len test + 12) a
+  pub over : Lies text (from + 4 * len test + 12 + 4 * len a) (Branch (len b + 1) false false ∷ b)
+  pub second : Lies text (from + 4 * len test + 12 + 4 * len a + 4) b
+  pub is_low : from + 4 * len test + 12 + 4 * len a + 4 + 4 * len b < 2 ^ 64
+  pub length : len (either r test a b) ≡ len test + len a + len b + 4
+
+pub either_parts : (text : Text) (from r : ℕ) (test a b : List Insn)
+    → Lies text from (either r test a b)
+    → Parts text from r test a b
+unfolding either if_zero_jump len
+either_parts text from r test a b lies =
+    let tail = a ++ (Branch (len b + 1) false false ∷ b) in
+    let jump = lies_right text test (if_zero_jump r (len a + 2) ++ tail) from lies in
+    let start = from + 4 * len test in
+    let l1 = lies_tail text (Cmpli 0 true r 0) (BranchCond 4 2 2 false false ∷ Branch (len a + 2) false false ∷ tail) start jump in
+    let l2 = lies_tail text (BranchCond 4 2 2 false false) (Branch (len a + 2) false false ∷ tail) (start + 4) l1 in
+    let l3 = lies_tail text (Branch (len a + 2) false false) tail (start + 4 + 4) l2 in
+    let body : Lies text (start + 12) tail = lies_at text tail (start + 4 + 4 + 4) (start + 12) omega l3 in
+    let over = lies_right text a (Branch (len b + 1) false false ∷ b) (start + 12) body in
+    record {
+      before = lies_left text test (if_zero_jump r (len a + 2) ++ tail) from lies;
+      jump = jump;
+      first = lies_left text a (Branch (len b + 1) false false ∷ b) (start + 12) body;
+      over = over;
+      second = lies_tail text (Branch (len b + 1) false false) b (start + 12 + 4 * len a) over;
+      is_low = omega (lies_low text (Branch (len b + 1) false false) b (start + 12 + 4 * len a) over);
+      length =
+        omega (len_append test (if_zero_jump r (len a + 2) ++ tail),
+               len_append a (Branch (len b + 1) false false ∷ b));
+    }

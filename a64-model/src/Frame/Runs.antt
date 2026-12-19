@@ -1,0 +1,225 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- What the prologue and the epilogue do in the model, each instruction fetched from memory.
+from A64.Frame.Code use epilogue, prologue
+from A64.State use State, bump, load, set_mem, set_pc, set_reg, stored
+from A64.Theorem use Loaded
+from A64.Up.Arith use allowed_of
+from A64.Up.Calls use
+    load_same, load_stored, low_eight, set_sp, step_add_sp, step_adr_back, step_from_sp,
+    step_load_sp, step_ret, step_store_sp, step_sub_sp, step_to_sp, stored_off
+from A64.Up.Run use Reaches, reach_step, reach_trans
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleMiniProof.Machine.Meaning use AllIn
+from std.Bool use Bool, false, true
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+clash : (b : Bool) → b ≡ true → b ≡ false → ⊥
+clash b e f = absurd (grind (e, f))
+
+-- memory once the prologue has saved X29, X30 and X27 below the stack pointer `sp`
+unfoldable pub saved : (sp x29 x30 x27 : ℕ) (m : ℕ → ℕ) → ℕ → ℕ
+saved sp x29 x30 x27 m =
+    stored 8 (sp - 32 + 2 * 8) x27
+      (stored 8 (sp - 32 + 1 * 8) x30 (stored 8 (sp - 32 + 0 * 8) x29 m))
+
+-- The state t after the prologue, started in s.
+pub record Entered (locals quads : ℕ) (s t : State) : Type 0 where
+  pub pc : t.pc ≡ s.pc + 28
+  pub frame : t.regs 29 ≡ s.sp - 32
+  pub image : t.regs 27 ≡ s.pc - 4 * quads
+  pub others : (k : ℕ) → (k ≡ 27 → ⊥) → (k ≡ 29 → ⊥) → t.regs k ≡ s.regs k
+  pub sp : t.sp ≡ s.sp - 32 - locals
+  pub mem : t.mem ≡ saved s.sp (s.regs 29) (s.regs 30) (s.regs 27) s.mem
+  pub may_read : t.may_read ≡ s.may_read
+  pub may_write : t.may_write ≡ s.may_write
+
+-- THEOREM (prologue). Let the code table hold the prologue at the program counter; let the 24 bytes from
+-- SP - 32 be writable, SP be a multiple of 16, and SP - 32 - locals not be below 0. Then the model
+-- runs the seven instructions, staying inside them, to a state t as `Entered` says: X29 = SP - 32, the three
+-- registers are saved there, SP is lowered by 32 + locals, and X27 is the address 4 * quads before the
+-- prologue.
+pub prologue_runs : (locals quads : ℕ) (s : State)
+    → Loaded s.code s.pc (prologue locals quads)
+    → AllIn s.may_write (s.sp - 32) 24
+    → s.sp % 16 ≡ 0
+    → locals < 4096
+    → 32 + locals ≤ s.sp
+    → s.sp < 2 ^ 64
+    → quads < 2 ^ 18 - 6
+    → 4 * quads ≤ s.pc
+    → s.pc + 28 < 2 ^ 64
+    → (t : State) × Reaches s.pc (s.pc + 28) s t × Entered locals quads s t
+unfolding prologue bump set_sp set_reg set_mem set_pc saved
+prologue_runs locals quads s l writable al16 h1 h2 h3 h4 h5 h6 =
+    let lo : ℕ = s.pc in
+    let hi : ℕ = s.pc + 28 in
+    let s1 : State = bump (set_sp (s.sp - 32) s) in
+    let m2 : ℕ → ℕ = stored 8 (s.sp - 32 + 0 * 8) (s.regs 29) s.mem in
+    let s2 : State = bump (set_mem m2 s1) in
+    let m3 : ℕ → ℕ = stored 8 (s.sp - 32 + 1 * 8) (s.regs 30) m2 in
+    let s3 : State = bump (set_mem m3 s2) in
+    let m4 : ℕ → ℕ = stored 8 (s.sp - 32 + 2 * 8) (s.regs 27) m3 in
+    let s4 : State = bump (set_mem m4 s3) in
+    let s5 : State = bump (set_reg 29 (s.sp - 32) s4) in
+    let s6 : State = bump (set_sp (s.sp - 32 - locals) s5) in
+    let t : State = bump (set_reg 27 (s6.pc - 4 * (quads + 6)) s6) in
+    let ok : (a : ℕ) → s.sp - 32 ≤ a → a + 8 ≤ s.sp - 8 → AllIn s.may_write a 8 =
+      λ a p q x c1 c2. writable x omega omega in
+    let r1 : Reaches lo hi s s1 =
+      reach_step lo hi s s1 (step_sub_sp 32 s omega l.0 omega h3) omega omega λ al. omega al in
+    let r2 : Reaches lo hi s1 s2 =
+      reach_step lo hi s1 s2
+        (step_store_sp 29 0 s1 omega omega l.1.0 omega (omega (al16, h2))
+          (allowed_of s.may_write (s.sp - 32 + 0 * 8) 8 (ok (s.sp - 32 + 0 * 8) omega omega)))
+        omega omega λ al. omega al in
+    let r3 : Reaches lo hi s2 s3 =
+      reach_step lo hi s2 s3
+        (step_store_sp 30 1 s2 omega omega l.1.1.0 omega (omega (al16, h2))
+          (allowed_of s.may_write (s.sp - 32 + 1 * 8) 8 (ok (s.sp - 32 + 1 * 8) omega omega)))
+        omega omega λ al. omega al in
+    let r4 : Reaches lo hi s3 s4 =
+      reach_step lo hi s3 s4
+        (step_store_sp 27 2 s3 omega omega l.1.1.1.0 omega (omega (al16, h2))
+          (allowed_of s.may_write (s.sp - 32 + 2 * 8) 8 (ok (s.sp - 32 + 2 * 8) omega omega)))
+        omega omega λ al. omega al in
+    let r5 : Reaches lo hi s4 s5 =
+      reach_step lo hi s4 s5 (step_from_sp 29 s4 omega l.1.1.1.1.0 omega) omega omega
+        λ al. omega al in
+    let r6 : Reaches lo hi s5 s6 =
+      reach_step lo hi s5 s6 (step_sub_sp locals s5 h1 l.1.1.1.1.1.0 omega omega) omega omega
+        λ al. omega al in
+    let r7 : Reaches lo hi s6 t =
+      reach_step lo hi s6 t
+        (step_adr_back 27 (quads + 6) s6 omega omega omega l.1.1.1.1.1.1.0 omega omega) omega omega
+        λ al. omega al in
+    (t,
+      reach_trans lo hi s s1 t r1 (
+        reach_trans lo hi s1 s2 t r2 (
+          reach_trans lo hi s2 s3 t r3 (
+            reach_trans lo hi s3 s4 t r4
+              (reach_trans lo hi s4 s5 t r5 (reach_trans lo hi s5 s6 t r6 r7))))),
+      record {
+        pc = omega;
+        frame = refl;
+        image = omega;
+        others = λ k n27 n29. grind (n27, n29);
+        sp = refl;
+        mem = refl;
+        may_read = refl;
+        may_write = refl;
+      })
+
+-- The state t after the epilogue, started in s.
+pub record Left (s t : State) : Type 0 where
+  pub pc : t.pc ≡ load 8 (s.regs 29 + 1 * 8) s.mem
+  pub sp : t.sp ≡ s.regs 29 + 32
+  pub frame : t.regs 29 ≡ load 8 (s.regs 29 + 0 * 8) s.mem
+  pub link : t.regs 30 ≡ load 8 (s.regs 29 + 1 * 8) s.mem
+  pub image : t.regs 27 ≡ load 8 (s.regs 29 + 2 * 8) s.mem
+  pub others : (k : ℕ) → (k ≡ 27 → ⊥) → (k ≡ 29 → ⊥) → (k ≡ 30 → ⊥) → t.regs k ≡ s.regs k
+  pub mem : t.mem ≡ s.mem
+  pub may_read : t.may_read ≡ s.may_read
+  pub may_write : t.may_write ≡ s.may_write
+
+-- THEOREM (epilogue). Let the code table hold the epilogue at the program counter, let the 24 bytes from X29 be
+-- readable, X29 be a multiple of 16, and let the word at X29 + 8 be a multiple of 4. Then the model runs the six instructions, staying
+-- inside them until the RET, to a state t as `Left` says: the program counter and X30 are the word at
+-- X29 + 8, X29 and X27 are the words at X29 and X29 + 16, and the stack pointer is X29 + 32.
+pub epilogue_runs : (s : State)
+    → Loaded s.code s.pc epilogue
+    → AllIn s.may_read (s.regs 29) 24
+    → s.regs 29 % 16 ≡ 0
+    → s.regs 29 + 32 < 2 ^ 64
+    → load 8 (s.regs 29 + 1 * 8) s.mem % 4 ≡ 0
+    → s.pc + 24 < 2 ^ 64
+    → (t : State) × Reaches s.pc (s.pc + 24) s t × Left s t
+unfolding epilogue bump set_sp set_reg set_mem set_pc
+epilogue_runs s l readable al16 h1 aligned h2 =
+    let lo : ℕ = s.pc in
+    let hi : ℕ = s.pc + 24 in
+    let fp : ℕ = s.regs 29 in
+    let u1 : State = bump (set_sp fp s) in
+    let u2 : State = bump (set_reg 27 (load 8 (fp + 2 * 8) s.mem) u1) in
+    let u3 : State = bump (set_reg 30 (load 8 (fp + 1 * 8) s.mem) u2) in
+    let u4 : State = bump (set_reg 29 (load 8 (fp + 0 * 8) s.mem) u3) in
+    let u5 : State = bump (set_sp (fp + 32) u4) in
+    let t : State = set_pc (load 8 (fp + 1 * 8) s.mem) u5 in
+    let ok : (a : ℕ) → fp ≤ a → a + 8 ≤ fp + 24 → AllIn s.may_read a 8 =
+      λ a p q x c1 c2. readable x omega omega in
+    let r1 : Reaches lo hi s u1 =
+      reach_step lo hi s u1 (step_to_sp 29 s omega l.0 omega) omega omega λ al. omega al in
+    let r2 : Reaches lo hi u1 u2 =
+      reach_step lo hi u1 u2
+        (step_load_sp 27 2 u1 omega omega l.1.0 omega al16
+          (allowed_of s.may_read (fp + 2 * 8) 8 (ok (fp + 2 * 8) omega omega)))
+        omega omega λ al. omega al in
+    let r3 : Reaches lo hi u2 u3 =
+      reach_step lo hi u2 u3
+        (step_load_sp 30 1 u2 omega omega l.1.1.0 omega al16
+          (allowed_of s.may_read (fp + 1 * 8) 8 (ok (fp + 1 * 8) omega omega)))
+        omega omega λ al. omega al in
+    let r4 : Reaches lo hi u3 u4 =
+      reach_step lo hi u3 u4
+        (step_load_sp 29 0 u3 omega omega l.1.1.1.0 omega al16
+          (allowed_of s.may_read (fp + 0 * 8) 8 (ok (fp + 0 * 8) omega omega)))
+        omega omega λ al. omega al in
+    let r5 : Reaches lo hi u4 u5 =
+      reach_step lo hi u4 u5 (step_add_sp 32 u4 omega l.1.1.1.1.0 omega) omega omega
+        λ al. omega al in
+    let r6 : Reaches lo hi u5 t =
+      reach_step lo hi u5 t (step_ret u5 l.1.1.1.1.1.0) omega omega λ al. aligned in
+    (t,
+      reach_trans lo hi s u1 t r1 (
+        reach_trans lo hi u1 u2 t r2 (
+          reach_trans lo hi u2 u3 t r3
+            (reach_trans lo hi u3 u4 t r4 (reach_trans lo hi u4 u5 t r5 r6)))),
+      record {
+        pc = refl;
+        sp = refl;
+        frame = refl;
+        link = refl;
+        image = refl;
+        others = λ k n27 n29 n30. grind (n27, n29, n30);
+        mem = refl;
+        may_read = refl;
+        may_write = refl;
+      })
+
+-- What the prologue saved reads back: if memory agrees with `saved` on the 24 bytes of the save area, the
+-- three words there are the three registers (each below 2^64).
+pub restored : (sp x29 x30 x27 : ℕ) (m m' : ℕ → ℕ)
+    → 32 ≤ sp
+    → x29 < 2 ^ 64
+    → x30 < 2 ^ 64
+    → x27 < 2 ^ 64
+    → ((x : ℕ) → sp - 32 ≤ x → x < sp - 8 → m' x ≡ saved sp x29 x30 x27 m x)
+    → (load 8 (sp - 32 + 0 * 8) m' ≡ x29)
+      × (load 8 (sp - 32 + 1 * 8) m' ≡ x30)
+      × (load 8 (sp - 32 + 2 * 8) m' ≡ x27)
+unfolding saved
+restored sp x29 x30 x27 m m' h b29 b30 b27 agrees =
+    let a0 : ℕ = sp - 32 + 0 * 8 in
+    let a1 : ℕ = sp - 32 + 1 * 8 in
+    let a2 : ℕ = sp - 32 + 2 * 8 in
+    let m0 : ℕ → ℕ = stored 8 a0 x29 m in
+    let m1 : ℕ → ℕ = stored 8 a1 x30 m0 in
+    let m2 : ℕ → ℕ = stored 8 a2 x27 m1 in
+    let first : load 8 a0 m' ≡ x29 =
+      load_same 8 a0 m2 m' (λ x p q. agrees x omega omega)
+      ∙ load_same 8 a0 m0 m2 (λ x p q.
+        stored_off 8 a2 x27 m1 x (λ c1 c2. absurd omega)
+        ∙ stored_off 8 a1 x30 m0 x λ c1 c2. absurd omega)
+      ∙ load_stored 8 a0 x29 m
+      ∙ low_eight x29 b29 in
+    let second : load 8 a1 m' ≡ x30 =
+      load_same 8 a1 m2 m' (λ x p q. agrees x omega omega)
+      ∙ load_same 8 a1 m1 m2 (λ x p q. stored_off 8 a2 x27 m1 x λ c1 c2. absurd omega)
+      ∙ load_stored 8 a1 x30 m0
+      ∙ low_eight x30 b30 in
+    let third : load 8 a2 m' ≡ x27 =
+      load_same 8 a2 m2 m' (λ x p q. agrees x omega omega)
+      ∙ load_stored 8 a2 x27 m1
+      ∙ low_eight x27 b27 in
+    (first, second, third)

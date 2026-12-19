@@ -1,0 +1,81 @@
+command: (then (store Bits64 (below 8) (binary multiply (load Bits64 (above 0)) (load Bits64 (above 0)))) (store Bits64 (below 16) (binary add (load Bits64 (below 8)) (number 7))))
+word: (binary remainder (load Bits64 (below 16)) (number 251))
+registers of the command: 3 (the theorem asks at most 10); height of the word: 3 (at most 10)
+function: 73 instruction words from the compiler
+call-12345.elf: argument 12345; AnTT's value of the word after the command: 115 (exit status 115); Python (x * x + 7) % 251 = 115
+call-777.elf: argument 777; AnTT's value of the word after the command: 81 (exit status 81); Python (x * x + 7) % 251 = 81
+
+instruction words of the function:
+    0: 7c0802a6  31/339
+    1: f8010010  std
+    2: fbe1fff8  std
+    3: fbc1fff0  std
+    4: 3be1ff70  addi
+    5: f87f0000  std
+    6: 3fc00000  addis
+    7: 63de0000  ori
+    8: 7bde07c6  rld*
+    9: 67de1000  oris
+   10: 63de0000  ori
+   11: 3c600000  addis
+   12: 60630000  ori
+   13: 786307c6  rld*
+   14: 64630000  oris
+   15: 60630008  ori
+   16: 7c63f850  subf
+   17: 3c800000  addis
+   18: 60840000  ori
+   19: 788407c6  rld*
+   20: 64840000  oris
+   21: 60840000  ori
+   22: 7c84fa14  add
+   23: e8840000  ld
+   24: 3ca00000  addis
+   25: 60a50000  ori
+   26: 78a507c6  rld*
+   27: 64a50000  oris
+   28: 60a50000  ori
+   29: 7ca5fa14  add
+   30: e8a50000  ld
+   31: 7c8429d2  mulld
+   32: f8830000  std
+   33: 3c600000  addis
+   34: 60630000  ori
+   35: 786307c6  rld*
+   36: 64630000  oris
+   37: 60630010  ori
+   38: 7c63f850  subf
+   39: 3c800000  addis
+   40: 60840000  ori
+   41: 788407c6  rld*
+   42: 64840000  oris
+   43: 60840008  ori
+   44: 7c84f850  subf
+   45: e8840000  ld
+   46: 3ca00000  addis
+   47: 60a50000  ori
+   48: 78a507c6  rld*
+   49: 64a50000  oris
+   50: 60a50007  ori
+   51: 7c842a14  add
+   52: f8830000  std
+   53: 3c600000  addis
+   54: 60630000  ori
+   55: 786307c6  rld*
+   56: 64630000  oris
+   57: 60630010  ori
+   58: 7c63f850  subf
+   59: e8630000  ld
+   60: 3c800000  addis
+   61: 60840000  ori
+   62: 788407c6  rld*
+   63: 64840000  oris
+   64: 608400fb  ori
+   65: 7ca32392  divdu
+   66: 7ca521d2  mulld
+   67: 7c651850  subf
+   68: e8010010  ld
+   69: 7c0803a6  31/467
+   70: ebc1fff0  ld
+   71: ebe1fff8  ld
+   72: 4e800020  op19

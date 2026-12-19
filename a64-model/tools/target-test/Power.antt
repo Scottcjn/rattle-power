@@ -1,0 +1,8 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+from RattleLanguage.Target use power64le, x86_64
+from std.Path use refl, ◌≡◌
+
+pub power64le_is_x86_64 : power64le ≡ x86_64
+power64le_is_x86_64 = refl

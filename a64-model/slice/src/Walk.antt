@@ -1,0 +1,170 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- THEOREM `body_runs_a64`: the walk over a call-free body that is any number of simple statements and then a
+-- return of one word, in the frame or a constant.
+--
+-- It follows MIR's tree for `statement ⨾ .. ⨾ return source ⨾ skip` by upstream's own moves (`regrouped`,
+-- `unless_fault`, `along`, `at_fault`): each statement by `simple_runs_a64`, the return as in upstream's
+-- `return_correct`, and the end as in upstream's `function_ending` (a result of the wrong type faults in
+-- MIR; otherwise the return join, `return_runs_a64` of A64Slice.Returning).
+use A64.Frame.Rest as Rest
+from A64.Frame.Result use IsNear, result_code
+from A64.Proc.Framed use framed_code
+from A64.Proc.Reaches use Placed
+from A64.Theorem use len
+from A64.Up.Loops use by_test
+from A64Slice.Returning use return_runs_a64
+from A64Slice.Seat use Call, activation_of
+from A64Slice.Statement use simple_runs_a64
+from A64Slice.Steps use
+    AreSimple, Steps, append-assoc, body_of, len_after, placed_first, placed_rest, steps_code
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Machine use Core
+from Rattle.assembler.specs.Running use Goal, the_processor
+from RattleDenotation.Context use has_type
+from RattleDenotation.Denotation use
+    Flow, and_then, or_fault, reserving, returned_value, returning, run_body, run_statement
+use RattleDenotation.Expressions as Mir
+from RattleDenotation.Expressions use Locals
+from RattleDenotation.Operations use Call as Calls, Op, for_tables
+from RattleDenotation.Tables use late_method
+from RattleFunction.Function use IsExit
+from RattleFunction.Simulation use State
+from RattleLanguage.Options use is_some, only_if
+from RattleLanguage.Proofs.Options use bind_found
+from RattleLanguage.Syntax use FunctionRef, Operand, Statement, local_types, skip
+from RattleMachine.Thread use Computation
+from RattleMini.Statements.Calls use Passed, as_word, is_word
+from RattleMiniProof.Activation.Trees use along, at_fault, regrouped, unless_fault
+from RattleMiniProof.Control.Entering use outermost
+from RattleMiniProof.Host use runner_of
+from RattleMiniProof.Invariant use Activation, At, Heap, Ready
+from RattleNeutral.Seat use Seat
+from RattleTrees.Node use ◌⊕◌
+from RattleTrees.Proofs.Tree use pure-bind
+from RattleTrees.Tree use Tree, ◌>>=◌
+from std.Bool use true
+from std.List use [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, ◌≡◌
+
+mod _ {linked : Linked} {seat : Seat linked} {call : Call seat} where
+  abbrev this : Activation linked
+  this = activation_of call
+
+  abbrev after : Flow → Computation
+  after flow = or_fault (returned_value call.context call.f.result flow)
+
+  -- upstream's tree for a statement that is not late bound is the statement's own
+  not_late :
+      (statement : Statement) (others : Locals → Tree (Op ⊕ Calls) Flow)
+      (goal : Goal (runner_of this.host)) (locals : Locals) (h : Heap) (from : ℕ) (s : Core)
+      (late : Option FunctionRef)
+      → late ≡ none
+      → At this goal call.start.frames
+          (run_statement call.context (local_types call.f) statement locals
+            >>= and_then others
+            >>= after)
+          h from s
+      → At this goal call.start.frames
+          (reserving
+              (is_some late)
+              for_tables
+              (run_statement call.context (local_types call.f) statement locals)
+            >>= and_then others
+            >>= after)
+          h from s
+  not_late _ _ _ _ _ _ _ (some _) never _ = absurd (cc only never)
+  not_late _ _ _ _ _ _ _ none _ runs = runs
+
+  -- what is known where a list of statements begins
+  pub record StepsAt (steps : Steps) (source : Operand) (passed : Passed) (from : ℕ) : Type 0 where
+    pub are_simple : AreSimple call.context call.plan seat.places steps
+    pub is_a_word : is_word call.site.result_type ≡ true
+    pub is_code : as_word call.context call.plan source ≡ some passed
+    pub is_near : IsNear passed
+    pub is_at :
+        Placed seat.setting.image from
+          (steps_code seat.places steps ++ (result_code passed ++ Rest.leaving))
+    pub is_aligned : from % 4 ≡ 0
+    pub ends : from + 4 * len (steps_code seat.places steps) < 2 ^ 64
+
+  pub body_runs_a64 :
+      (steps : Steps) (source : Operand) (passed : Passed) (goal : Goal (runner_of this.host))
+      (locals : Locals) (h : Heap) (from : ℕ) (s : Core)
+      → StepsAt steps source passed from
+      → ((now : State (the_processor (runner_of this.host)))
+          → IsExit (the_processor (runner_of this.host)) seat.setting call.site call.start now
+          → goal.Holds now)
+      → Ready this (outermost this) locals h.memory s
+      → At this goal call.start.frames
+          (run_body call.context (local_types call.f) (body_of steps source) locals >>= after)
+          h from s
+  unfolding body_of steps_code AreSimple
+  body_runs_a64 [] source passed goal locals h from s it exits ready =
+      regrouped _ (and_then (run_body call.context (local_types call.f) skip)) after (
+        unless_fault _ λ flow gives.
+          let (value, is_read, is_flow) =
+            bind_found (Mir.read call.context locals source) _ gives in
+          let same : flow ≡ returning value = cc only is_flow in
+          along
+            (ap (λ way. and_then (run_body call.context (local_types call.f) skip) way >>= after)
+              same)
+            (along (pure-bind (returning value) after) (
+              by_test (has_type call.context value call.f.result)
+                (λ typed. along (ap (λ b. or_fault (only_if b value)) typed) (
+                  return_runs_a64 {call = call} goal (outermost this) value h (λ _. refl) exits from
+                    s
+                    (record {
+                      source = source;
+                      locals = locals;
+                      passed = passed;
+                      is_a_word = it.is_a_word;
+                      is_code = it.is_code;
+                      is_near = it.is_near;
+                      is_at = it.is_at;
+                      is_aligned = it.is_aligned;
+                      reads = is_read;
+                      ready = ready;
+                    })
+                    typed))
+                λ untyped. along (ap (λ b. or_fault (only_if b value)) untyped) at_fault)))
+  body_runs_a64 ((statement, command) ∷ rest) source passed goal locals h from s it exits ready =
+      let (plain, found, covers, small, others) = it.are_simple in
+      let first = framed_code seat.places command in
+      let second = steps_code seat.places rest in
+      let last = result_code passed ++ Rest.leaving in
+      let sizes : len (first ++ second) ≡ len first + len second = len_after first second in
+      let placed : Placed seat.setting.image from (first ++ (second ++ last)) =
+        subst (Placed seat.setting.image from) (append-assoc first second last) it.is_at in
+      not_late statement (run_body call.context (local_types call.f) (body_of rest source)) goal
+        locals h from s (late_method statement) plain
+        (regrouped _ (and_then (run_body call.context (local_types call.f) (body_of rest source)))
+          after
+          (simple_runs_a64 {call = call} (outermost this) statement command goal locals h from s
+            (λ flow.
+              and_then (run_body call.context (local_types call.f) (body_of rest source)) flow
+              >>= after)
+            found covers
+            (record {
+              words = placed_first seat.setting.image from first (second ++ last) placed;
+              aligned = it.is_aligned;
+              ends = omega (it.ends, sizes);
+              small = small;
+            })
+            ready
+            λ changed later t now.
+              body_runs_a64 rest source passed goal changed later (from + 4 * len first) t
+                (record {
+                  are_simple = others;
+                  is_a_word = it.is_a_word;
+                  is_code = it.is_code;
+                  is_near = it.is_near;
+                  is_at = placed_rest seat.setting.image from first (second ++ last) placed;
+                  is_aligned = omega it.is_aligned;
+                  ends = omega (it.ends, sizes);
+                })
+                exits now))

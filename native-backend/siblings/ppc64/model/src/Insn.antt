@@ -1,0 +1,82 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The instructions of the model, by family. Register fields hold numbers below 32.
+
+from Prim.Native.Nat use ℕ
+from std.Bool use Bool
+
+-- three-register arithmetic; `oe` asks for the overflow bits, `rc` for a record in CR field 0
+pub data ArithOp : Type 0 where
+  Add Addc Adde Addme Addze Subf Subfc Subfe Subfme Subfze Neg Mulld Mulhd Mulhdu Divd Divdu :
+    ArithOp
+
+pub data LogicOp : Type 0 where
+  And Or Xor Nand Nor Eqv Andc Orc Sld Srd Srad : LogicOp
+
+pub data UnaryOp : Type 0 where
+  Extsb Extsh Extsw Cntlzd Cnttzd Popcntd : UnaryOp
+
+pub data ImmOp : Type 0 where
+  Ori Oris Xori Xoris AndiDot AndisDot : ImmOp
+
+pub data RotateOp : Type 0 where
+  Rldicl Rldicr Rldic Rldimi : RotateOp
+
+pub data Spr : Type 0 where
+  Xer Lr Ctr : Spr
+
+-- how many bytes a load or a store takes: 1, 2, 4 or 8
+pub data Width : Type 0 where
+  Bits8 Bits16 Bits32 Bits64 : Width
+
+pub data Insn : Type 0 where
+  -- rt ra si: the immediate is the 16-digit field as it stands, not yet sign-extended
+  Addi : ℕ → ℕ → ℕ → Insn
+  Addis : ℕ → ℕ → ℕ → Insn
+  -- rt ra si rc
+  Addic : ℕ → ℕ → ℕ → Bool → Insn
+  Subfic : ℕ → ℕ → ℕ → Insn
+  Mulli : ℕ → ℕ → ℕ → Insn
+  -- bf l ra si/ui
+  Cmpi : ℕ → Bool → ℕ → ℕ → Insn
+  Cmpli : ℕ → Bool → ℕ → ℕ → Insn
+  -- op rs ra ui
+  Imm : ImmOp → ℕ → ℕ → ℕ → Insn
+  -- op rt ra rb oe rc
+  Arith : ArithOp → ℕ → ℕ → ℕ → Bool → Bool → Insn
+  -- op rs ra rb rc
+  Logic : LogicOp → ℕ → ℕ → ℕ → Bool → Insn
+  -- op rs ra rc
+  Unary : UnaryOp → ℕ → ℕ → Bool → Insn
+  -- bf l ra rb
+  Cmp : ℕ → Bool → ℕ → ℕ → Insn
+  Cmpl : ℕ → Bool → ℕ → ℕ → Insn
+  -- rs ra sh rc
+  Sradi : ℕ → ℕ → ℕ → Bool → Insn
+  -- op rs ra sh mb/me rc
+  Rotate : RotateOp → ℕ → ℕ → ℕ → ℕ → Bool → Insn
+  -- rs ra rb mb rc
+  Rldcl : ℕ → ℕ → ℕ → ℕ → Bool → Insn
+  -- rt ra rb bc
+  Isel : ℕ → ℕ → ℕ → ℕ → Insn
+  Mfspr : ℕ → Spr → Insn
+  Mtspr : ℕ → Spr → Insn
+  Mfcr : ℕ → Insn
+  -- rs fxm
+  Mtcrf : ℕ → ℕ → Insn
+  Mtocrf : ℕ → ℕ → Insn
+  -- lev
+  Sc : ℕ → Insn
+  -- width rt ra d: the displacement is the 16-digit field as it stands; a load fills the
+  -- rest of the register with zeros. At 8 bytes the two low digits of d are zero.
+  Load : Width → ℕ → ℕ → ℕ → Insn
+  -- width rs ra d
+  Store : Width → ℕ → ℕ → ℕ → Insn
+  -- li aa lk: the 24-digit field; `aa` takes the target from address 0, `lk` sets LR
+  Branch : ℕ → Bool → Bool → Insn
+  -- bo bi bd aa lk: the 14-digit field
+  BranchCond : ℕ → ℕ → ℕ → Bool → Bool → Insn
+  -- bo bi lk: to the address in LR, or in CTR
+  BranchLr : ℕ → ℕ → Bool → Insn
+  BranchCtr : ℕ → ℕ → Bool → Insn

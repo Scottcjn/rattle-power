@@ -1,0 +1,3 @@
+commands: 600  the model's run of the compiled code ends in a fault: 121; reaches the end: 479 (memory changed in 328); left out, over 400 steps: 0
+constructor uses: above 368, add 330, address_of 233, and 340, bad address 214, below 650, branch 381, choose 187, divide 64, is_below 39, is_equal 39, is_less 20, leading_zeros 67, load 368, multiply 33, multiply_high 34, number 2800, or 181, remainder 93, shift_left 30, shift_right 35, shift_right_signed 36, sign_extend_from 75, skip 333, store 1204, subtract 39, then 556, thread_pointer 247, trailing_zeros 69, xor 36, zero_extend 69
+exit status 0

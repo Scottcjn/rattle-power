@@ -1,0 +1,205 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- The compiler from Rattle's words and commands (`RattleMini.Words`, as it stands in
+-- Rattle) to instructions of 64-bit POWER.
+--
+-- Register 31 holds the frame pointer, register 30 the address of the executable's first
+-- byte and register 13 the thread pointer; none of them is written. `word_code places w r`
+-- leaves the value of w in register r and uses the registers from r to r + height w - 1.
+-- A command computes its words in registers 3 and up. CR field 0 and the carry are used.
+--
+-- `fill_bytes`, `copy`, `move_bytes` and `spread` are loops over single bytes (`Loops`).
+--
+-- `compare_bytes` is a loop over pairs of bytes (`Compare`); `long_quotient` and
+-- `long_remainder` are 128 rounds of shift and subtract (`Divide`). Every word and every
+-- command of the language is compiled.
+
+from PPC64.Insn use
+    Add, And, AndiDot, Arith, Bits64 as Eight, Cntlzd, Cnttzd, Divdu, Extsb, Extsh, Extsw, Imm, Insn,
+    Load, Logic, Mulhdu, Mulld, Or, Popcntd, Rldicl, Rotate, Srad, Store, Subf, Unary as Count, Xor
+from PPC64Compiler.Compile use load_constant, move
+from PPC64Compiler.Encode use encode
+from PPC64Rattle.Bridge use size_of
+from PPC64Rattle.Compare use compare_tail
+from PPC64Rattle.Divide use long_tail
+from PPC64Rattle.Loops use back_loop, copy_loop, fill_loop
+from PPC64Rattle.Tails use below_code, equal_code, less_code, remainder_code, shift_code
+from PPC64Words.P64 use either
+from Prim.Native.Nat use max, suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from Rattle.assembler.specs.Instructions use Bits16, Bits32, Bits64, Bits8, Width
+from RattleMini.Item use Item, Places
+from RattleMini.Words use
+    Binary, Command, Half, Unary, Word, above, add, address_of, and, below, binary, branch, choose,
+    compare_bytes, copy, count_ones, divide, fill_bytes, high, is_below, is_equal, is_less,
+    leading_zeros, load, long_quotient, long_remainder, low, move_bytes, multiply, multiply_high, number, or, remainder,
+    shift_left, shift_right, shift_right_signed, sign_extend_from, skip, spread, store, store_long,
+    subtract, then, thread_pointer, trailing_zeros, unary, xor, zero_extend
+from std.Bool use false, true
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- register r, from itself
+unfoldable pub unary_code : Unary → ℕ → List Insn
+unary_code (zero_extend Bits8) r = Imm AndiDot r r 255 ∷ []
+unary_code (zero_extend Bits16) r = Imm AndiDot r r 65535 ∷ []
+unary_code (zero_extend Bits32) r = Rotate Rldicl r r 0 32 false ∷ []
+unary_code (zero_extend Bits64) r = []
+unary_code (sign_extend_from Bits8) r = Count Extsb r r false ∷ []
+unary_code (sign_extend_from Bits16) r = Count Extsh r r false ∷ []
+unary_code (sign_extend_from Bits32) r = Count Extsw r r false ∷ []
+unary_code (sign_extend_from Bits64) r = []
+unary_code leading_zeros r = Count Cntlzd r r false ∷ []
+unary_code trailing_zeros r = Count Cnttzd r r false ∷ []
+unary_code count_ones r = Count Popcntd r r false ∷ []
+
+-- register r, from itself and register r + 1
+unfoldable pub binary_code : Binary → ℕ → List Insn
+binary_code add r = Arith Add r r (suc r) false false ∷ []
+binary_code subtract r = Arith Subf r (suc r) r false false ∷ []
+binary_code multiply r = Arith Mulld r r (suc r) false false ∷ []
+binary_code multiply_high r = Arith Mulhdu r r (suc r) false false ∷ []
+binary_code divide r = Arith Divdu r r (suc r) false false ∷ []
+binary_code remainder r = remainder_code r
+binary_code and r = Logic And r r (suc r) false ∷ []
+binary_code or r = Logic Or r r (suc r) false ∷ []
+binary_code xor r = Logic Xor r r (suc r) false ∷ []
+binary_code shift_left r = shift_code true r
+binary_code shift_right r = shift_code false r
+binary_code shift_right_signed r = Imm AndiDot (suc r) (suc r) 63 ∷ Logic Srad r r (suc r) false ∷ []
+binary_code is_equal r = equal_code r
+binary_code is_below r = below_code r
+binary_code is_less r = less_code r
+
+-- how many registers from r on that code uses
+unfoldable pub binary_height : Binary → ℕ
+binary_height remainder = 3
+binary_height is_less = 3
+binary_height _ = 2
+
+-- the address of an item, from where it lies in the executable
+unfoldable pub address_code : Option ℕ → ℕ → List Insn
+address_code (some offset) r = load_constant r offset ++ (Arith Add r r 30 false false ∷ [])
+address_code none r = load_constant r 0
+
+-- which of the four halves that the division leaves: the quotient's are at 0 and 1 from the
+-- word's register, the remainder's at 4 and 5
+unfoldable pub long_source : Half → ℕ → ℕ
+long_source low base = base
+long_source high base = base + 1
+
+-- how many registers the word needs
+unfoldable pub height : Word → ℕ
+height (load w address) = height address
+height (unary op a) = height a
+height (binary op a b) = max (height a) (max (height b + 1) (binary_height op))
+height (choose test a b) = max (height test) (max (height a) (height b))
+height (long_quotient half a b c d) =
+    max (height a) (max (height b + 1) (max (height c + 2) (max (height d + 3) 9)))
+height (long_remainder half a b c d) =
+    max (height a) (max (height b + 1) (max (height c + 2) (max (height d + 3) 9)))
+height (compare_bytes left right count) =
+    max (height left) (max (height right + 1) (max (height count + 2) 6))
+height _ = 1
+
+unfoldable pub word_code : Places → Word → ℕ → List Insn
+word_code places (number n) r = load_constant r n
+word_code places (below offset) r = load_constant r offset ++ (Arith Subf r r 31 false false ∷ [])
+word_code places (above offset) r = load_constant r offset ++ (Arith Add r r 31 false false ∷ [])
+word_code places (address_of item) r = address_code (places item) r
+word_code places thread_pointer r = move r 13 ∷ []
+word_code places (load w address) r = word_code places address r ++ (Load (size_of w) r r 0 ∷ [])
+word_code places (unary op a) r = word_code places a r ++ unary_code op r
+word_code places (binary op a b) r =
+    word_code places a r ++ (word_code places b (suc r) ++ binary_code op r)
+word_code places (choose test a b) r =
+    either r (word_code places test r) (word_code places a r) (word_code places b r)
+word_code places (compare_bytes left right count) r =
+    word_code places left r
+      ++ (word_code places right (r + 1) ++ (word_code places count (r + 2) ++ compare_tail r))
+word_code places (long_quotient half a b c d) r =
+    word_code places a r
+      ++ (word_code places b (r + 1)
+          ++ (word_code places c (r + 2) ++ (word_code places d (r + 3) ++ long_tail r (long_source half 0))))
+word_code places (long_remainder half a b c d) r =
+    word_code places a r
+      ++ (word_code places b (r + 1)
+          ++ (word_code places c (r + 2) ++ (word_code places d (r + 3) ++ long_tail r (long_source half 4))))
+
+-- how many registers from 3 on the command needs
+unfoldable pub registers : Command → ℕ
+registers (then first rest) = max (registers first) (registers rest)
+registers (branch test a b) = max (height test) (max (registers a) (registers b))
+registers (store w to a) = max (height to) (height a + 1)
+registers (store_long to a b) = max (height to) (max (height a + 1) (height b + 2))
+registers (fill_bytes to byte count) =
+    max 3 (max (height to) (max (height byte + 1) (height count + 2)))
+registers (copy size to from) = max 4 (max (height to) (height from + 1))
+registers (move_bytes to from count) =
+    max 5 (max (height to) (max (height from + 1) (height count + 2)))
+registers (spread to size count) = max 4 (height to)
+registers skip = 0
+
+-- registers 3, 4 and 5 hold where the bytes go, where they come from and how many they are.
+-- Register 6 takes 1 if they come from below where they go, and then the highest byte is
+-- copied first; otherwise the lowest.
+unfoldable pub move_tail : List Insn
+move_tail =
+    either 6 (move 6 4 ∷ move 7 3 ∷ below_code 6)
+      (Arith Add 3 3 5 false false ∷ Arith Add 4 4 5 false false ∷ back_loop) copy_loop
+
+-- register 3 holds the place. The first `size` bytes are copied to the `size` bytes after
+-- them, and so on, the lowest byte first.
+unfoldable pub spread_tail : (size count : ℕ) → List Insn
+spread_tail size count =
+    move 4 3
+      ∷ (load_constant 5 size
+          ++ (Arith Add 3 3 5 false false ∷ (load_constant 5 (size * (count - 1)) ++ copy_loop)))
+
+unfoldable pub command_code : Places → Command → List Insn
+command_code places (then first rest) = command_code places first ++ command_code places rest
+command_code places (branch test a b) =
+    either 3 (word_code places test 3) (command_code places a) (command_code places b)
+command_code places (store w to a) =
+    word_code places to 3 ++ (word_code places a 4 ++ (Store (size_of w) 4 3 0 ∷ []))
+command_code places (store_long to a b) =
+    word_code places to 3
+      ++ (word_code places a 4 ++ (word_code places b 5 ++ (Store Eight 4 3 0 ∷ Store Eight 5 3 8 ∷ [])))
+command_code places (fill_bytes to byte count) =
+    word_code places to 3 ++ (word_code places byte 4 ++ (word_code places count 5 ++ fill_loop))
+command_code places (copy size to from) =
+    word_code places to 3 ++ (word_code places from 4 ++ (load_constant 5 size ++ copy_loop))
+command_code places (move_bytes to from count) =
+    word_code places to 3 ++ (word_code places from 4 ++ (word_code places count 5 ++ move_tail))
+command_code places (spread to size count) =
+    word_code places to 3 ++ spread_tail size count
+command_code places skip = []
+
+-- the words that this compiler takes
+unfoldable pub Plain : Word → Type 0
+Plain (load w address) = Plain address
+Plain (unary op a) = Plain a
+Plain (binary op a b) = Plain a × Plain b
+Plain (choose test a b) = Plain test × Plain a × Plain b
+Plain (long_quotient half a b c d) = Plain a × Plain b × Plain c × Plain d
+Plain (long_remainder half a b c d) = Plain a × Plain b × Plain c × Plain d
+Plain (compare_bytes left right count) = Plain left × Plain right × Plain count
+Plain _ = Unit
+
+-- the commands that this compiler takes: all of them, with words that it takes; the sizes
+-- that `copy` and `spread` name fit a register
+unfoldable pub PlainCommand : Command → Type 0
+PlainCommand skip = Unit
+PlainCommand (then first rest) = PlainCommand first × PlainCommand rest
+PlainCommand (branch test a b) = Plain test × PlainCommand a × PlainCommand b
+PlainCommand (store w to a) = Plain to × Plain a
+PlainCommand (store_long to a b) = Plain to × Plain a × Plain b
+PlainCommand (fill_bytes to byte count) = Plain to × Plain byte × Plain count
+PlainCommand (copy size to from) = Plain to × Plain from × size < 2 ^ 64
+PlainCommand (move_bytes to from count) = Plain to × Plain from × Plain count
+PlainCommand (spread to size count) = Plain to × size * count < 2 ^ 64
+
+-- the words of the code, in the order in which they lie in memory
+unfoldable pub compile : Places → Command → List ℕ
+compile places c = map encode (command_code places c)

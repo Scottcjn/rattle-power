@@ -1,0 +1,2 @@
+seed 1: 78738 test records; in the loads-and-stores encoding group: 0 []; so with SP as a base register: 0
+seed 2: 78738 test records; in the loads-and-stores encoding group: 0 []; so with SP as a base register: 0

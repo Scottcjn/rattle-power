@@ -1,0 +1,421 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- A whole call and return under the slice's convention (X25 upstream's stack pointer), in upstream's
+-- `Reaches` over the A64 `Processor`: the caller's `calling`; in the callee `opening`, `spills`, one
+-- `receiving`, the framed code of a command of the word language as the body (`performs_framed`),
+-- `returning` (the result word into X0) and `leaving`. The return address, the caller's frame pointer and
+-- the image's address are in the callee's frame, outside the command's rights, so `leaving` reads back
+-- what `calling` and `opening` wrote.
+from A64.Frame.Open use Opened, opening, opening_runs
+from A64.Frame.Rest use
+    Called, Left, calling, calling_runs, leaving, leaving_runs, receiving, receiving_runs, spills,
+    spills_runs
+from A64.Frame.Whole use
+    body_bytes, body_has_image, body_keeps_return, body_mem, body_saves_frame, returning,
+    returning_runs, spilled_mem
+from A64.Proc.Backend use held_rights
+from A64.Proc.Framed use framed_code, performs_framed
+from A64.Proc.Processor use Abi, a64, cpu_of
+from A64.Proc.Ranged use Agrees, agrees_of, ranged_reaches
+from A64.Proc.Reaches use Placed, model_of, placed_loaded
+use A64.State
+from A64.State use load
+from A64.Theorem use len
+from A64.Up.Arith use load_is
+from A64.Up.Calls use load_same
+from A64.Up.Code use Compiles
+from A64.Up.Loops use Bytes, Low
+use A64.Up.Run
+from A64.Width use Narrow
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Processor use Setting
+from RattleFunction.Simulation use Reaches, State
+from RattleMini.Item use Places
+from RattleMini.Words use Command
+use RattleMiniProof.Machine.Meaning as Meaning
+from RattleMiniProof.Machine.Meaning use AllIn, CanRun, Frame, after
+from RattleMiniProof.Machine.Scene use Fits
+from RattleMiniProof.Machine.Words use AreWithin, after_keeps
+from std.Bool use false
+from std.List use List
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- the callee's frame, from the caller's state at the call: X25 - 16 its frame pointer, the image `quads`
+-- instructions before the callee's first (the address in X0), the thread pointer X28
+abbrev pub callee_frame : (quads : ℕ) → Places → State.State → Frame
+callee_frame quads places s = record {
+  pointer = s.regs 25 - 16;
+  image = s.regs 0 - 4 * quads;
+  thread = s.regs 28;
+  places = places;
+}
+
+-- memory when the callee's body starts, from the caller's state at the call
+abbrev pub entry_mem : (depth quads index d : ℕ) → State.State → ℕ → ℕ
+entry_mem depth quads index d s =
+    body_mem (s.regs 25) (s.pc + 20) (s.regs 29) (s.regs 0 - 4 * quads) (s.regs 29 - depth)
+      (s.regs 4) (s.regs 1) (s.regs 2) (s.regs 3) (s.regs 5) (s.regs 6) index d s.mem
+
+-- The state t after the call has returned, the call started in s.
+pub record Returned (depth quads index d rdepth : ℕ) (places : Places) (c : Command)
+    (s t : State.State) : Type 0 where
+  pub pc : t.pc ≡ s.pc + 20
+  pub stack : t.regs 25 ≡ s.regs 25
+  pub frame : t.regs 29 ≡ s.regs 29
+  -- the result word, where upstream's convention puts it (Rax; here X0)
+  pub result : t.regs 0 ≡ load 8 (s.regs 25 - 16 - rdepth) t.mem
+  pub others : (k : ℕ) → 17 < k → (k ≡ 25 → ⊥) → (k ≡ 27 → ⊥) → (k ≡ 29 → ⊥) → t.regs k ≡ s.regs k
+  pub mem : t.mem ≡ after (callee_frame quads places s) c (entry_mem depth quads index d s)
+  pub sp : t.sp ≡ s.sp
+
+pub calling_len : (depth : ℕ) → len (calling depth) ≡ 5
+unfolding calling len
+calling_len depth = refl
+
+pub opening_len : (size quads over : ℕ) → len (opening size quads over) ≡ 12
+unfolding opening len
+opening_len size quads over = refl
+
+pub spills_len : len spills ≡ 7
+unfolding spills len
+spills_len = refl
+
+pub receiving_len : (index d : ℕ) → len (receiving index d) ≡ 4
+unfolding receiving len
+receiving_len index d = refl
+
+pub returning_len : (rdepth : ℕ) → len (returning rdepth) ≡ 2
+unfolding returning len
+returning_len rdepth = refl
+
+pub leaving_len : len leaving ≡ 5
+unfolding leaving len
+leaving_len = refl
+
+load_at : (a b : ℕ) (m n : ℕ → ℕ) → a ≡ b → m ≡ n → load 8 a m ≡ load 8 b n
+load_at a b m n e f = ap (λ x. load 8 x m) e ∙ ap (load 8 b) f
+
+mod _ (abi : Abi) (setting : Setting) where
+  -- a run of the model inside code that the image holds, in upstream's `Reaches`
+  lifts :
+      (Goal : State (a64 abi) → Type 0) (code : List ℕ) (n : ℕ) (now : State (a64 abi))
+      (t : State.State)
+      → len code ≡ n
+      → Placed setting.image now.cpu.registers.pc code
+      → Run.Reaches now.cpu.registers.pc (now.cpu.registers.pc + 4 * n) (model_of abi setting now) t
+      → now.cpu.registers.pc % 4 ≡ 0
+      → ((fit : Narrow t) (count : ℕ)
+          → now.instructions ≤ count
+          → Reaches
+              (a64 abi)
+              setting Goal
+              (record now { cpu = cpu_of t fit; instructions = count }))
+      → Reaches (a64 abi) setting Goal now
+  lifts Goal code n now t e placed r al goal =
+      ranged_reaches abi setting Goal now.cpu.registers.pc n now t r al al
+        (subst (λ k. Agrees setting.image now.cpu.registers.pc k) e
+          (agrees_of code setting.image now.cpu.registers.pc placed))
+        goal
+
+  -- THEOREM (a call and its return). `now` is at a `calling depth` that the image holds; X0 holds the
+  -- address F of a callee that the image holds as: `opening size quads over`, `spills`,
+  -- `receiving index d`, the framed code of the command c, `returning rdepth`, `leaving`. With r the
+  -- caller's X25: the 80 bytes below r may be read and written, so may the home (8 bytes at r - 16 - d) and
+  -- the result's place be read (8 bytes at r - 16 - rdepth); the command's rights are within those of a
+  -- plain instruction and do not let the 24 bytes below r be written (the image's address, the caller's
+  -- frame pointer, the return address); c can run under them in the memory `entry_mem`; the stack limit
+  -- X26 leaves room. Then `now` reaches every goal that is reached from each state whose processor is a
+  -- model state t as `Returned` says: at the instruction after the call, X25 and X29 as before the call,
+  -- X0 the word at the callee's frame pointer - rdepth, memory what c means over `entry_mem`, and the
+  -- other registers from X18 up but X27 as before.
+  pub runs_call :
+      (Goal : State (a64 abi) → Type 0) (depth size quads over index d rdepth : ℕ) (places : Places)
+      (rights : Meaning.Rights) (c : Command) (now : State (a64 abi))
+      → Placed setting.image now.cpu.registers.pc (calling depth)
+      → Placed setting.image (now.cpu.registers.regs 0) (opening size quads over)
+      → Placed setting.image (now.cpu.registers.regs 0 + 48) spills
+      → Placed setting.image (now.cpu.registers.regs 0 + 76) (receiving index d)
+      → Placed setting.image (now.cpu.registers.regs 0 + 92) (framed_code places c)
+      → Placed setting.image
+          (now.cpu.registers.regs 0 + 92 + 4 * len (framed_code places c))
+          (returning rdepth)
+      → Placed setting.image
+          (now.cpu.registers.regs 0 + 100 + 4 * len (framed_code places c))
+          leaving
+      → Bytes now.cpu.bytes
+      → Compiles c
+      → Fits (callee_frame quads places (model_of abi setting now))
+      → Low (held_rights abi setting now)
+      → AllIn (held_rights abi setting now).may_write (now.cpu.registers.regs 25 - 80) 80
+      → AllIn (held_rights abi setting now).may_read (now.cpu.registers.regs 25 - 80) 80
+      → AllIn (held_rights abi setting now).may_write (now.cpu.registers.regs 25 - 16 - d) 8
+      → AllIn (held_rights abi setting now).may_read (now.cpu.registers.regs 25 - 16 - rdepth) 8
+      → AreWithin rights (held_rights abi setting now)
+      → ((a : ℕ)
+          → now.cpu.registers.regs 25 - 24 ≤ a
+          → a < now.cpu.registers.regs 25
+          → rights.may_write a ≡ false)
+      → CanRun
+          (callee_frame quads places (model_of abi setting now))
+          rights
+          (entry_mem depth quads index d (model_of abi setting now))
+          c
+      → depth < 4096
+      → depth ≤ now.cpu.registers.regs 29
+      → now.cpu.registers.regs 29 < 2 ^ 64
+      → 104 ≤ now.cpu.registers.regs 25
+      → now.cpu.registers.regs 25 < 2 ^ 63
+      → now.cpu.registers.regs 0 % 4 ≡ 0
+      → now.cpu.registers.pc + 20 < 2 ^ 64
+      → now.cpu.registers.pc % 4 ≡ 0
+      → size + 8 < 4096
+      → size + 16 ≤ now.cpu.registers.regs 25
+      → now.cpu.registers.regs 26 < 2 ^ 63
+      → now.cpu.registers.regs 26 + size + 16 ≤ now.cpu.registers.regs 25
+      → quads + 8 ≤ 2 ^ 18
+      → over < 2 ^ 18
+      → 4 * quads ≤ now.cpu.registers.regs 0
+      → now.cpu.registers.regs 0 + 4 * over + 48 < 2 ^ 64
+      → index < 6
+      → 72 ≤ d
+      → d < 4096
+      → d + 16 ≤ now.cpu.registers.regs 25
+      → rdepth < 4096
+      → rdepth + 16 ≤ now.cpu.registers.regs 25
+      → len (framed_code places c) < 2 ^ 18
+      → now.cpu.registers.regs 0 + 120 + 4 * len (framed_code places c) < 2 ^ 64
+      → ((t : State.State) (fit : Narrow t) (steps instructions : ℕ)
+          → now.steps ≤ steps
+          → now.instructions ≤ instructions
+          → Returned depth quads index d rdepth places c (model_of abi setting now) t
+          → Reaches
+              (a64 abi)
+              setting Goal
+              (record now { cpu = cpu_of t fit; steps = steps; instructions = instructions }))
+      → Reaches (a64 abi) setting Goal now
+  unfolding body_mem spilled_mem
+  runs_call Goal depth size quads over index d rdepth places rights c now p_call p_open p_spills
+        p_recv p_body p_ret p_leave bytes cov fits low writable readable w_home r_result within
+        outside can h_depth h_depth29 b29 big25 b25 al0 end_pc al h_size h_size25 b26 h_limit
+        h_quads h_over h_quads0 h_over0 h_index h_d72 h_d h_d25 h_rdepth h_rdepth25 small ends
+        goal =
+      let s : State.State = model_of abi setting now in
+      let image = setting.image in
+      let r : ℕ = s.regs 25 in
+      let entry : ℕ = s.regs 0 in
+      let ret : ℕ = s.pc + 20 in
+      let frame : Frame = callee_frame quads places s in
+      let m4 : ℕ → ℕ = entry_mem depth quads index d s in
+      let n : ℕ = len (framed_code places c) in
+      -- the call
+      let ca =
+        calling_runs depth s (placed_loaded image s.pc (calling depth) p_call)
+          (λ x p q. writable x omega omega) h_depth h_depth29 b29 omega omega al0 end_pc in
+      let t1 : State.State = ca.0 in
+      let called : Called depth s t1 = ca.2 in
+      lifts Goal (calling depth) 5 now t1 (calling_len depth) p_call ca.1 al λ f1 n1 more1.
+        let now1 : State (a64 abi) = record now { cpu = cpu_of t1 f1; instructions = n1 } in
+        let s1 : State.State = model_of abi setting now1 in
+        let p_open1 : Placed image s1.pc (opening size quads over) =
+          subst (λ x. Placed image x (opening size quads over)) (sym called.pc) p_open in
+        -- the opening
+        let op =
+          opening_runs size quads over s1
+            (placed_loaded image s1.pc (opening size quads over) p_open1)
+            (λ x p q. writable x (omega (p, called.stack, big25)) (omega (q, called.stack, big25)))
+            h_size (omega (called.stack, big25)) (omega (called.stack, h_size25))
+            (omega (called.stack, b25))
+            (omega (called.others 26 (λ e. omega e) (λ e. omega e) λ e. omega e, b26))
+            (omega
+              (called.others 26 (λ e. omega e) (λ e. omega e) λ e. omega e, called.stack, h_limit))
+            h_quads h_over (omega (called.pc, h_quads0)) (omega (called.pc, h_over0)) in
+        let t2 : State.State = op.0 in
+        let o : Opened size quads s1 t2 = op.2 in
+        let p29_2 : t2.regs 29 ≡ r - 16 = omega (o.frame, called.stack) in
+        let pc2 : t2.pc ≡ entry + 48 = omega (o.pc, called.pc) in
+        lifts Goal (opening size quads over) 12 now1 t2 (opening_len size quads over) p_open1 op.1
+          (omega (called.pc, al0))
+          λ f2 n2 more2.
+            let now2 : State (a64 abi) = record now1 { cpu = cpu_of t2 f2; instructions = n2 } in
+            let s2 : State.State = model_of abi setting now2 in
+            let p_spills2 : Placed image s2.pc spills =
+              subst (λ x. Placed image x spills) (sym pc2) p_spills in
+            -- the spills
+            let sp =
+              spills_runs s2 (placed_loaded image s2.pc spills p_spills2)
+                (λ x p q. writable x (omega (p, p29_2, big25)) (omega (q, p29_2, big25)))
+                (omega (p29_2, big25)) (omega (p29_2, b25)) (omega (pc2, h_over0)) in
+            let t3 : State.State = sp.0 in
+            let pc3 : t3.pc ≡ entry + 76 = omega (sp.2, pc2) in
+            let regs3 : (k : ℕ) → (k ≡ 17 → ⊥) → t3.regs k ≡ t2.regs k = sp.4 in
+            let p29_3 : t3.regs 29 ≡ r - 16 = regs3 29 (λ e. omega e) ∙ p29_2 in
+            lifts Goal spills 7 now2 t3 spills_len p_spills2 sp.1 (omega (pc2, al0)) λ f3 n3 more3.
+              let now3 : State (a64 abi) = record now2 { cpu = cpu_of t3 f3; instructions = n3 } in
+              let s3 : State.State = model_of abi setting now3 in
+              let p_recv3 : Placed image s3.pc (receiving index d) =
+                subst (λ x. Placed image x (receiving index d)) (sym pc3) p_recv in
+              -- the argument received
+              let rc =
+                receiving_runs index d s3 (placed_loaded image s3.pc (receiving index d) p_recv3)
+                  (λ x p q.
+                    readable x (omega (p, p29_3, big25, h_index))
+                      (omega (q, p29_3, big25, h_index)))
+                  (λ x p q. w_home x (omega (p, p29_3)) (omega (q, p29_3))) h_index h_d
+                  (omega (p29_3, big25, h_index)) (omega (p29_3, h_d25)) (omega (p29_3, b25))
+                  (omega (pc3, h_over0, ends)) in
+              let t4 : State.State = rc.0 in
+              let pc4 : t4.pc ≡ entry + 92 = omega (rc.2, pc3) in
+              let regs4 : (k : ℕ) → (k ≡ 16 → ⊥) → (k ≡ 17 → ⊥) → t4.regs k ≡ t3.regs k = rc.4 in
+              let p29_4 : t4.regs 29 ≡ r - 16 = regs4 29 (λ e. omega e) (λ e. omega e) ∙ p29_3 in
+              let same : (k : ℕ) → 0 < k → k < 8 → t3.regs k ≡ s.regs k = λ k p q.
+                regs3 k (λ e. omega (e, q))
+                ∙ o.others k (λ e. omega (e, p)) (λ e. omega (e, q)) (λ e. omega (e, q))
+                    (λ e. omega (e, q)) (λ e. omega (e, q))
+                ∙ called.others k (λ e. omega (e, q)) (λ e. omega (e, q)) λ e. omega (e, q) in
+              let mem_is : t4.mem ≡ m4 = grind (rc.3, sp.3, o.mem, called.mem, called.stack,
+                called.pc, called.result, p29_3, p29_2, same 4 omega omega, same 1 omega omega,
+                same 2 omega omega, same 3 omega omega, same 5 omega omega, same 6 omega omega,
+                called.others 29 (λ e. omega e) (λ e. omega e) λ e. omega e, regs3 4 λ e. omega e,
+                regs3 1 λ e. omega e, regs3 2 λ e. omega e, regs3 3 λ e. omega e,
+                regs3 5 λ e. omega e, regs3 6 λ e. omega e) in
+              lifts Goal (receiving index d) 4 now3 t4 (receiving_len index d) p_recv3 rc.1
+                (omega (pc3, al0))
+                λ f4 n4 more4.
+                  let now4 : State (a64 abi) = record now3 {
+                    cpu = cpu_of t4 f4;
+                    instructions = n4;
+                  } in
+                  let can4 : CanRun frame rights t4.mem c =
+                    subst (λ m. CanRun frame rights m c) (sym mem_is) can in
+                  let thread4 : t4.regs 28 ≡ s.regs 28 =
+                    regs4 28 (λ e. omega e) (λ e. omega e)
+                    ∙ regs3 28 (λ e. omega e)
+                    ∙ o.others 28 (λ e. omega e) (λ e. omega e) (λ e. omega e) (λ e. omega e)
+                        (λ e. omega e)
+                    ∙ called.others 28 (λ e. omega e) (λ e. omega e) λ e. omega e in
+                  let has_image : load 8 (r - 24) t4.mem ≡ entry - 4 * quads =
+                    ap (load 8 (r - 24)) mem_is
+                    ∙ body_has_image r ret (s.regs 29) (entry - 4 * quads) (s.regs 29 - depth)
+                        (s.regs 4) (s.regs 1) (s.regs 2) (s.regs 3) (s.regs 5) (s.regs 6) index d
+                        s.mem h_d72 h_d25 (omega (h_quads0, h_over0)) in
+                  -- the body
+                  performs_framed abi setting frame rights c cov Goal now4 t4.mem can4
+                    (record {
+                      fits = fits;
+                      within = within;
+                      low = low;
+                      room = omega big25;
+                      reads_image = λ x p q. readable x (omega (p, big25)) (omega (q, big25));
+                      keeps_image = λ a p q. outside a (omega (p, big25)) (omega (q, big25));
+                    })
+                    (record {
+                      words = subst (λ x. Placed image x (framed_code places c)) (sym pc4) p_body;
+                      aligned = omega (pc4, al0);
+                      ends = omega (pc4, ends);
+                      small = small;
+                    })
+                    (record {
+                      pointer = p29_4;
+                      thread = thread4;
+                      image =
+                          sym (load_is 8 (r - 16 - 8) t4.mem)
+                          ∙ ap (λ a. load 8 a t4.mem) (omega big25)
+                          ∙ has_image;
+                      mem = refl;
+                      are_bytes = subst Bytes (sym mem_is) (
+                          body_bytes r ret (s.regs 29) (entry - 4 * quads) (s.regs 29 - depth)
+                            (s.regs 4) (s.regs 1) (s.regs 2) (s.regs 3) (s.regs 5) (s.regs 6) index
+                            d s.mem h_d72 h_d25 bytes);
+                    })
+                    λ cpu steps instructions at2 keeps pc_is more_steps more_instructions.
+                      let now5 : State (a64 abi) = record now4 {
+                        cpu = cpu;
+                        steps = steps;
+                        instructions = instructions;
+                      } in
+                      let s5 : State.State = model_of abi setting now5 in
+                      let p29_5 : s5.regs 29 ≡ r - 16 = at2.pointer in
+                      let pc5 : s5.pc ≡ entry + 92 + 4 * n = omega (pc_is, pc4) in
+                      let kept : (x : ℕ) → r - 24 ≤ x → x < r → s5.mem x ≡ m4 x = λ x p q.
+                        ap (λ m. m x) at2.mem
+                        ∙ after_keeps {frame = frame} {rights = rights} {bytes = t4.mem} c can4 x
+                            (outside x p q)
+                        ∙ ap (λ m. m x) mem_is in
+                      let back_ret : load 8 (r - 8) s5.mem ≡ ret =
+                        load_same 8 (r - 8) m4 s5.mem
+                          (λ x p q. kept x (omega (p, big25)) (omega (q, big25)))
+                        ∙ body_keeps_return r ret (s.regs 29) (entry - 4 * quads)
+                            (s.regs 29 - depth) (s.regs 4) (s.regs 1) (s.regs 2) (s.regs 3)
+                            (s.regs 5) (s.regs 6) index d s.mem h_d72 h_d25 end_pc in
+                      let back_frame : load 8 (r - 16) s5.mem ≡ s.regs 29 =
+                        load_same 8 (r - 16) m4 s5.mem
+                          (λ x p q. kept x (omega (p, big25)) (omega (q, big25)))
+                        ∙ body_saves_frame r ret (s.regs 29) (entry - 4 * quads) (s.regs 29 - depth)
+                            (s.regs 4) (s.regs 1) (s.regs 2) (s.regs 3) (s.regs 5) (s.regs 6) index
+                            d s.mem h_d72 h_d25 b29 in
+                      let p_ret5 : Placed image s5.pc (returning rdepth) =
+                        subst (λ x. Placed image x (returning rdepth)) (sym pc5) p_ret in
+                      -- the result word
+                      let rt =
+                        returning_runs rdepth s5
+                          (placed_loaded image s5.pc (returning rdepth) p_ret5)
+                          (λ x p q. r_result x (omega (p, p29_5)) (omega (q, p29_5))) h_rdepth
+                          (omega (p29_5, h_rdepth25)) (omega (p29_5, b25)) (omega (pc5, ends)) in
+                      let t6 : State.State = rt.0 in
+                      let pc6 : t6.pc ≡ entry + 100 + 4 * n = omega (rt.2, pc5) in
+                      let regs6 : (k : ℕ) → (k ≡ 0 → ⊥) → (k ≡ 17 → ⊥) → t6.regs k ≡ s5.regs k =
+                        rt.4 in
+                      let p29_6 : t6.regs 29 ≡ r - 16 =
+                        regs6 29 (λ e. omega e) (λ e. omega e) ∙ p29_5 in
+                      lifts Goal (returning rdepth) 2 now5 t6 (returning_len rdepth) p_ret5 rt.1
+                        (omega (pc5, al0))
+                        λ f6 n6 more6.
+                          let now6 : State (a64 abi) = record now5 {
+                            cpu = cpu_of t6 f6;
+                            instructions = n6;
+                          } in
+                          let s6 : State.State = model_of abi setting now6 in
+                          let p_leave6 : Placed image s6.pc leaving =
+                            subst (λ x. Placed image x leaving) (sym pc6) p_leave in
+                          let ret_6 : load 8 (t6.regs 29 + 8) t6.mem ≡ ret =
+                            load_at (t6.regs 29 + 8) (r - 8) t6.mem s5.mem (omega (p29_6, big25))
+                              rt.5
+                            ∙ back_ret in
+                          let frame_6 : load 8 (t6.regs 29) t6.mem ≡ s.regs 29 =
+                            load_at (t6.regs 29) (r - 16) t6.mem s5.mem p29_6 rt.5 ∙ back_frame in
+                          -- the return
+                          let lv =
+                            leaving_runs s6 (placed_loaded image s6.pc leaving p_leave6)
+                              (λ x p q.
+                                readable x (omega (p, p29_6, big25)) (omega (q, p29_6, big25)))
+                              (omega (p29_6, b25)) (omega (ret_6, al)) (omega (pc6, ends)) in
+                          let u : State.State = lv.0 in
+                          let left : Left s6 u = lv.2 in
+                          lifts Goal leaving 5 now6 u leaving_len p_leave6 lv.1 (omega (pc6, al0))
+                            λ f7 n7 more7.
+                              goal u f7 steps n7 more_steps
+                                (omega
+                                  (more1, more2, more3, more4, more_instructions, more6, more7))
+                                (record {
+                                  pc = left.pc ∙ ret_6;
+                                  stack = left.stack ∙ omega (p29_6, big25);
+                                  frame = left.frame ∙ frame_6;
+                                  result =
+                                      left.others 0 (λ e. omega e) (λ e. omega e) (λ e. omega e)
+                                      ∙ rt.3
+                                      ∙ load_at (s5.regs 29 - rdepth) (r - 16 - rdepth) s5.mem u.mem
+                                          (ap (λ x. x - rdepth) p29_5) (sym (left.mem ∙ rt.5));
+                                  others = λ k big n25 n27 n29.
+                                      left.others k (λ e. omega (e, big)) n25 n29
+                                      ∙ regs6 k (λ e. omega (e, big)) (λ e. omega (e, big))
+                                      ∙ keeps.0 k big n27
+                                      ∙ regs4 k (λ e. omega (e, big)) (λ e. omega (e, big))
+                                      ∙ regs3 k (λ e. omega (e, big))
+                                      ∙ o.others k (λ e. omega (e, big)) (λ e. omega (e, big))
+                                          (λ e. omega (e, big)) n25 n29
+                                      ∙ called.others k (λ e. omega (e, big)) (λ e. omega (e, big))
+                                          n25;
+                                  mem = left.mem ∙ rt.5 ∙ at2.mem ∙ ap (after frame c) mem_is;
+                                  sp = left.sp ∙ rt.6 ∙ keeps.1 ∙ rc.5 ∙ sp.5 ∙ o.sp ∙ called.sp;
+                                })

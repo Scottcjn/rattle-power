@@ -1,0 +1,187 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The decoder reads back every word that `encode` makes of an instruction whose fields fit.
+
+from PPC64.Decode use
+    arith_of, arith_op, compare_imm, decode, decode19, decode30, decode31, decode31_rest, decode_at, has_oe,
+    logic_op, move_spr, one_operand, only_if, spr_of, unary_of, unary_op
+from PPC64.Insn use
+    Bits16, Bits32, Bits64, Bits8, Branch, BranchCond, BranchCtr, BranchLr, Load, Store,
+    Add, Addc, Adde, Addi, Addic, Addis, Addme, Addze, And, Andc, AndiDot, AndisDot, Arith, Cmp,
+    Cmpi, Cmpl, Cmpli, Cntlzd, Cnttzd, Ctr, Divd, Divdu, Eqv, Extsb, Extsh, Extsw, Imm, Insn, Isel,
+    Logic, Lr, Mfcr, Mfspr, Mtcrf, Mtocrf, Mtspr, Mulhd, Mulhdu, Mulld, Mulli, Nand, Neg, Nor, Or,
+    Orc, Ori, Oris, Popcntd, Rldcl, Rldic, Rldicl, Rldicr, Rldimi, Rotate, Sc, Sld, Srad, Sradi,
+    Srd, Subf, Subfc, Subfe, Subfic, Subfme, Subfze, Unary, Xer, Xor, Xori, Xoris
+from PPC64Compiler.Encode use
+    arith_xo, d_form, encode, load_opcode, store_opcode, imm_opcode, logic_xo, md_form, rotate_xo, spr_number, unary_xo, x_form
+from PPC64Compiler.Valid use valid
+from Prim.Native.Nat use ℕ
+from std.Bool use Bool, false, true
+from std.Option use some
+from std.Path use ◌≡◌
+
+pub encode_decodes : (i : Insn) → valid i ≡ true → decode (encode i) ≡ some i
+unfolding
+    decode decode_at decode19 load_opcode store_opcode decode30 decode31 decode31_rest arith_of arith_op logic_op unary_op unary_of move_spr spr_of compare_imm only_if one_operand has_oe encode d_form x_form md_form arith_xo logic_xo unary_xo imm_opcode rotate_xo spr_number valid
+encode_decodes (Addi rt ra si) h = grind
+encode_decodes (Addis rt ra si) h = grind
+encode_decodes (Subfic rt ra si) h = grind
+encode_decodes (Mulli rt ra si) h = grind
+encode_decodes (Mfcr rt) h = grind
+encode_decodes (Mtcrf rs fxm) h = grind
+encode_decodes (Mtocrf rs fxm) h = grind
+encode_decodes (Sc lev) h = grind
+encode_decodes (Isel rt ra rb bc) h = grind
+encode_decodes (Addic rt ra si false) h = grind
+encode_decodes (Cmpi bf false ra si) h = grind
+encode_decodes (Cmpli bf false ra si) h = grind
+encode_decodes (Cmp bf false ra rb) h = grind
+encode_decodes (Cmpl bf false ra rb) h = grind
+encode_decodes (Sradi rs ra sh false) h = grind
+encode_decodes (Rldcl rs ra rb mb false) h = grind
+encode_decodes (Rotate Rldicl rs ra sh mb false) h = grind
+encode_decodes (Rotate Rldicr rs ra sh mb false) h = grind
+encode_decodes (Rotate Rldic rs ra sh mb false) h = grind
+encode_decodes (Rotate Rldimi rs ra sh mb false) h = grind
+encode_decodes (Logic And rs ra rb false) h = grind
+encode_decodes (Logic Or rs ra rb false) h = grind
+encode_decodes (Logic Xor rs ra rb false) h = grind
+encode_decodes (Logic Nand rs ra rb false) h = grind
+encode_decodes (Logic Nor rs ra rb false) h = grind
+encode_decodes (Logic Eqv rs ra rb false) h = grind
+encode_decodes (Logic Andc rs ra rb false) h = grind
+encode_decodes (Logic Orc rs ra rb false) h = grind
+encode_decodes (Logic Sld rs ra rb false) h = grind
+encode_decodes (Logic Srd rs ra rb false) h = grind
+encode_decodes (Logic Srad rs ra rb false) h = grind
+encode_decodes (Unary Extsb rs ra false) h = grind
+encode_decodes (Unary Extsh rs ra false) h = grind
+encode_decodes (Unary Extsw rs ra false) h = grind
+encode_decodes (Unary Cntlzd rs ra false) h = grind
+encode_decodes (Unary Cnttzd rs ra false) h = grind
+encode_decodes (Unary Popcntd rs ra false) h = grind
+encode_decodes (Arith Add rt ra rb false false) h = grind
+encode_decodes (Arith Add rt ra rb true false) h = grind
+encode_decodes (Arith Addc rt ra rb false false) h = grind
+encode_decodes (Arith Addc rt ra rb true false) h = grind
+encode_decodes (Arith Adde rt ra rb false false) h = grind
+encode_decodes (Arith Adde rt ra rb true false) h = grind
+encode_decodes (Arith Addme rt ra rb false false) h = grind
+encode_decodes (Arith Addme rt ra rb true false) h = grind
+encode_decodes (Arith Addze rt ra rb false false) h = grind
+encode_decodes (Arith Addze rt ra rb true false) h = grind
+encode_decodes (Arith Subf rt ra rb false false) h = grind
+encode_decodes (Arith Subf rt ra rb true false) h = grind
+encode_decodes (Arith Subfc rt ra rb false false) h = grind
+encode_decodes (Arith Subfc rt ra rb true false) h = grind
+encode_decodes (Arith Subfe rt ra rb false false) h = grind
+encode_decodes (Arith Subfe rt ra rb true false) h = grind
+encode_decodes (Arith Subfme rt ra rb false false) h = grind
+encode_decodes (Arith Subfme rt ra rb true false) h = grind
+encode_decodes (Arith Subfze rt ra rb false false) h = grind
+encode_decodes (Arith Subfze rt ra rb true false) h = grind
+encode_decodes (Arith Neg rt ra rb false false) h = grind
+encode_decodes (Arith Neg rt ra rb true false) h = grind
+encode_decodes (Arith Mulld rt ra rb false false) h = grind
+encode_decodes (Arith Mulld rt ra rb true false) h = grind
+encode_decodes (Arith Mulhd rt ra rb false false) h = grind
+encode_decodes (Arith Mulhd rt ra rb true false) h = grind
+encode_decodes (Arith Mulhdu rt ra rb false false) h = grind
+encode_decodes (Arith Mulhdu rt ra rb true false) h = grind
+encode_decodes (Arith Divd rt ra rb false false) h = grind
+encode_decodes (Arith Divd rt ra rb true false) h = grind
+encode_decodes (Arith Divdu rt ra rb false false) h = grind
+encode_decodes (Arith Divdu rt ra rb true false) h = grind
+encode_decodes (Addic rt ra si true) h = grind
+encode_decodes (Cmpi bf true ra si) h = grind
+encode_decodes (Cmpli bf true ra si) h = grind
+encode_decodes (Cmp bf true ra rb) h = grind
+encode_decodes (Cmpl bf true ra rb) h = grind
+encode_decodes (Sradi rs ra sh true) h = grind
+encode_decodes (Rldcl rs ra rb mb true) h = grind
+encode_decodes (Rotate Rldicl rs ra sh mb true) h = grind
+encode_decodes (Rotate Rldicr rs ra sh mb true) h = grind
+encode_decodes (Rotate Rldic rs ra sh mb true) h = grind
+encode_decodes (Rotate Rldimi rs ra sh mb true) h = grind
+encode_decodes (Logic And rs ra rb true) h = grind
+encode_decodes (Logic Or rs ra rb true) h = grind
+encode_decodes (Logic Xor rs ra rb true) h = grind
+encode_decodes (Logic Nand rs ra rb true) h = grind
+encode_decodes (Logic Nor rs ra rb true) h = grind
+encode_decodes (Logic Eqv rs ra rb true) h = grind
+encode_decodes (Logic Andc rs ra rb true) h = grind
+encode_decodes (Logic Orc rs ra rb true) h = grind
+encode_decodes (Logic Sld rs ra rb true) h = grind
+encode_decodes (Logic Srd rs ra rb true) h = grind
+encode_decodes (Logic Srad rs ra rb true) h = grind
+encode_decodes (Unary Extsb rs ra true) h = grind
+encode_decodes (Unary Extsh rs ra true) h = grind
+encode_decodes (Unary Extsw rs ra true) h = grind
+encode_decodes (Unary Cntlzd rs ra true) h = grind
+encode_decodes (Unary Cnttzd rs ra true) h = grind
+encode_decodes (Unary Popcntd rs ra true) h = grind
+encode_decodes (Arith Add rt ra rb false true) h = grind
+encode_decodes (Arith Add rt ra rb true true) h = grind
+encode_decodes (Arith Addc rt ra rb false true) h = grind
+encode_decodes (Arith Addc rt ra rb true true) h = grind
+encode_decodes (Arith Adde rt ra rb false true) h = grind
+encode_decodes (Arith Adde rt ra rb true true) h = grind
+encode_decodes (Arith Addme rt ra rb false true) h = grind
+encode_decodes (Arith Addme rt ra rb true true) h = grind
+encode_decodes (Arith Addze rt ra rb false true) h = grind
+encode_decodes (Arith Addze rt ra rb true true) h = grind
+encode_decodes (Arith Subf rt ra rb false true) h = grind
+encode_decodes (Arith Subf rt ra rb true true) h = grind
+encode_decodes (Arith Subfc rt ra rb false true) h = grind
+encode_decodes (Arith Subfc rt ra rb true true) h = grind
+encode_decodes (Arith Subfe rt ra rb false true) h = grind
+encode_decodes (Arith Subfe rt ra rb true true) h = grind
+encode_decodes (Arith Subfme rt ra rb false true) h = grind
+encode_decodes (Arith Subfme rt ra rb true true) h = grind
+encode_decodes (Arith Subfze rt ra rb false true) h = grind
+encode_decodes (Arith Subfze rt ra rb true true) h = grind
+encode_decodes (Arith Neg rt ra rb false true) h = grind
+encode_decodes (Arith Neg rt ra rb true true) h = grind
+encode_decodes (Arith Mulld rt ra rb false true) h = grind
+encode_decodes (Arith Mulld rt ra rb true true) h = grind
+encode_decodes (Arith Mulhd rt ra rb false true) h = grind
+encode_decodes (Arith Mulhd rt ra rb true true) h = grind
+encode_decodes (Arith Mulhdu rt ra rb false true) h = grind
+encode_decodes (Arith Mulhdu rt ra rb true true) h = grind
+encode_decodes (Arith Divd rt ra rb false true) h = grind
+encode_decodes (Arith Divd rt ra rb true true) h = grind
+encode_decodes (Arith Divdu rt ra rb false true) h = grind
+encode_decodes (Arith Divdu rt ra rb true true) h = grind
+encode_decodes (Imm Ori rs ra ui) h = grind
+encode_decodes (Imm Oris rs ra ui) h = grind
+encode_decodes (Imm Xori rs ra ui) h = grind
+encode_decodes (Imm Xoris rs ra ui) h = grind
+encode_decodes (Imm AndiDot rs ra ui) h = grind
+encode_decodes (Imm AndisDot rs ra ui) h = grind
+encode_decodes (Mfspr rt Xer) h = grind
+encode_decodes (Mtspr rs Xer) h = grind
+encode_decodes (Mfspr rt Lr) h = grind
+encode_decodes (Mtspr rs Lr) h = grind
+encode_decodes (Mfspr rt Ctr) h = grind
+encode_decodes (Mtspr rs Ctr) h = grind
+encode_decodes (Load Bits8 rt ra d) h = grind
+encode_decodes (Store Bits8 rs ra d) h = grind
+encode_decodes (Load Bits16 rt ra d) h = grind
+encode_decodes (Store Bits16 rs ra d) h = grind
+encode_decodes (Load Bits32 rt ra d) h = grind
+encode_decodes (Store Bits32 rs ra d) h = grind
+encode_decodes (Load Bits64 rt ra d) h = grind
+encode_decodes (Store Bits64 rs ra d) h = grind
+encode_decodes (Branch li false false) h = grind
+encode_decodes (BranchCond bo bi bd false false) h = grind
+encode_decodes (Branch li false true) h = grind
+encode_decodes (BranchCond bo bi bd false true) h = grind
+encode_decodes (Branch li true false) h = grind
+encode_decodes (BranchCond bo bi bd true false) h = grind
+encode_decodes (Branch li true true) h = grind
+encode_decodes (BranchCond bo bi bd true true) h = grind
+encode_decodes (BranchLr bo bi false) h = grind
+encode_decodes (BranchCtr bo bi false) h = grind
+encode_decodes (BranchLr bo bi true) h = grind
+encode_decodes (BranchCtr bo bi true) h = grind

@@ -1,0 +1,44 @@
+--- a/rattle/third_party/minirust/logic/semantics/language/src/Target.antt
++++ b/rattle/third_party/minirust/logic/semantics/language/src/Target.antt
+@@ -58,6 +58,41 @@
+   has_thread_locals = true;
+ }
+ 
++-- 64-bit POWER, little-endian, under Linux. A fetch other than adding or subtracting is a loop
++-- around a reservation, so none is one instruction. Linux has 64 KiB pages here, or 4 KiB.
++abbrev pub power64le : Target
++power64le = record {
++  pointer_size = bits64;
++  pointer_align = 8;
++  int_max_align = 16;
++  are_powers = (3, 4, refl, refl);
++  endianness = little_endian;
++  max_atomic_size = 8;
++  has_fetch = λ _ _. false;
++  page_size = 65536;
++  has_system_calls = true;
++  has_mapping = true;
++  has_threads = true;
++  has_thread_locals = true;
++}
++
++-- AArch64 under Linux, without the atomics of Armv8.1. Linux has 4, 16 or 64 KiB pages here.
++abbrev pub aarch64 : Target
++aarch64 = record {
++  pointer_size = bits64;
++  pointer_align = 8;
++  int_max_align = 16;
++  are_powers = (3, 4, refl, refl);
++  endianness = little_endian;
++  max_atomic_size = 8;
++  has_fetch = λ _ _. false;
++  page_size = 4096;
++  has_system_calls = true;
++  has_mapping = true;
++  has_threads = true;
++  has_thread_locals = true;
++}
++
+ mod _ (target : Target) where
+   abbrev pub word_bytes : ℕ
+   word_bytes = elim target.pointer_size [ bits32 ↦ 4 | bits64 ↦ 8 ]

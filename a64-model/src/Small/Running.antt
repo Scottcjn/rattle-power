@@ -1,0 +1,178 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- A linked program and what it means for the small machine to run it; and the theorem that the A64 model,
+-- fetching from memory, does the same (`runs`). The text may not be written, so it stays in place.
+from A64.Exec use Outcome, fault, misaligned, next, step, steps, stuck, trap
+from A64.Small.Follows use Showing, Shows, executes
+from A64.Small.Instructions use Instruction
+from A64.Small.Loaded use Is
+from A64.Small.Machine use Core, can_execute, destination, execute
+from A64.State use State, allowed, stored, word_at
+from A64.Theorem use step_code
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, ◌≡◌
+
+pub record Linked : Type 0 where
+  pub text : List Instruction
+  pub start : ℕ  -- the address of the first instruction
+
+unfoldable pub at : List Instruction → ℕ → Option Instruction
+at [] k = none
+at (i ∷ is) zero = some i
+at (i ∷ is) (suc k) = at is k
+
+unfoldable pub count : List Instruction → ℕ
+count [] = 0
+count (i ∷ is) = suc (count is)
+
+-- every instruction of the text lies in memory, in order from `start`
+abbrev pub Holds : (bytes : ℕ → ℕ) → Linked → Type 0
+Holds bytes l =
+    (k : ℕ) (i : Instruction)
+    → at l.text k ≡ some i
+    → Is bytes i (l.start + 4 * k) (l.start + 4 * k + 4)
+
+-- One instruction of the small machine at address pc: the next address and state. None if pc is not at an
+-- instruction of the text, or the instruction cannot execute (a supervisor call, or an access it may not make).
+unfoldable pub core_step : Linked → ℕ → Core → Option (ℕ × Core)
+core_step l pc c =
+    cond (ltb pc l.start || not (eqb ((pc - l.start) % 4) 0)) none
+      (elim (at l.text ((pc - l.start) / 4)) [
+        | none ↦ none
+        | some i ↦
+            cond (can_execute i c) (some (destination i (pc + 4) c, execute i (pc + 4) c)) none
+      ])
+
+unfoldable pub core_steps : ℕ → Linked → ℕ → Core → Option (ℕ × Core)
+core_steps zero l pc c = some (pc, c)
+core_steps (suc n) l pc c = elim (core_step l pc c) [
+  | none ↦ none
+  | some r ↦ core_steps n l r.0 r.1
+]
+
+-- n instructions of the linked program take the small machine from c at pc to c' at pc'.
+abbrev pub Runs : ℕ → Linked → (pc : ℕ) → Core → (pc' : ℕ) → Core → Type 0
+Runs n l pc c pc' c' = core_steps n l pc c ≡ some (pc', c')
+
+at_lt : (is : List Instruction) (k : ℕ) (i : Instruction) → at is k ≡ some i → k < count is
+unfolding at count
+at_lt [] k i e = absurd grind
+at_lt (j ∷ is) zero i e = omega
+at_lt (j ∷ is) (suc k) i e = omega (at_lt is k i e)
+
+-- storing where every byte may be written leaves a byte that may not be written as it was
+pub stored_keeps : (n a v : ℕ) (m : ℕ → ℕ) (w : ℕ → Bool) (k : ℕ)
+    → allowed w a n ≡ true
+    → w k ≡ false
+    → stored n a v m k ≡ m k
+unfolding stored allowed
+stored_keeps zero a v m w k ok nw = refl
+stored_keeps (suc n) a v m w k ok nw =
+    let q : eqb k a ≡ false = grind in rw q (stored_keeps n (a + 1) (v / 256) m w k grind nw)
+
+showing_next :
+    (o : Outcome) (pc : ℕ) (c : Core) → Showing o pc c → (t : State) × (o ≡ next t) × Shows t pc c
+showing_next (next t) pc c sh = (t, refl, sh)
+showing_next (trap i t) pc c sh = absurd sh
+showing_next stuck pc c sh = absurd sh
+showing_next (fault a t) pc c sh = absurd sh
+showing_next (misaligned t) pc c sh = absurd sh
+
+pub word_same : (m m' : ℕ → ℕ) (a : ℕ)
+    → m' a ≡ m a
+    → m' (a + 1) ≡ m (a + 1)
+    → m' (a + 2) ≡ m (a + 2)
+    → m' (a + 3) ≡ m (a + 3)
+    → word_at m' a ≡ word_at m a
+unfolding word_at
+word_same m m' a e0 e1 e2 e3 = grind
+
+-- one instruction, from the small machine's states at the two ends
+one_step : (l : Linked) (pc : ℕ) (i : Instruction) (c : Core) (s : State)
+    → Holds s.code l
+    → Shows s pc c
+    → l.start ≤ pc
+    → (pc - l.start) % 4 ≡ 0
+    → at l.text ((pc - l.start) / 4) ≡ some i
+    → can_execute i c ≡ true
+    → (t : State) × (step s ≡ next t)
+      × Shows t (destination i (pc + 4) c) (execute i (pc + 4) c)
+      × Holds t.code l
+one_step l pc i c s holds sh h1 h2 q can =
+    let k : ℕ = (pc - l.start) / 4 in
+    let here : l.start + 4 * k ≡ pc = omega in
+    let is : Is s.code i pc (pc + 4) = subst (λ x. Is s.code i x (x + 4)) here (holds k i q) in
+    let n : (t : State) × (step s ≡ next t)
+        × Shows t (destination i (pc + 4) c) (execute i (pc + 4) c) =
+      showing_next (step s) _ _ (executes i pc (pc + 4) s c is sh can) in
+    (n.0, n.1, n.2, rw (step_code s n.0 n.1) holds)
+
+core_step_some : (l : Linked) (pc : ℕ) (c : Core) (x : ℕ × Core)
+    → core_step l pc c ≡ some x
+    → (i : Instruction) × (l.start ≤ pc)
+      × ((pc - l.start) % 4 ≡ 0)
+      × (at l.text ((pc - l.start) / 4) ≡ some i)
+      × (can_execute i c ≡ true)
+      × (x ≡ (destination i (pc + 4) c, execute i (pc + 4) c))
+core_step_some l pc c x e = go (at l.text ((pc - l.start) / 4)) refl
+  where
+    go : (o : Option Instruction)
+        → at l.text ((pc - l.start) / 4) ≡ o
+        → (i : Instruction) × (l.start ≤ pc)
+          × ((pc - l.start) % 4 ≡ 0)
+          × (at l.text ((pc - l.start) / 4) ≡ some i)
+          × (can_execute i c ≡ true)
+          × (x ≡ (destination i (pc + 4) c, execute i (pc + 4) c))
+    go none q = absurd unfold core_step in grind
+    go (some i) q = (i, unfold core_step in grind, unfold core_step in grind, q,
+        unfold core_step in grind, unfold core_step in grind)
+
+ShowsAt : State → Option (ℕ × Core) → Type 0
+ShowsAt s none = Unit {0}
+ShowsAt s (some x) = Shows s x.0 x.1
+
+-- THEOREM. If the linked program lies in the model's code table, the model's state shows the small machine's
+-- state c at pc, and the small machine runs n instructions from there to c' at pc' (none a supervisor call,
+-- none an access it may not make, none outside the text), then n steps of the model, each fetching its word
+-- from the code table, all complete, and the model's state then shows c' at pc'.
+pub runs : (n : ℕ) (l : Linked) (pc pc' : ℕ) (c c' : Core) (s : State)
+    → Holds s.code l
+    → Shows s pc c
+    → Runs n l pc c pc' c'
+    → (t : State) × (steps n s ≡ next t) × Shows t pc' c'
+unfolding core_steps steps ShowsAt
+runs zero l pc pc' c c' s holds sh r = (s, refl, subst (ShowsAt s) r sh)
+runs (suc n) l pc pc' c c' s holds sh r =
+    go (core_step l pc c) refl λ pc1 c1 t1. runs n l pc1 pc' c1 c' t1
+  where
+    go : (o : Option (ℕ × Core))
+        → core_step l pc c ≡ o
+        → ((pc1 : ℕ) (c1 : Core) (t1 : State)
+            → Holds t1.code l
+            → Shows t1 pc1 c1
+            → Runs n l pc1 c1 pc' c'
+            → (t : State) × (steps n t1 ≡ next t) × Shows t pc' c')
+        → (t : State) × (steps (suc n) s ≡ next t) × Shows t pc' c'
+    go none e ih = absurd grind
+    go (some x) e ih =
+        let p : (i : Instruction) × (l.start ≤ pc)
+            × ((pc - l.start) % 4 ≡ 0)
+            × (at l.text ((pc - l.start) / 4) ≡ some i)
+            × (can_execute i c ≡ true)
+            × (x ≡ (destination i (pc + 4) c, execute i (pc + 4) c)) =
+          core_step_some l pc c x e in
+        let o : (t : State) × (step s ≡ next t)
+            × Shows t (destination p.0 (pc + 4) c) (execute p.0 (pc + 4) c)
+            × Holds t.code l =
+          one_step l pc p.0 c s holds sh p.1 p.2 p.3 p.4 in
+        let r1 : core_steps n l x.0 x.1 ≡ some (pc', c') = grind in
+        let rest : (t : State) × (steps n o.0 ≡ next t) × Shows t pc' c' =
+          ih (destination p.0 (pc + 4) c) (execute p.0 (pc + 4) c) o.0 o.3 o.2
+            (subst (λ y. core_steps n l y.0 y.1 ≡ some (pc', c')) p.5 r1) in
+        (rest.0, rw o.1 rest.1, rest.2)

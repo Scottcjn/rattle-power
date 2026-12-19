@@ -1,0 +1,568 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- A function under Rattle's own `Implements`, whose code is the start of Calls.antt, the
+-- code of one command of R64, the code of one word into register 3, and the end of
+-- Calls.antt. This is where `command_performs` meets `Implements`.
+--
+-- What is proved is the side of the machine. Of the source, the theorem assumes that every
+-- call of the function returns at once, without touching the source's memory, a value that
+-- the word computes (hypothesis `returns` and record `Computes`). Nothing here derives that
+-- from the function's body in MIR.
+
+from PPC64.Core use Core, Profile, Rights
+from PPC64.Insn use Insn
+from PPC64.Memory use load as read, stored as put
+from PPC64Proof.Loaded use HasCode, Lies, Text
+from PPC64Proof.Runs use len
+from PPC64Rattle.Avoiding use in_code
+from PPC64Rattle.Blocks use Small, after_small
+from PPC64Rattle.Bridge use same_read
+from PPC64Rattle.Calls use
+    Entered, Left, epilogue, epilogue_runs, load_same, load_stored, prologue, prologue_runs, saved,
+    stored_above, stored_below
+from PPC64Rattle.Elfv2 use HasArguments, HasReturned, InRegister, IsStart, elfv2, in_save_words
+from PPC64Rattle.Performs use Avoids, Kept, Suited, backend, command_performs
+from PPC64Rattle.Protect use Protected
+from PPC64Rattle.R64 use Plain, PlainCommand, command_code, height, registers, word_code
+from PPC64Rattle.Target use Grows, code_of, core_of, many_steps, power
+use PPC64Rattle.WordRuns as Words
+from PPC64Rattle.WordRuns use Bounded, word_runs
+from PPC64Words.Pieces use Went
+from PPC64Words.Reaches use lies_at, lies_left, lies_right
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.assembler.specs.Machine as X64
+from RattleDenotation.Operations use call
+from RattleFunction.Agreement use Encodes, IsWellFormed, has_byte, is_private
+from RattleFunction.Cache use no_updates
+from RattleFunction.Function use
+    BothMoved, CallSite, CallsThen, Implements, IsEntry, IsExit, Simulation, routine_of
+from RattleFunction.Operations use resumed
+from RattleFunction.Processor use Cpu, Encoding, Processor, Setting, program_in
+from RattleFunction.Proofs.Blocks use any_at, by_equality, by_test
+from RattleFunction.Proofs.Frame use byte_is_in_range, private_unless_owned, stack_is_low
+from RattleFunction.Simulation use IsCall, Reaches, State, arrives, assumes, the_cache
+from RattleInstances.Program use enter
+from RattleLanguage.Bytes use end_of, in_range
+from RattleLanguage.Syntax use FunctionId
+from RattleLanguage.Value use Provenance, Value
+from RattleMemory.Memory use Memory
+from RattleMachine.Thread use at_node
+from RattleMini.Item use Item, Places
+from RattleMini.Words use Command, Word
+use RattleMiniProof.Machine.Meaning as Meaning
+from RattleMiniProof.Machine.Meaning use CanCompute, CanRun, Frame, after, value
+from RattleMiniProof.Machine.Scene use Fits
+from RattleMiniProof.Machine.Words use after_keeps
+from RattleTrees.Node use ret
+from native.Bool use leb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- the code
+
+unfoldable pub function_code : (image : ℕ) → Places → Command → Word → List Insn
+function_code image places command word =
+    prologue image ++ (command_code places command ++ (word_code places word 3 ++ epilogue))
+
+-- the bytes of the stack that the command may read and write, with the stack pointer of the
+-- call: 256 bytes, 128 below the frame pointer and 128 from it on
+abbrev pub in_frame : (stack address : ℕ) → Bool
+in_frame stack address = leb (stack - 272) address && ltb address (stack - 16)
+
+abbrev pub frame_rights : (stack : ℕ) → Meaning.Rights
+frame_rights stack = record { may_read = in_frame stack; may_write = in_frame stack }
+
+-- and all that the function's code may: those, the two saved registers above them, and the
+-- return address in the caller's frame
+abbrev pub in_reach : (stack address : ℕ) → Bool
+in_reach stack address =
+    leb (stack - 272) address && ltb address stack
+    || leb (stack + 16) address && ltb address (stack + 24)
+
+frame_in_reach : (stack address : ℕ) → in_frame stack address ≡ true → in_reach stack address ≡ true
+frame_in_reach stack address inside = grind inside
+
+-- ---- memory
+
+put_small : (count address word : ℕ) (m : ℕ → ℕ) (x : ℕ) → Small m → put count address word m x < 256
+unfolding put
+put_small zero address word m x small = small x
+put_small (suc count) address word m x small =
+    grind (put_small count (address + 1) (word / 256) m x small)
+
+saved_small : (s : Core) → Small s.bytes → Small (saved s)
+saved_small s small =
+    λ x. put_small 8 (s.gpr 1 - 144) (s.gpr 3) _ x
+      (λ y. put_small 8 (s.gpr 1 - 16) (s.gpr 30) _ y
+        (λ z. put_small 8 (s.gpr 1 - 8) (s.gpr 31) _ z
+          (λ v. put_small 8 (s.gpr 1 + 16) s.lr s.bytes v small)))
+
+-- eight bytes elsewhere
+put_apart : (address word : ℕ) (bytes : ℕ → ℕ) (x : ℕ)
+    → leb address x && ltb x (address + 8) ≡ false
+    → put 8 address word bytes x ≡ bytes x
+put_apart address word bytes x out =
+    by_test (ltb x address)
+      (λ under. stored_below 8 address word bytes x (grind under))
+      λ over. stored_above 8 address word bytes x (grind (over, out))
+
+-- the code at the start writes only within its reach
+saved_outside : (s : Core) (x : ℕ)
+    → 272 ≤ s.gpr 1
+    → in_reach (s.gpr 1) x ≡ false
+    → saved s x ≡ s.bytes x
+saved_outside s x room out =
+    put_apart (s.gpr 1 - 144) (s.gpr 3) _ x (grind (room, out))
+    ∙ put_apart (s.gpr 1 - 16) (s.gpr 30) _ x (grind (room, out))
+    ∙ put_apart (s.gpr 1 - 8) (s.gpr 31) _ x (grind (room, out))
+    ∙ put_apart (s.gpr 1 + 16) s.lr s.bytes x (grind (room, out))
+
+-- what it saved is there
+saved_first : (s : Core) → read 8 (s.gpr 1 - 144) (saved s) ≡ s.gpr 3 % 2 ^ 64
+saved_first s = load_stored (s.gpr 1 - 144) (s.gpr 3) _
+
+saved_30 : (s : Core) → 272 ≤ s.gpr 1 → read 8 (s.gpr 1 - 16) (saved s) ≡ s.gpr 30 % 2 ^ 64
+saved_30 s room =
+    load_same 8 (s.gpr 1 - 16) (saved s) (put 8 (s.gpr 1 - 16) (s.gpr 30) _)
+      (λ x low high. put_apart (s.gpr 1 - 144) (s.gpr 3) _ x (grind (room, low, high)))
+    ∙ load_stored (s.gpr 1 - 16) (s.gpr 30) _
+
+saved_31 : (s : Core) → 272 ≤ s.gpr 1 → read 8 (s.gpr 1 - 8) (saved s) ≡ s.gpr 31 % 2 ^ 64
+saved_31 s room =
+    load_same 8 (s.gpr 1 - 8) (saved s) (put 8 (s.gpr 1 - 8) (s.gpr 31) _)
+      (λ x low high.
+        put_apart (s.gpr 1 - 144) (s.gpr 3) _ x (grind (room, low, high))
+        ∙ put_apart (s.gpr 1 - 16) (s.gpr 30) _ x (grind (room, low, high)))
+    ∙ load_stored (s.gpr 1 - 8) (s.gpr 31) _
+
+saved_lr : (s : Core) → 272 ≤ s.gpr 1 → read 8 (s.gpr 1 + 16) (saved s) ≡ s.lr % 2 ^ 64
+saved_lr s room =
+    load_same 8 (s.gpr 1 + 16) (saved s) (put 8 (s.gpr 1 + 16) s.lr s.bytes)
+      (λ x low high.
+        put_apart (s.gpr 1 - 144) (s.gpr 3) _ x (grind (room, low, high))
+        ∙ put_apart (s.gpr 1 - 16) (s.gpr 30) _ x (grind (room, low, high))
+        ∙ put_apart (s.gpr 1 - 8) (s.gpr 31) _ x (grind (room, low, high)))
+    ∙ load_stored (s.gpr 1 + 16) s.lr s.bytes
+
+-- a command with the frame's rights leaves the rest of memory alone
+mod _ (frame : Frame) (command : Command) (s : Core)
+    (can : CanRun frame (frame_rights (s.gpr 1)) (saved s) command) (room : 272 ≤ s.gpr 1) where
+  after_outside : (x : ℕ)
+      → in_reach (s.gpr 1) x ≡ false
+      → after frame command (saved s) x ≡ s.bytes x
+  after_outside x out =
+      after_keeps command can x (grind (room, out)) ∙ saved_outside s x room out
+
+  after_same : (a : ℕ)
+      → ((x : ℕ) → a ≤ x → x < a + 8 → in_frame (s.gpr 1) x ≡ false)
+      → read 8 a (after frame command (saved s)) ≡ read 8 a (saved s)
+  after_same a apart =
+      load_same 8 a (after frame command (saved s)) (saved s)
+        λ x low high. after_keeps command can x (apart x low high)
+
+  after_30 : read 8 (s.gpr 1 - 16) (after frame command (saved s)) ≡ s.gpr 30 % 2 ^ 64
+  after_30 = after_same (s.gpr 1 - 16) (λ x low high. grind (room, low, high)) ∙ saved_30 s room
+
+  after_31 : read 8 (s.gpr 1 - 8) (after frame command (saved s)) ≡ s.gpr 31 % 2 ^ 64
+  after_31 = after_same (s.gpr 1 - 8) (λ x low high. grind (room, low, high)) ∙ saved_31 s room
+
+  after_lr : read 8 (s.gpr 1 + 16) (after frame command (saved s)) ≡ s.lr % 2 ^ 64
+  after_lr = after_same (s.gpr 1 + 16) (λ x low high. grind (room, low, high)) ∙ saved_lr s room
+
+-- a byte of the image's code may be run
+inside : (test : Bool) (byte : Option ℕ) (n : ℕ) → cond test byte none ≡ some n → test ≡ true
+inside true byte n e = refl
+inside false byte n e = absurd (cc e)
+
+-- ---- the theorem
+
+mod _ (p : Profile) (image : ℕ) (places : Places) (setting : Setting) where
+  abbrev machine : Processor
+  machine = power p (elfv2 image places)
+
+  -- the frame of the commands, for a call with this stack pointer and thread pointer
+  abbrev pub frame_at : (stack thread : ℕ) → Frame
+  frame_at stack thread = record {
+    pointer = stack - 144;
+    image = image;
+    thread = thread;
+    places = places;
+  }
+
+  -- What is assumed of the command and the word: whenever this doubleword is in the frame's
+  -- first doubleword, the command can run and the word can be computed after it
+  -- within the frame, and the word's value is the answer, as one register holds it.
+  pub record Computes (command : Command) (word : Word) (stack thread first : ℕ) (answer : Value)
+      : Type 1 where
+    pub can_run : (bytes : ℕ → ℕ)
+        → Small bytes
+        → X64.load 8 (stack - 144) bytes ≡ first % 2 ^ 64
+        → CanRun (frame_at stack thread) (frame_rights stack) bytes command
+    pub can_compute : (bytes : ℕ → ℕ)
+        → Small bytes
+        → X64.load 8 (stack - 144) bytes ≡ first % 2 ^ 64
+        → CanCompute (frame_at stack thread) (frame_rights stack)
+            (after (frame_at stack thread) command bytes) word
+    pub is_answer : (bytes : ℕ → ℕ)
+        → Small bytes
+        → X64.load 8 (stack - 144) bytes ≡ first % 2 ^ 64
+        → (Describes : Provenance → Type 0) (memory : Memory)
+        → InRegister setting (Encodes Describes memory) answer
+            (value (frame_at stack thread) (after (frame_at stack thread) command bytes) word)
+
+  -- If, in the program, every call of the function returns at once the answer for its call,
+  -- the command and the word compute that answer in the frame, and in the image the code at
+  -- each of the function's entries is `function_code`, then the image's code implements the
+  -- function, in upstream's sense.
+  pub implements_one : (id : FunctionId) (command : Command) (word : Word)
+      (answer : CallSite → Value)
+      → PlainCommand command
+      → Plain word
+      → registers command ≤ 10
+      → height word ≤ 10
+      → len (command_code places command) < 2 ^ 22
+      → len (word_code places word 3) < 2 ^ 22
+      → image < 2 ^ 64
+      → ((item : Item) (offset : ℕ)
+          → places item ≡ some offset
+          → offset < 2 ^ 31 × image + offset < 2 ^ 47)
+      → ((site : CallSite)
+          → site.callee.id ≡ id
+          → resumed (enter (program_in setting) (call site.callee site.arguments site.result_type))
+              site.callers
+            ≡ at_node (ret (answer site)) site.callers)
+      → ((site : CallSite) (address : ℕ)
+          → site.callee.id ≡ id
+          → setting.image.entry (routine_of site) ≡ some address
+          → Lies (code_of setting.image) address (function_code image places command word))
+      → ((site : CallSite) (Describes : Provenance → Type 0) (memory : Memory) (registers : Core)
+          (stack thread : ℕ)
+          → site.callee.id ≡ id
+          → 272 ≤ stack
+          → stack < 2 ^ 47
+          → thread < 2 ^ 64
+          → HasArguments setting (Encodes Describes memory) site.arguments 3 registers
+          → Computes command word stack thread (registers.gpr 3) (answer site))
+      → Implements machine setting id
+  unfolding function_code
+  implements_one id command word answer plain plain_w room room_w short short_w image_low
+      fits_places returns placed computes site start is_id entry = record {
+    Invariant = λ now. now ≡ start;
+    at_start = refl;
+    is_kept = λ now same.
+        subst
+          (λ (x : State machine).
+            Reaches machine setting
+              (λ next.
+                IsExit machine setting site start next
+                ⊎ (BothMoved machine setting x next
+                    × ((next ≡ start) ⊎ CallsThen machine setting (λ (it : State machine). it ≡ start) next)))
+              x)
+          (sym same) leaves;
+  }
+    where
+      s : Core
+      s = core_of start.cpu
+
+      sp : ℕ
+      sp = s.gpr 1
+
+      frame : Frame
+      frame = frame_at sp (s.gpr 13)
+
+      rights : Meaning.Rights
+      rights = frame_rights sp
+
+      text : Text
+      text = code_of setting.image
+
+      -- the model's rights for the code at the start and at the end
+      mine : Rights
+      mine = record {
+        readable = in_reach sp;
+        writable = in_reach sp;
+        executable = in_range setting.image.code;
+      }
+
+      -- and for the code of the word
+      inner : Rights
+      inner = record {
+        readable = in_frame sp;
+        writable = in_frame sp;
+        executable = in_range setting.image.code;
+      }
+
+      pro : List Insn
+      pro = prologue image
+
+      cs : List Insn
+      cs = command_code places command
+
+      ws : List Insn
+      ws = word_code places word 3
+
+      leaves : Reaches machine setting
+          (λ next.
+            IsExit machine setting site start next
+            ⊎ (BothMoved machine setting start next
+                × ((next ≡ start) ⊎ CallsThen machine setting (λ (it : State machine). it ≡ start) next)))
+          start
+      leaves = assumes λ valid.
+          let well : IsWellFormed setting start.memory start.cpu.bytes = valid.0 in
+          let passes : IsStart setting _ (is_private setting start.memory) site.arguments start.cpu =
+                entry.is_call.passes in
+          let lim : setting.stack.start + 512 ≤ sp = passes.is_above_limit in
+          let top : sp ≤ end_of setting.stack = passes.is_in_stack in
+          let private_below : (a : ℕ) → sp - 272 ≤ a → a < sp
+                → is_private setting start.memory a ≡ true =
+                λ a low high.
+                  let on_stack : in_range setting.stack a ≡ true = grind (lim, top, low, high) in
+                  let far = stack_is_low setting start.memory start.cpu.bytes a well on_stack in
+                  private_unless_owned setting start.memory start.cpu.bytes a well on_stack
+                    λ id part found has.
+                      grind_qf only (entry.is_call.stack_is_free id part found,
+                        byte_is_in_range part a has, high, far.1) in
+          let private : (a : ℕ) → in_reach sp a ≡ true → is_private setting start.memory a ≡ true =
+                λ a can.
+                  by_test (leb (sp - 272) a && ltb a sp)
+                    (λ under. private_below a (grind under) (grind under))
+                    λ over. passes.has_save_words a (grind (over, can)) in
+          let is_low : (a : ℕ) → in_reach sp a ≡ true → a < 2 ^ 47 =
+                λ a can.
+                  (stack_is_low setting start.memory start.cpu.bytes a well
+                    (grind_qf only (private a can))).1 in
+          let high_sp : sp + 16 < 2 ^ 47 = is_low (sp + 16) grind in
+          let not_code : (a n : ℕ) → text a ≡ some n → in_reach sp a ≡ false =
+                λ a n is_code.
+                  by_test (in_reach sp a)
+                    (λ yes.
+                      let no : ⊥ =
+                            grind_qf only (private a yes,
+                              well.image_is_apart a (grind_qf only (in_code (in_range setting.image.code a) (setting.image.bytes a) n is_code))) in
+                      absurd no)
+                    λ out. out in
+          let protected : Protected text mine = not_code in
+          let has0 : HasCode text mine s.bytes = record {
+                byte = λ a n is_code. well.has_image a n (in_code (in_range setting.image.code a) (setting.image.bytes a) n is_code);
+                may_run = λ a n is_code. inside (in_range setting.image.code a) (setting.image.bytes a) n is_code;
+              } in
+          let lies0 : Lies text s.cia (pro ++ (cs ++ (ws ++ epilogue))) =
+                placed site s.cia is_id entry.is_call.is_at in
+          let e : Entered p mine text image s =
+                prologue_runs p mine text image s protected
+                  (lies_left text pro (cs ++ (ws ++ epilogue)) s.cia lies0) has0 (omega lim)
+                  (omega high_sp)
+                  (λ a low high. grind (lim, low, high))
+                  (λ a low high. grind (low, high)) in
+          let after_pro : Lies text (s.cia + 4 * len pro) (cs ++ (ws ++ epilogue)) =
+                lies_right text pro (cs ++ (ws ++ epilogue)) s.cia lies0 in
+          let thread_low : s.gpr 13 < 2 ^ 64 = omega passes.has_thread_pointer in
+          let fits : Fits frame = record {
+                pointer = omega (lim, high_sp);
+                thread = thread_low;
+                places = fits_places;
+              } in
+          let comp : Computes command word sp (s.gpr 13) (s.gpr 3) (answer site) =
+                computes site ((the_cache machine setting).Describes start.tables) start.memory
+                  start.cpu.registers sp (s.gpr 13) is_id (omega lim) (omega high_sp) thread_low
+                  passes.has_arguments in
+          let small0 : Small (saved s) = saved_small s well.has_bytes in
+          let first0 : X64.load 8 (sp - 144) (saved s) ≡ s.gpr 3 % 2 ^ 64 =
+                sym (same_read 8 (sp - 144) (saved s)) ∙ saved_first s in
+          let can0 : CanRun frame rights (saved s) command = comp.can_run (saved s) small0 first0 in
+          let avoids : Avoids setting.image rights =
+                λ a n is_code.
+                  by_test (in_frame sp a)
+                    (λ yes.
+                      let no : ⊥ =
+                            grind_qf only (not_code a n is_code, frame_in_reach sp a yes) in
+                      absurd no)
+                    λ out. out in
+          many_steps p (elfv2 image places) setting _ e.reaches.count start mine s e.last refl
+            (record {
+              readable = λ a can. grind_qf only (private a can);
+              writable = λ a can. grind_qf only (private a can);
+              executable = λ _ is_code. is_code;
+            })
+            e.reaches.runs
+            λ cpu1 n1 same1 least1.
+              let now1 : State machine = record start { cpu = cpu1; instructions = n1 } in
+              let bytes1 : cpu1.bytes ≡ saved s = ap (λ (x : Core). x.bytes) same1 ∙ e.bytes in
+              let cia1 : cpu1.registers.cia ≡ s.cia + 4 * len pro =
+                    ap (λ (x : Core). x.cia) same1 ∙ e.cia in
+              let gpr1 : (i : ℕ) → 0 < i → i < 30 → cpu1.registers.gpr i ≡ s.gpr i =
+                    λ i pos far. ap (λ (x : Core). x.gpr i) same1 ∙ e.others i pos far in
+              let at_cs : Lies text cpu1.registers.cia (cs ++ (ws ++ epilogue)) =
+                    lies_at text (cs ++ (ws ++ epilogue)) (s.cia + 4 * len pro) cpu1.registers.cia cia1
+                      after_pro in
+              let can1 : CanRun frame rights cpu1.bytes command =
+                    subst (λ (b : ℕ → ℕ). CanRun frame rights b command) (sym bytes1) can0 in
+              command_performs p (elfv2 image places) setting frame rights command plain room _ now1
+                cpu1.bytes can1
+                (fits,
+                  (λ a can. grind_qf only (private a (frame_in_reach sp a can))),
+                  (λ a can. grind_qf only (private a (frame_in_reach sp a can))),
+                  avoids)
+                (short, lies_left text cs (ws ++ epilogue) cpu1.registers.cia at_cs)
+                (refl, record {
+                  pointer = omega (ap (λ (x : Core). x.gpr 31) same1 ∙ e.pointer, lim, high_sp);
+                  thread = omega (gpr1 13 omega omega, thread_low);
+                  image = omega (ap (λ (x : Core). x.gpr 30) same1 ∙ e.base, image_low);
+                })
+                λ cpu2 steps2 n2 at2 kept2 pc2 more_steps more.
+                  let now2 : State machine =
+                        record now1 { cpu = cpu2; steps = steps2; instructions = n2 } in
+                  let s2 : Core = core_of cpu2 in
+                  let bytes2 : cpu2.bytes ≡ after frame command (saved s) =
+                        at2.0 ∙ ap (after frame command) bytes1 in
+                  let has2 : HasCode text inner s2.bytes = record {
+                        byte = λ a n is_code.
+                            ap (λ (b : ℕ → ℕ). b a) bytes2
+                            ∙ after_keeps command can0 a (avoids a n is_code)
+                            ∙ sym (ap (λ (b : ℕ → ℕ). b a) bytes1)
+                            ∙ ap (λ (x : Core). x.bytes a) same1
+                            ∙ e.has.byte a n is_code;
+                        may_run = λ a n is_code. inside (in_range setting.image.code a) (setting.image.bytes a) n is_code;
+                      } in
+                  let at_ws : Lies text cpu2.registers.cia (ws ++ epilogue) =
+                        lies_at text (ws ++ epilogue) (cpu1.registers.cia + 4 * len cs)
+                          cpu2.registers.cia pc2
+                          (lies_right text cs (ws ++ epilogue) cpu1.registers.cia at_cs) in
+                  let w : Went p inner ws 3 (height word) (value frame s2.bytes word) s2 =
+                        word_runs p inner text frame fits
+                          (record {
+                            read = λ a can. omega (is_low a (frame_in_reach sp a can));
+                            write = λ a can. omega (is_low a (frame_in_reach sp a can));
+                          })
+                          word plain_w 3 omega (omega room_w) short_w s2
+                          (lies_left text ws epilogue cpu2.registers.cia at_ws) has2 at2.1
+                          (subst (λ (b : ℕ → ℕ). CanCompute frame rights b word) (sym bytes2)
+                            (comp.can_compute (saved s) small0 first0))
+                          (subst Small (sym bytes2) (after_small frame command (saved s) small0)) in
+                  many_steps p (elfv2 image places) setting _ w.reaches.count now2 inner s2 w.last refl
+                    (record {
+                      readable = λ a can. grind_qf only (private a (frame_in_reach sp a can));
+                      writable = λ a can. grind_qf only (private a (frame_in_reach sp a can));
+                      executable = λ _ is_code. is_code;
+                    })
+                    w.reaches.runs
+                    λ cpu3 n3 same3 least3.
+                      let now3 : State machine = record now2 { cpu = cpu3; instructions = n3 } in
+                      let s3 : Core = core_of cpu3 in
+                      let bytes3 : cpu3.bytes ≡ after frame command (saved s) =
+                            ap (λ (x : Core). x.bytes) same3 ∙ w.bytes ∙ bytes2 in
+                      let low3 : (i : ℕ) → 0 < i → i < 3 → cpu3.registers.gpr i ≡ s.gpr i =
+                            λ i pos far.
+                              ap (λ (x : Core). x.gpr i) same3 ∙ w.below i far ∙ kept2.low i far
+                              ∙ gpr1 i pos (omega far) in
+                      let high3 : (i : ℕ) → 13 ≤ i → i < 30 → cpu3.registers.gpr i ≡ s.gpr i =
+                            λ i least far.
+                              ap (λ (x : Core). x.gpr i) same3 ∙ w.above i (omega (least, room_w))
+                              ∙ kept2.high i least ∙ gpr1 i (omega least) far in
+                      let sp3 : s3.gpr 1 ≡ sp = low3 1 omega omega in
+                      let has3 : HasCode text mine s3.bytes = record {
+                            byte = λ a n is_code.
+                                ap (λ (x : Core). x.bytes a) same3
+                                ∙ ap (λ (b : ℕ → ℕ). b a) w.bytes ∙ has2.byte a n is_code;
+                            may_run = λ a n is_code. inside (in_range setting.image.code a) (setting.image.bytes a) n is_code;
+                          } in
+                      let at_end : Lies text s3.cia epilogue =
+                            lies_at text epilogue (cpu2.registers.cia + 4 * len ws) s3.cia
+                              (ap (λ (x : Core). x.cia) same3 ∙ w.cia)
+                              (lies_right text ws epilogue cpu2.registers.cia at_ws) in
+                      let l : Left p mine s.lr s3 =
+                            epilogue_runs p mine text s.lr s3 at_end has3 (omega (sp3, lim))
+                              (omega (sp3, high_sp))
+                              (λ a low high. grind (sp3, lim, low, high))
+                              (λ a low high. grind (sp3, low, high))
+                              (ap (λ (k : ℕ). read 8 (k + 16) s3.bytes) sp3
+                                ∙ ap (read 8 (sp + 16)) bytes3
+                                ∙ after_lr frame command s can0 (omega lim)
+                                ∙ omega passes.can_return.1)
+                              passes.can_return.0 passes.can_return.1 in
+                      many_steps p (elfv2 image places) setting _ l.reaches.count now3 mine s3 l.last refl
+                        (record {
+                          readable = λ a can. grind_qf only (private a can);
+                          writable = λ a can. grind_qf only (private a can);
+                          executable = λ _ is_code. is_code;
+                        })
+                        l.reaches.runs
+                        λ cpu4 n4 same4 least4.
+                          let bytes4 : (a : ℕ) → in_reach sp a ≡ false → cpu4.bytes a ≡ start.cpu.bytes a =
+                                λ a out.
+                                  ap (λ (x : Core). x.bytes a) same4
+                                  ∙ ap (λ (b : ℕ → ℕ). b a) l.bytes
+                                  ∙ ap (λ (b : ℕ → ℕ). b a) bytes3
+                                  ∙ after_outside frame command s can0 (omega lim) a out in
+                          let low4 : (i : ℕ) → 0 < i → i < 3 → cpu4.registers.gpr i ≡ s.gpr i =
+                                λ i pos far.
+                                  ap (λ (x : Core). x.gpr i) same4 ∙ l.others i pos (omega far)
+                                  ∙ low3 i pos far in
+                          let high4 : (i : ℕ) → 13 ≤ i → i < 30 → cpu4.registers.gpr i ≡ s.gpr i =
+                                λ i least far.
+                                  ap (λ (x : Core). x.gpr i) same4 ∙ l.others i (omega least) far
+                                  ∙ high3 i least far in
+                          let at30 : cpu4.registers.gpr 30 ≡ s.gpr 30 =
+                                ap (λ (x : Core). x.gpr 30) same4 ∙ l.base
+                                ∙ ap (λ (k : ℕ). read 8 (k - 16) s3.bytes) sp3
+                                ∙ ap (read 8 (sp - 16)) bytes3
+                                ∙ after_30 frame command s can0 (omega lim)
+                                ∙ omega passes.kept_are_words.0 in
+                          let at31 : cpu4.registers.gpr 31 ≡ s.gpr 31 =
+                                ap (λ (x : Core). x.gpr 31) same4 ∙ l.pointer
+                                ∙ ap (λ (k : ℕ). read 8 (k - 8) s3.bytes) sp3
+                                ∙ ap (read 8 (sp - 8)) bytes3
+                                ∙ after_31 frame command s can0 (omega lim)
+                                ∙ omega passes.kept_are_words.1 in
+                          let at3 : cpu4.registers.gpr 3
+                                ≡ value frame (after frame command (saved s)) word =
+                                ap (λ (x : Core). x.gpr 3) same4 ∙ l.others 3 omega omega
+                                ∙ ap (λ (x : Core). x.gpr 3) same3 ∙ w.value
+                                ∙ ap (λ (b : ℕ → ℕ). value frame b word) bytes2 in
+                          arrives (inl (record {
+                            result = answer site;
+                            is_returning = entry.has_entered ∙ returns site is_id;
+                            is_return = record {
+                              in_sync = λ block_id block a found has.
+                                  rw (bytes4 a
+                                       (by_test (in_reach sp a)
+                                         (λ yes.
+                                           let no : ⊥ =
+                                                 grind_qf only (private a yes,
+                                                   any_at (has_byte a) start.memory block_id block found has) in
+                                           absurd no)
+                                         λ out. out))
+                                    (entry.is_call.in_sync block_id block a found has);
+                              returns = record {
+                                has_result = rw at3 (comp.is_answer (saved s) small0 first0
+                                      ((the_cache machine setting).Describes start.tables) start.memory);
+                                is_back = ap (λ (x : Core). x.cia) same4 ∙ l.cia;
+                                same_stack = low4 1 omega omega;
+                                same_contents = low4 2 omega omega;
+                                same_thread = high4 13 omega omega;
+                                keeps_registers = λ k least most.
+                                    by_equality k 30
+                                      (λ is_30.
+                                        subst (λ (j : ℕ). cpu4.registers.gpr j ≡ s.gpr j) (sym is_30) at30)
+                                      λ not_30.
+                                        by_equality k 31
+                                          (λ is_31.
+                                            subst (λ (j : ℕ). cpu4.registers.gpr j ≡ s.gpr j) (sym is_31)
+                                              at31)
+                                          λ not_31. high4 k (omega least) (grind (not_30, not_31, most));
+                              };
+                              memory = record {
+                                same_addresses = λ block_id block is_there visible.
+                                    (block, is_there, refl, refl);
+                                same_stack_blocks = λ block_id. refl;
+                                same_private_bytes = λ a kept private. bytes4 a (grind kept);
+                              };
+                              tables = no_updates;
+                            };
+                            same_frames = refl;
+                          }))
+

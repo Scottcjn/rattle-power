@@ -1,0 +1,15 @@
+m00  no change: commands: 300  instruction words emitted by AnTT: 23178  commands whose meaning (upstream `after`) changes memory: 266
+m01  subtract compiled as add: commands: 300  instruction words emitted by AnTT: 23178  commands whose meaning (upstream `after`) changes memory: 266
+m02  is_below with the inverse condition: commands: 300  instruction words emitted by AnTT: 23178  commands whose meaning (upstream `after`) changes memory: 266
+m03  forward copy steps its source by two: commands: 300  instruction words emitted by AnTT: 23178  commands whose meaning (upstream `after`) changes memory: 266
+m04  fork's jump is one instruction short: commands: 300  instruction words emitted by AnTT: 23178  commands whose meaning (upstream `after`) changes memory: 266
+m05  store_long writes the high word over the low: commands: 300  instruction words emitted by AnTT: 23178  commands whose meaning (upstream `after`) changes memory: 266
+m06  shift_right compiled as the signed shift: commands: 300  instruction words emitted by AnTT: 23178  commands whose meaning (upstream `after`) changes memory: 266
+m07  compare_bytes takes bit 62 for the sign: commands: 300  instruction words emitted by AnTT: 23178  commands whose meaning (upstream `after`) changes memory: 266
+m08  backward move starts from a wrong source end: commands: 300  instruction words emitted by AnTT: 23178  commands whose meaning (upstream `after`) changes memory: 266
+m09  trailing_zeros without the bit reversal: commands: 300  instruction words emitted by AnTT: 23178  commands whose meaning (upstream `after`) changes memory: 266
+m10  fill_bytes stores the count, not the byte: commands: 300  instruction words emitted by AnTT: 23178  commands whose meaning (upstream `after`) changes memory: 266
+m11  `below` adds the offset: commands: 300  instruction words emitted by AnTT: 23178  commands whose meaning (upstream `after`) changes memory: 266
+m12  spread copies one element too many: commands: 300  instruction words emitted by AnTT: 23178  commands whose meaning (upstream `after`) changes memory: 266
+m13  remainder multiplies by the dividend: commands: 300  instruction words emitted by AnTT: 23178  commands whose meaning (upstream `after`) changes memory: 266
+m14  sign extension compiled as zero extension: commands: 300  instruction words emitted by AnTT: 23178  commands whose meaning (upstream `after`) changes memory: 266

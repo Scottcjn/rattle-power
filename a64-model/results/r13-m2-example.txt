@@ -1,0 +1,66 @@
+112 words; 121 variants; 40 pairs of arguments; code sha256 a4980747224f1c8f53122bdeebbfbaadf9d6a7accace27254cd3d386db60b7bb
+w00  programs 41  failures 0  as it must be  (no change)  [('full:ok', 1), ('room:ok', 40)]
+m00  programs 41  failures 40  as it must be  (returning: the result goes to X1, not X0)  [('full:ok', 1), ('room:1', 40)]
+m01  programs 41  failures 37  as it must be  (the first statement: SUB, not ADD)  [('full:ok', 1), ('room:1', 37), ('room:ok', 3)]
+m02  programs 41  failures 37  as it must be  (the second statement: ORR, not EOR)  [('full:ok', 1), ('room:1', 37), ('room:ok', 3)]
+m03  programs 41  failures 37  as it must be  (spills: the first argument in the second one's slot)  [('full:ok', 1), ('room:1', 37), ('room:ok', 3)]
+m04  programs 41  failures 40  as it must be  (opening: the frame pointer is 8 too high)  [('full:ok', 1), ('room:-11', 40)]
+m05  programs 41  failures 40  as it must be  (leaving: the return address is read 8 too high)  [('full:ok', 1), ('room:-11', 40)]
+m06  programs 41  failures 40  as it must be  (leaving: the caller's frame pointer is not restored)  [('full:ok', 1), ('room:3', 40)]
+m07  programs 41  failures 1  as it must be  (opening: the stack check does not branch)  [('full:0', 1), ('room:ok', 40)]
+each word as NOP: 62 of 112 noticed; not noticed:
+    word 7 (91000019) is NOP
+    word 8 (10ff7f00) is NOP
+    word 10 (f9000620) is NOP
+    word 11 (f9000228) is NOP
+    word 13 (f9000226) is NOP
+    word 14 (f9000625) is NOP
+    word 15 (f9000a23) is NOP
+    word 16 (f9000e22) is NOP
+    word 20 (f940037b) is NOP
+    word 22 (f2a00001) is NOP
+    word 23 (f2c00001) is NOP
+    word 24 (f2e00001) is NOP
+    word 27 (f2a00002) is NOP
+    word 28 (f2c00002) is NOP
+    word 29 (f2e00002) is NOP
+    word 31 (d2800103) is NOP
+    word 32 (f2a00003) is NOP
+    word 33 (f2c00003) is NOP
+    word 34 (f2e00003) is NOP
+    word 43 (f2a00001) is NOP
+    word 44 (f2c00001) is NOP
+    word 45 (f2e00001) is NOP
+    word 48 (f2a00002) is NOP
+    word 49 (f2c00002) is NOP
+    word 50 (f2e00002) is NOP
+    word 53 (f2a00003) is NOP
+    word 54 (f2c00003) is NOP
+    word 55 (f2e00003) is NOP
+    word 63 (d10023bb) is NOP
+    word 64 (f940037b) is NOP
+    word 66 (f2a00001) is NOP
+    word 67 (f2c00001) is NOP
+    word 68 (f2e00001) is NOP
+    word 71 (f2a00002) is NOP
+    word 72 (f2c00002) is NOP
+    word 73 (f2e00002) is NOP
+    word 77 (f2a00003) is NOP
+    word 78 (f2c00003) is NOP
+    word 79 (f2e00003) is NOP
+    word 84 (d10023bb) is NOP
+    word 85 (f940037b) is NOP
+    word 87 (f2a00001) is NOP
+    word 88 (f2c00001) is NOP
+    word 89 (f2e00001) is NOP
+    word 92 (f2a00002) is NOP
+    word 93 (f2c00002) is NOP
+    word 94 (f2e00002) is NOP
+    word 98 (f2a00003) is NOP
+    word 99 (f2c00003) is NOP
+    word 100 (f2e00003) is NOP
+mutants caught: 8 of 8; unchanged: 41 programs, 0 failures; machine: aarch64
+status 0
+CPU implementer	: 0x61
+left in VM folder: 0
+left in Mac folder: 0

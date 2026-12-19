@@ -1,0 +1,5 @@
+tests: 1500  pass: 1500  fail: 0  machine: aarch64 7.0.0-44-generic
+status 0
+CPU implementer	: 0x61
+left in VM folder: 0
+left in Mac folder: 0

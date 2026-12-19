@@ -1,0 +1,206 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- THEOREM `spilled_is_open`: upstream's `IsOpen count`, for every count, of the model's state after the
+-- A64 `spills` (A64.Frame.Rest, `spills_runs`), from `IsOpen 0` before them. The A64 code always spills the
+-- six argument registers, so the state is open for any number of parameters; upstream's `runs_spills`
+-- gives `IsOpen (length parameters)`.
+--
+-- THEOREM `spills_run_a64`: upstream's `runs_spills` (bootstrap/proof/src/Control/Entering/Opening.antt) for
+-- the A64 spills, in upstream's `From`: from a core that is `IsOpen 0` at the spills, the goal is reached
+-- if it is reached from every core that is `IsOpen count` after them.
+--
+-- One hypothesis that upstream does not need: the six argument registers hold numbers below 2^64 (the
+-- model's registers hold any number; a real register always does).
+use A64.Frame.Rest as Rest
+from A64.Frame.Whole use pick, spilled_keeps, spilled_reads
+from A64.Proc.Convention use spills_len
+use A64.Proc.Processor as Model
+from A64.Proc.Reaches use Placed, model_of, placed_loaded
+use A64.State as State
+from A64.Theorem use len
+from A64.Up.Calls use load_same
+use A64.Up.Run as Run
+from A64.Width use Narrow
+from A64Slice.Bridge use load_agrees
+from A64Slice.Chip use a64_chip, role, view
+from A64Slice.Plain use plain_runs_a64
+from A64Slice.Runs use abi_of
+from A64Slice.Seat use Call, activation_of
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Follows use core_of
+from Rattle.assembler.specs.Instructions use
+    R11, R12, R13, R14, R15, R8, R9, Rbp, Rbx, Rcx, Rdi, Rdx, Register, Rsi, Rsp
+from Rattle.assembler.specs.Lemmas.Running use From, Goal, state_of
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Machine use Core, load
+from Rattle.x64_refinement.specs.Convention use word_register
+use RattleFunction.Frames as Stack
+from RattleMachine.Thread use Thread
+from RattleMini.Frames use image_depth, result_depth, spare_depth
+from RattleMiniProof.Activation.Changes use is_ordered
+from RattleMiniProof.Activation.Trees use world_on
+from RattleMiniProof.Control.Entering.Opening use IsOpen, first_heap, is_free
+from RattleMiniProof.Host use mini_abi, runner_of
+from RattleMiniProof.Invariant use Activation, entry_core, frame_pointer
+from RattleNeutral.Seat use Seat
+from std.List use List
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {linked : Linked} {seat : Seat linked} (call : Call seat) (s0 : Core) (t : State.State)
+    (opened : IsOpen (activation_of call) 0 s0)
+    (shown : (r : Register) → t.regs (role r) ≡ s0.register r) where
+  -- the model's X29 is upstream's frame pointer, a number of at least 64 (the frame is inside the stack)
+  pub frame_at :
+      (t.regs 29 ≡ frame_pointer (activation_of call))
+      × (64 ≤ frame_pointer (activation_of call))
+      × (frame_pointer (activation_of call) < 2 ^ 47)
+  unfolding view role
+  frame_at =
+      let order = is_ordered (activation_of call) in
+      (shown Rbp ∙ opened.registers.rbp, omega (order.has_reserve, order.has_frame),
+        omega order.is_low)
+
+mod _ {linked : Linked} {seat : Seat linked} (call : Call seat) (s0 : Core) (t u : State.State)
+    (opened : IsOpen (activation_of call) 0 s0)
+    (shown : (r : Register) → t.regs (role r) ≡ s0.register r) (bytes : t.mem ≡ s0.bytes)
+    (regs : (k : ℕ) → (k ≡ 17 → ⊥) → u.regs k ≡ t.regs k)
+    (mem : u.mem ≡ Rest.spilled
+        (t.regs 29)
+        (t.regs 4)
+        (t.regs 1)
+        (t.regs 2)
+        (t.regs 3)
+        (t.regs 5)
+        (t.regs 6)
+        t.mem)
+    (fit : Narrow t) where
+  abbrev this : Activation linked
+  this = activation_of call
+
+  abbrev fp : ℕ
+  fp = frame_pointer this
+
+  frame_is : (t.regs 29 ≡ fp) × (64 ≤ fp) × (fp < 2 ^ 47)
+  frame_is = frame_at call s0 t opened shown
+
+  keeps : (x : ℕ) → (fp ≤ x + 64 → x + 16 < fp → ⊥) → u.mem x ≡ s0.bytes x
+  keeps x out =
+      ap (λ m. m x) mem
+      ∙ spilled_keeps (t.regs 29) _ _ _ _ _ _ t.mem x (omega (frame_is.0, frame_is.1))
+          (λ h1 h2. out (omega (h1, frame_is.0)) (omega (h2, frame_is.0)))
+      ∙ ap (λ m. m x) bytes
+
+  same_load : (a : ℕ) → fp ≤ a + 16 → load 8 a u.mem ≡ load 8 a s0.bytes
+  same_load a high =
+      load_agrees 8 a u.mem
+      ∙ load_same 8 a s0.bytes u.mem (λ x h1 h2. keeps x λ c1 c2. omega (c2, h1, high))
+      ∙ sym (load_agrees 8 a s0.bytes)
+
+  spare : (index : ℕ)
+      → index < 6
+      → load 8 (fp - spare_depth index) u.mem
+        ≡ pick index (t.regs 4) (t.regs 1) (t.regs 2) (t.regs 3) (t.regs 5) (t.regs 6)
+  unfolding pick
+  spare index less =
+      let value : ℕ =
+        pick index (t.regs 4) (t.regs 1) (t.regs 2) (t.regs 3) (t.regs 5) (t.regs 6) in
+      let is_small : value < 2 ^ 64 = grind (less, fit.0 4 omega, fit.0 1 omega, fit.0 2 omega,
+        fit.0 3 omega, fit.0 5 omega, fit.0 6 omega) in
+      ap (λ a. load 8 a u.mem) (omega (frame_is.0, frame_is.1, less))
+      ∙ load_agrees 8 (t.regs 29 - (24 + 8 * index)) u.mem
+      ∙ ap (State.load 8 (t.regs 29 - (24 + 8 * index))) mem
+      ∙ spilled_reads (t.regs 29) _ _ _ _ _ _ t.mem index (omega (frame_is.0, frame_is.1)) less
+          is_small
+
+  pub spilled_is_open :
+      (count : ℕ) (after : Narrow u) → IsOpen this count (core_of a64_chip (Model.cpu_of u after))
+  unfolding view role pick
+  spilled_is_open count after = record {
+    registers = record {
+      rsp = regs 25 (λ e. omega e) ∙ shown Rsp ∙ opened.registers.rsp;
+      rbp = regs 29 (λ e. omega e) ∙ shown Rbp ∙ opened.registers.rbp;
+      others = grind (opened.registers.others, regs 19 λ e. omega e, regs 20 λ e. omega e,
+          regs 21 λ e. omega e, regs 28 λ e. omega e, regs 26 λ e. omega e, shown Rbx, shown R12,
+          shown R13, shown R14, shown R15);
+    };
+    keeps_incoming = grind (opened.keeps_incoming, regs 4 λ e. omega e, regs 1 λ e. omega e,
+        regs 2 λ e. omega e, regs 3 λ e. omega e, regs 5 λ e. omega e, regs 6 λ e. omega e,
+        regs 8 λ e. omega e, shown Rdi, shown Rsi, shown Rdx, shown Rcx, shown R8, shown R9,
+        shown R11);
+    keeps_rest = λ address side. elim side [
+      | inl below ↦
+          keeps address (λ h1 h2. omega (below, h1)) ∙ opened.keeps_rest address (inl below)
+      | inr above ↦
+          keeps address (λ h1 h2. omega (above, h2)) ∙ opened.keeps_rest address (inr above)
+    ];
+    saves_rbp = same_load fp omega ∙ opened.saves_rbp;
+    has_image = same_load (fp - image_depth) omega ∙ opened.has_image;
+    has_result = same_load (fp - result_depth) omega ∙ opened.has_result;
+    spilled = λ index _ less. spare index less ∙ in_register index less;
+  }
+    where
+      in_register : (index : ℕ)
+          → index < 6
+          → pick index (t.regs 4) (t.regs 1) (t.regs 2) (t.regs 3) (t.regs 5) (t.regs 6)
+            ≡ (entry_core this).register (word_register index)
+      in_register zero _ = cc (opened.keeps_incoming, shown Rdi)
+      in_register (suc zero) _ = cc (opened.keeps_incoming, shown Rsi)
+      in_register (suc (suc zero)) _ = cc (opened.keeps_incoming, shown Rdx)
+      in_register (suc (suc (suc zero))) _ = cc (opened.keeps_incoming, shown Rcx)
+      in_register (suc (suc (suc (suc zero)))) _ = cc (opened.keeps_incoming, shown R8)
+      in_register (suc (suc (suc (suc (suc zero))))) _ = cc (opened.keeps_incoming, shown R9)
+      in_register (suc (suc (suc (suc (suc (suc n)))))) less = absurd (omega less)
+
+mod _ {linked : Linked} {seat : Seat linked} {call : Call seat}
+    {goal : Goal (runner_of (activation_of call).host)} {frames : List Stack.Frame}
+    {thread : Thread} where
+  abbrev me : Activation linked
+  me = activation_of call
+
+  abbrev Reaching : (pc : ℕ) → Core → Type 0
+  Reaching = From goal (world_on me frames thread (first_heap me))
+
+  pub spills_run_a64 : (count from : ℕ) (s : Core)
+      → Placed seat.setting.image from Rest.spills
+      → from % 4 ≡ 0
+      → from + 28 < 2 ^ 64
+      → IsOpen me 0 s
+      → ((t : Core) → IsOpen me count t → Reaching (from + 28) t)
+      → Reaching from s
+  unfolding view
+  spills_run_a64 count from s placed aligned ends opened rest =
+      let abi = mini_abi _ linked.start seat.places in
+      let w = world_on me frames thread (first_heap me) in
+      let order = is_ordered me in
+      plain_runs_a64 abi seat.setting seat.has_code goal w Rest.spills from s placed aligned
+        λ registers steps count' shows.
+          let m : State.State =
+            model_of (abi_of abi) seat.setting (state_of w registers s.bytes steps count') in
+          let shown : (r : Register) → view registers r ≡ s.register r =
+            λ r. ap (λ f. f r) shows.register in
+          let frame = frame_at call s m opened shown in
+          let at : m.pc ≡ from = shows.is_at in
+          let run =
+            Rest.spills_runs m
+              (placed_loaded seat.setting.image m.pc Rest.spills
+                (subst (λ x. Placed seat.setting.image x Rest.spills) (sym at) placed))
+              (λ a low high.
+                let is_hidden = is_free me a (
+                  omega (low, high, frame.0, frame.1, order.has_reserve, order.has_frame,
+                    order.has_return, order.has_plan)) in
+                grind_qf only is_hidden)
+              (omega (frame.0, frame.1)) (omega (frame.0, frame.2)) (omega (at, ends)) in
+          let size : from + 28 ≡ from + 4 * len Rest.spills =
+            ap (λ n. from + 4 * n) (sym spills_len) in
+          (run.0,
+            subst (λ x. Run.Reaches from x m run.0) size
+              (subst (λ x. Run.Reaches x (x + 28) m run.0) at run.1),
+            run.2 ∙ omega (at, size),
+            λ after.
+              subst (λ x. Reaching x (core_of a64_chip (Model.cpu_of run.0 after))) size
+                (rest (core_of a64_chip (Model.cpu_of run.0 after)) (
+                  spilled_is_open call s m run.0 opened shown refl run.4 run.3 registers.narrow
+                    count after)))

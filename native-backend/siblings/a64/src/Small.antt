@@ -1,0 +1,12 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- The small machine: the instructions a backend emits, with a deterministic meaning on one thread's view
+-- (`Core`), in the shape of upstream's x86 assembler/specs (Instructions, Machine, Loaded, Follows, Running),
+-- and the theorem that the A64 model does as it says (`Follows.executes`).
+pub mod Instructions
+pub mod Machine
+pub mod Loaded
+pub mod Follows
+pub mod Running

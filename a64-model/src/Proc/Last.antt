@@ -1,0 +1,64 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Runs of the model whose last instruction branches out of the code to an address of which nothing is known
+-- (a return), read as upstream's `Reaches`.
+from A64.Exec use next, step, steps
+from A64.Proc.Processor use Abi, a64, code_of, cpu_of, fetch
+from A64.Proc.Ranged use Agrees
+from A64.Proc.Reaches use OnImage, later, later_is, model_of, steps_reach
+use A64.State
+from A64.State use word_at
+use A64.Up.Run
+from A64.Up.Run use Track, steps_add, steps_code
+from A64.Width use Narrow
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from RattleFunction.Processor use Setting
+from RattleFunction.Simulation use Reaches, State
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use refl, subst, ◌∙◌, ◌≡◌
+
+mod _ (abi : Abi) (setting : Setting) where
+  -- THEOREM. As `ranged_reaches` (A64.Proc.Ranged), with one more step: the model goes from the state of
+  -- upstream's `now` to t inside n instruction words from address lo, t is at one of those words, and one
+  -- step takes t to u. Nothing is asked of where u is.
+  pub last_reaches :
+      (Goal : State (a64 abi) → Type 0) (lo n : ℕ) (now : State (a64 abi)) (t u : State.State)
+      → Run.Reaches lo (lo + 4 * n) (model_of abi setting now) t
+      → (lo ≤ t.pc) × (t.pc < lo + 4 * n)
+      → step t ≡ next u
+      → (model_of abi setting now).pc % 4 ≡ 0
+      → lo % 4 ≡ 0
+      → Agrees setting.image lo n
+      → ((fit : Narrow u) (count : ℕ)
+          → now.instructions ≤ count
+          → Reaches
+              (a64 abi)
+              setting Goal
+              (record now { cpu = cpu_of u fit; instructions = count }))
+      → Reaches (a64 abi) setting Goal now
+  unfolding steps
+  last_reaches Goal lo n now t u r inside last al alo agrees goal =
+      let s : State.State = model_of abi setting now in
+      let track : Track lo (lo + 4 * n) r.0 s t = r.2 al in
+      let total : ℕ = r.0 + 1 in
+      let ran : steps total s ≡ next u = steps_add r.0 1 s t r.1 ∙ rw last refl in
+      let on : OnImage setting.image s total = λ k v h q.
+        let cases : (k < r.0) ⊎ (k ≡ r.0) = omega in
+        let b : (lo ≤ v.pc) × (v.pc < lo + 4 * n) × (v.pc % 4 ≡ 0) = elim cases [
+          | inl less ↦ track.0 k v less q
+          | inr is ↦
+              let same : t ≡ v = grind (r.1, q, is) in
+              subst (λ x. (lo ≤ x.pc) × (x.pc < lo + 4 * n) × (x.pc % 4 ≡ 0)) same
+                (inside.0, inside.1, track.1)
+        ] in
+        let i : ℕ = (v.pc - lo) / 4 in
+        let at : lo + 4 * i ≡ v.pc = omega (b.0, b.2, alo) in
+        let less : i < n = omega (b.0, b.1, b.2, alo) in
+        let same : v.code ≡ code_of setting.image = steps_code k s v q in
+        rw same (
+          subst (λ x. fetch setting.image x ≡ some (word_at (code_of setting.image) x)) at
+            (agrees i less)) in
+      steps_reach abi setting Goal total now u on ran
+        λ fit. goal fit (later total now.instructions) (omega (later_is total now.instructions))

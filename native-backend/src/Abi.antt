@@ -1,0 +1,105 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- What Linux's interface has differently on x86-64, 64-bit POWER and AArch64, for the calls that
+-- the runtime gives a program. Rattle's libraries are written for x86-64: they pass x86-64's
+-- flags to `openat` and read a `struct stat` at x86-64's offsets. The routines in `Runtime` put
+-- these tables between the two, so the libraries stay as they are.
+--
+-- Every number here was first written FROM MEMORY and then compared with the kernel's own
+-- headers on the machine itself: tests/abi/abi_values.c, built with the installed gcc, printed
+-- the same values on the Talos II (Linux 7.3.4, powerpc64le, 2026-12-19) and in the M2 virtual
+-- machine (Linux 7.0.0, aarch64, 2026-12-19); tests/abi/*.txt keeps what it printed.
+-- tests/abi/abi_behaviour.c then asked Linux on both, with the numbers written out and no
+-- header: 27 checks passed on each. Upstream's tests/files and tests/lab/files_more.rt ran on
+-- both through the routines that use these tables. Nothing else about the tables is checked,
+-- and no proof is about them.
+
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from native.Bool use eqb
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+
+-- A flag of `open`: which bit it is, on each target.
+pub record Flag : Type 0 where
+  pub name : String
+  pub x86 : ℕ
+  pub p64 : ℕ
+  pub a64 : ℕ
+
+abbrev flag : String → ℕ → ℕ → ℕ → Flag
+flag name x86 p64 a64 = record { name = name; x86 = x86; p64 = p64; a64 = a64 }
+
+-- The four flags whose bits differ. Every other flag of `open` is the same bit on all three:
+-- the access mode, O_CREAT, O_EXCL, O_NOCTTY, O_TRUNC, O_APPEND, O_NONBLOCK, O_DSYNC, FASYNC,
+-- O_NOATIME, O_CLOEXEC, O_SYNC's upper bit, O_PATH and O_TMPFILE's upper bit (O_TMPFILE also has
+-- O_DIRECTORY's bit, which this moves).
+--                      x86-64     POWER      AArch64
+--   O_DIRECT          0o40000    0o400000   0o200000
+--   O_LARGEFILE       0o100000   0o200000   0o400000
+--   O_DIRECTORY       0o200000   0o40000    0o40000
+--   O_NOFOLLOW        0o400000   0o100000   0o100000
+pub open_flags : List Flag
+open_flags = [
+  flag "O_DIRECT" 14 17 16,
+  flag "O_LARGEFILE" 15 16 17,
+  flag "O_DIRECTORY" 16 14 14,
+  flag "O_NOFOLLOW" 17 15 15
+]
+
+-- A field of `struct stat`: where it starts and how many bytes it has.
+pub record Field : Type 0 where
+  pub name : String
+  pub x86_at : ℕ
+  pub x86_size : ℕ
+  pub p64_at : ℕ
+  pub p64_size : ℕ
+  pub a64_at : ℕ
+  pub a64_size : ℕ
+
+abbrev field : String → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Field
+field name x86_at x86_size p64_at p64_size a64_at a64_size = record {
+  name = name; x86_at = x86_at; x86_size = x86_size; p64_at = p64_at; p64_size = p64_size;
+  a64_at = a64_at; a64_size = a64_size;
+}
+
+-- The kernel's `struct stat` for a 64-bit program. POWER's is x86-64's; AArch64 has the generic
+-- one, with the mode before the count of links, both 32 bits wide, and a 32-bit block size.
+pub stat_fields : List Field
+stat_fields = [
+  field "st_dev" 0 8 0 8 0 8,
+  field "st_ino" 8 8 8 8 8 8,
+  field "st_nlink" 16 8 16 8 20 4,
+  field "st_mode" 24 4 24 4 16 4,
+  field "st_uid" 28 4 28 4 24 4,
+  field "st_gid" 32 4 32 4 28 4,
+  field "st_rdev" 40 8 40 8 32 8,
+  field "st_size" 48 8 48 8 48 8,
+  field "st_blksize" 56 8 56 8 56 4,
+  field "st_blocks" 64 8 64 8 64 8,
+  field "st_atime" 72 8 72 8 72 8,
+  field "st_atime_nsec" 80 8 80 8 80 8,
+  field "st_mtime" 88 8 88 8 88 8,
+  field "st_mtime_nsec" 96 8 96 8 96 8,
+  field "st_ctime" 104 8 104 8 104 8,
+  field "st_ctime_nsec" 112 8 112 8 112 8
+]
+
+-- The whole struct: 144 bytes on x86-64 and POWER, 128 on AArch64.
+abbrev pub stat_bytes : ℕ
+stat_bytes = 144
+
+abbrev pub same_place : (to_at to_size from_at from_size : ℕ) → Bool
+same_place to_at to_size from_at from_size = eqb to_at from_at && eqb to_size from_size
+
+-- A thread shares its parent's memory, directories, files, signal handlers and semaphores, and
+-- joins its thread group: CLONE_VM, CLONE_FS, CLONE_FILES, CLONE_SIGHAND, CLONE_THREAD and
+-- CLONE_SYSVSEM, which are the same bits on all three. Upstream's `CLONE_FLAGS`.
+abbrev pub clone_flags : ℕ
+clone_flags = 0x5_0f00
+
+-- MAP_PRIVATE, MAP_ANONYMOUS and MAP_STACK, the same on all three. (MAP_NORESERVE is not: it is
+-- 0x40 on POWER and 0x4000 on the others. Nothing here passes it.)
+abbrev pub stack_map_flags : ℕ
+stack_map_flags = 0x2_0022

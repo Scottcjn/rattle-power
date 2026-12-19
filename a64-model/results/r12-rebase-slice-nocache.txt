@@ -1,0 +1,46 @@
+patch neutral-follows.RunsX86.patch sha256 a99995c9030adee6483f761ba9bd2eb2e2ce8165f4d0c4d00e3a611f987c5daa
+  applied to 2 files; not in this copy, left out: 0
+patch executes-threaded.RunsX86.patch sha256 21eb69e5093a4ebebf6bc910d3a4d29d8d750da6094d4075aeee7a3e2f24de92
+  applied to 36 files; not in this copy, left out: 9
+    rattle/compiler/backend/runtime/theory/lemmas/Asking.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Bridge.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Locking.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Prepare.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Startup.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Theorem/Backend.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Theorem/Core.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Theorem.antt
+    rattle/compiler/backend/x86/assembler/theory/lemmas/Chip.antt
+patch public-helpers.RunsX86.patch sha256 d482aceef927f0591a82b29dac881f4911ad9acf86201e16bf97ed5ea12a8375
+  applied to 2 files; not in this copy, left out: 0
+/path/to/build/rattle-a64-model/neutral-scratch: RattleNeutral for /path/to/build/rattle-a64-model/scratch-neutral/rattle
+RattleNeutral: 202125c3d2f8d08c  src/Neutral.antt 490551a23248cbeb  src/Joins.antt 7b30fc9454ed3cf5  src/LongDivision.antt 
+== upstream files on the scratch copy, under the sibling's patches
+src/Host.antt: 11 declaration(s) admitted, 0 rejected, 0 with holes; native code enabled (nat, char, string: "
+src/Invariant.antt: 25 declaration(s) admitted, 0 rejected, 0 with holes; native code enabled (nat, char, stri
+src/Simple.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes; native code enabled (nat, char, string: 
+src/Control/Running.antt: 14 declaration(s) admitted, 0 rejected, 0 with holes; native code enabled (nat, char
+src/Control/Entering.antt: 19 declaration(s) admitted, 0 rejected, 0 with holes; native code enabled (nat, cha
+== slice
+src/Chip.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+src/Seat.antt: 3 declaration(s) admitted, 0 rejected, 0 with holes
+src/Bridge.antt: 16 declaration(s) admitted, 0 rejected, 0 with holes
+src/Runs.antt: 7 declaration(s) admitted, 0 rejected, 0 with holes
+src/Plain.antt: 3 declaration(s) admitted, 0 rejected, 0 with holes
+src/Spilled.antt: 11 declaration(s) admitted, 0 rejected, 0 with holes
+src/Opens.antt: 7 declaration(s) admitted, 0 rejected, 0 with holes
+src/Owed.antt: 8 declaration(s) admitted, 0 rejected, 0 with holes
+src/Receive.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+src/Enters.antt: 3 declaration(s) admitted, 0 rejected, 0 with holes
+src/Lib.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+src/Overflows.antt: 3 declaration(s) admitted, 0 rejected, 0 with holes
+src/Prologue.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+src/Simple.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+src/Target.antt: 1 declaration(s) admitted, 0 rejected, 0 with holes
+src/Statement.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+src/Walk.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes
+src/Simulates.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+antt-project.json: library `A64Slice`: 18 module(s), 89 declaration(s) admitted, 0 not, with 349 module(s) of its dependencies (349 elaborated); native code enabled (nat, char, string: "native-extensions" in the project file): it answered in the checks of 9708 kernel item(s) of this library or of what it reaches
+antt-project.json: 1 library checked together: 18 module(s), 89 declaration(s) admitted, 0 not, in 17.63 s
+exit status of the slice check: 0
+exit status 0

@@ -1,0 +1,40 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The compiler: an expression to A64 instruction words.
+-- compile e d computes e into X(d+1). It reads X0 (the input) and writes only
+-- X(d+1) .. X(d + height e). compile_top e leaves the value in X0.
+from A64.Expr use Expr, Op, add, and, bin, const, mul, or, sub, var, xor
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- MOVZ Xrd, #imm, LSL #(16 * hw)
+unfoldable pub enc_movz : ℕ → ℕ → ℕ → ℕ
+enc_movz rd imm hw = 0xd2800000 + hw * 0x200000 + imm * 32 + rd
+
+-- MOVK Xrd, #imm, LSL #(16 * hw)
+unfoldable pub enc_movk : ℕ → ℕ → ℕ → ℕ
+enc_movk rd imm hw = 0xf2800000 + hw * 0x200000 + imm * 32 + rd
+
+-- ORR Xrd, XZR, Xrm, which is MOV Xrd, Xrm
+unfoldable pub enc_mov : ℕ → ℕ → ℕ
+enc_mov rd rm = 0xaa0003e0 + rm * 0x10000 + rd
+
+-- op Xrd, Xrn, Xrm; the multiplication is MADD Xrd, Xrn, Xrm, XZR
+unfoldable pub enc_bin : Op → ℕ → ℕ → ℕ → ℕ
+enc_bin add rd rn rm = 0x8b000000 + rm * 0x10000 + rn * 32 + rd
+enc_bin sub rd rn rm = 0xcb000000 + rm * 0x10000 + rn * 32 + rd
+enc_bin mul rd rn rm = 0x9b007c00 + rm * 0x10000 + rn * 32 + rd
+enc_bin and rd rn rm = 0x8a000000 + rm * 0x10000 + rn * 32 + rd
+enc_bin or rd rn rm = 0xaa000000 + rm * 0x10000 + rn * 32 + rd
+enc_bin xor rd rn rm = 0xca000000 + rm * 0x10000 + rn * 32 + rd
+
+unfoldable pub compile : Expr → ℕ → List ℕ
+compile (const c) d = [ enc_movz (suc d) (c % 65536) 0, enc_movk (suc d) (c / 65536 % 65536) 1,
+    enc_movk (suc d) (c / 4294967296 % 65536) 2, enc_movk (suc d) (c / 281474976710656 % 65536) 3 ]
+compile var d = [ enc_mov (suc d) 0 ]
+compile (bin o a b) d =
+    compile a d ++ (compile b (suc d) ++ [ enc_bin o (suc d) (suc d) (suc (suc d)) ])
+
+unfoldable pub compile_top : Expr → List ℕ
+compile_top e = compile e 0 ++ [ enc_mov 0 1 ]

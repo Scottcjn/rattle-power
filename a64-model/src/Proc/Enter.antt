@@ -1,0 +1,123 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The prologue of A64.Frame, said in upstream's `Reaches` over the A64 `Processor`: after it, `IsAt` of
+-- A64.Proc.Backend holds for the frame that the prologue has set up, so that `performs` applies to the
+-- commands of the function's body.
+from A64.Frame.Code use epilogue, prologue
+from A64.Frame.Runs use Entered, Left, epilogue_runs, prologue_runs, saved
+from A64.Proc.Backend use IsAt
+from A64.Proc.Processor use Abi, a64, cpu_of
+from A64.Proc.Ranged use Agrees, agrees_of, ranged_reaches
+from A64.Proc.Reaches use Placed, model_of, placed_loaded
+use A64.State
+from A64.State use load
+from A64.Theorem use Loaded, len
+from A64.Up.Calls use stored_bytes
+from A64.Up.Loops use Bytes
+use A64.Up.Run
+from A64.Width use Narrow
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Processor use Setting
+from RattleFunction.Simulation use Reaches, State
+from RattleMini.Item use Places
+from RattleMiniProof.Machine.Meaning use AllIn, Frame
+from std.List use List
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- the frame that the prologue sets up, from the state it starts in
+abbrev pub frame_of : (quads : ℕ) → Places → State.State → Frame
+frame_of quads places s = record {
+  pointer = s.sp - 32;
+  image = s.pc - 4 * quads;
+  thread = s.regs 28;
+  places = places;
+}
+
+prologue_len : (locals quads : ℕ) → len (prologue locals quads) ≡ 7
+unfolding prologue len
+prologue_len locals quads = refl
+
+epilogue_len : len epilogue ≡ 6
+unfolding epilogue len
+epilogue_len = refl
+
+mod _ (abi : Abi) (setting : Setting) where
+  -- THEOREM (entering a function). Let `now` be a state of upstream's two sides whose processor is at the
+  -- start of a prologue that the image's code holds; let memory be bytes, the 24 bytes from SP - 32 be
+  -- writable and SP be a multiple of 16. Then `now` reaches every
+  -- goal that is reached from each state whose processor is the model's state t after the prologue
+  -- (`Entered`), where `IsAt` holds for the frame with pointer SP - 32, thread X28 and image 4 * quads below
+  -- the prologue, over the memory of t.
+  pub enters :
+      (Goal : State (a64 abi) → Type 0) (locals quads : ℕ) (places : Places) (now : State (a64 abi))
+      → Placed setting.image now.cpu.registers.pc (prologue locals quads)
+      → Bytes now.cpu.bytes
+      → AllIn (model_of abi setting now).may_write (now.cpu.registers.sp - 32) 24
+      → now.cpu.registers.sp % 16 ≡ 0
+      → locals < 4096
+      → 32 + locals ≤ now.cpu.registers.sp
+      → now.cpu.registers.sp < 2 ^ 64
+      → quads < 2 ^ 18 - 6
+      → 4 * quads ≤ now.cpu.registers.pc
+      → now.cpu.registers.pc + 28 < 2 ^ 64
+      → now.cpu.registers.pc % 4 ≡ 0
+      → ((t : State.State) (fit : Narrow t) (count : ℕ)
+          → now.instructions ≤ count
+          → Entered locals quads (model_of abi setting now) t
+          → IsAt setting (frame_of quads places (model_of abi setting now)) t.mem (cpu_of t fit)
+          → Reaches
+              (a64 abi)
+              setting Goal
+              (record now { cpu = cpu_of t fit; instructions = count }))
+      → Reaches (a64 abi) setting Goal now
+  enters Goal locals quads places now placed bytes writable al16 h1 h2 h3 h4 h5 h6 al goal =
+      let s : State.State = model_of abi setting now in
+      let code : List ℕ = prologue locals quads in
+      let l : Loaded s.code s.pc code = placed_loaded setting.image s.pc code placed in
+      let r : (t : State.State) × Run.Reaches s.pc (s.pc + 28) s t × Entered locals quads s t =
+        prologue_runs locals quads s l writable al16 h1 h2 h3 h4 h5 h6 in
+      let t : State.State = r.0 in
+      let e : Entered locals quads s t = r.2 in
+      ranged_reaches abi setting Goal s.pc 7 now t r.1 al al
+        (subst (λ n. Agrees setting.image s.pc n) (prologue_len locals quads)
+          (agrees_of code setting.image s.pc placed))
+        λ fit count more. goal t fit count more e (record {
+          pointer = e.frame;
+          thread = e.others 28 (λ c. absurd (omega c)) λ c. absurd (omega c);
+          image = e.image;
+          mem = refl;
+          are_bytes =
+              subst Bytes (sym e.mem)
+                unfold saved in
+                  stored_bytes 8 _ _ _ (stored_bytes 8 _ _ _ (stored_bytes 8 _ _ _ bytes));
+        })
+
+  -- THEOREM (leaving a function). Let `now` be at the start of an epilogue that the image's code holds; let the 24 bytes from X29 be readable, X29 be a multiple of 16 and the
+  -- word at X29 + 8 be a multiple of 4. Then `now` reaches every goal that is reached from each state whose
+  -- processor is the model's state t after the epilogue's RET (`Left`).
+  pub leaves : (Goal : State (a64 abi) → Type 0) (now : State (a64 abi))
+      → Placed setting.image now.cpu.registers.pc epilogue
+      → AllIn (model_of abi setting now).may_read (now.cpu.registers.regs 29) 24
+      → now.cpu.registers.regs 29 % 16 ≡ 0
+      → now.cpu.registers.regs 29 + 32 < 2 ^ 64
+      → load 8 (now.cpu.registers.regs 29 + 1 * 8) now.cpu.bytes % 4 ≡ 0
+      → now.cpu.registers.pc + 24 < 2 ^ 64
+      → now.cpu.registers.pc % 4 ≡ 0
+      → ((t : State.State) (fit : Narrow t) (count : ℕ)
+          → now.instructions ≤ count
+          → Left (model_of abi setting now) t
+          → Reaches
+              (a64 abi)
+              setting Goal
+              (record now { cpu = cpu_of t fit; instructions = count }))
+      → Reaches (a64 abi) setting Goal now
+  leaves Goal now placed readable al16 h1 aligned h2 al goal =
+      let s : State.State = model_of abi setting now in
+      let l : Loaded s.code s.pc epilogue = placed_loaded setting.image s.pc epilogue placed in
+      let r : (t : State.State) × Run.Reaches s.pc (s.pc + 24) s t × Left s t =
+        epilogue_runs s l readable al16 h1 aligned h2 in
+      ranged_reaches abi setting Goal s.pc 6 now r.0 r.1 al al
+        (subst (λ n. Agrees setting.image s.pc n) epilogue_len
+          (agrees_of epilogue setting.image s.pc placed))
+        λ fit count more. goal r.0 fit count more r.2

@@ -1,0 +1,2 @@
+records by class (in every one the model's link is the call's address + 4): {'bl-back': 120, 'bl-forward': 120, 'blr': 120, 'blr-far': 120, 'blr-x30': 120}
+programs: 600  words: 35907  by kind: {'b': 480, 'bl': 240, 'br/blr/ret': 360, 'other': 34227, 'store': 600}  programs the model ends in a fault: 0; in a misaligned stack pointer: 0

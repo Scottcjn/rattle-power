@@ -1,0 +1,88 @@
+// Copyright 2026 Elyan Labs
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Lab-written: every atomic operation that the backend has, at each width. It returns 0 if all
+// the answers are right, and otherwise the number of the first check that failed.
+#![dialect(Rust)]
+
+use core::sync::atomic::{fence, AtomicBool, AtomicU16, AtomicU32, AtomicU64, AtomicU8, Ordering};
+
+fn bytes() -> u8 {
+    let it = AtomicU8::new(200);
+    if it.load(Ordering::SeqCst) != 200 { return 1; }
+    if it.swap(7, Ordering::SeqCst) != 200 { return 2; }
+    if it.fetch_add(250, Ordering::SeqCst) != 7 { return 3; }
+    if it.load(Ordering::SeqCst) != 1 { return 4; }
+    if it.fetch_sub(3, Ordering::SeqCst) != 1 { return 5; }
+    if it.load(Ordering::SeqCst) != 254 { return 6; }
+    if it.compare_exchange(254, 9, Ordering::SeqCst, Ordering::SeqCst) != Ok(254) { return 7; }
+    if it.compare_exchange(254, 11, Ordering::SeqCst, Ordering::SeqCst) != Err(9) { return 8; }
+    it.store(12, Ordering::SeqCst);
+    if it.load(Ordering::SeqCst) != 12 { return 9; }
+    0
+}
+
+fn halves() -> u8 {
+    let it = AtomicU16::new(65_000);
+    if it.fetch_add(1_000, Ordering::SeqCst) != 65_000 { return 11; }
+    if it.load(Ordering::SeqCst) != 464 { return 12; }
+    if it.compare_exchange(464, 40_000, Ordering::SeqCst, Ordering::SeqCst) != Ok(464) { return 13; }
+    if it.swap(5, Ordering::SeqCst) != 40_000 { return 14; }
+    if it.fetch_sub(6, Ordering::SeqCst) != 5 { return 15; }
+    if it.load(Ordering::SeqCst) != 65_535 { return 16; }
+    0
+}
+
+fn words() -> u8 {
+    let it = AtomicU32::new(4_000_000_000);
+    if it.fetch_add(500_000_000, Ordering::SeqCst) != 4_000_000_000 { return 21; }
+    if it.load(Ordering::SeqCst) != 205_032_704 { return 22; }
+    if it.compare_exchange(1, 2, Ordering::SeqCst, Ordering::SeqCst) != Err(205_032_704) { return 23; }
+    if it.compare_exchange(205_032_704, 3_000_000_000, Ordering::SeqCst, Ordering::SeqCst)
+        != Ok(205_032_704)
+    {
+        return 24;
+    }
+    if it.swap(1, Ordering::SeqCst) != 3_000_000_000 { return 25; }
+    if it.fetch_sub(2, Ordering::SeqCst) != 1 { return 26; }
+    if it.load(Ordering::SeqCst) != 4_294_967_295 { return 27; }
+    0
+}
+
+fn longs() -> u8 {
+    let it = AtomicU64::new(18_000_000_000_000_000_000);
+    if it.fetch_add(1_000_000_000_000_000_000, Ordering::SeqCst) != 18_000_000_000_000_000_000 {
+        return 31;
+    }
+    if it.load(Ordering::SeqCst) != 553_255_926_290_448_384 { return 32; }
+    if it.compare_exchange(553_255_926_290_448_384, 5, Ordering::SeqCst, Ordering::SeqCst)
+        != Ok(553_255_926_290_448_384)
+    {
+        return 33;
+    }
+    if it.swap(0, Ordering::SeqCst) != 5 { return 34; }
+    if it.fetch_sub(1, Ordering::SeqCst) != 0 { return 35; }
+    if it.load(Ordering::SeqCst) != 18_446_744_073_709_551_615 { return 36; }
+    0
+}
+
+fn flags() -> u8 {
+    let it = AtomicBool::new(false);
+    if it.swap(true, Ordering::SeqCst) { return 41; }
+    if !it.load(Ordering::SeqCst) { return 42; }
+    if it.compare_exchange(true, false, Ordering::SeqCst, Ordering::SeqCst) != Ok(true) { return 43; }
+    fence(Ordering::SeqCst);
+    if it.load(Ordering::SeqCst) { return 44; }
+    0
+}
+
+fn main() -> u8 {
+    let a = bytes();
+    if a != 0 { return a; }
+    let b = halves();
+    if b != 0 { return b; }
+    let c = words();
+    if c != 0 { return c; }
+    let d = longs();
+    if d != 0 { return d; }
+    flags()
+}

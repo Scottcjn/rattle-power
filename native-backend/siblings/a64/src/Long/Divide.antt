@@ -1,0 +1,165 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Division of a number below 2^128 by 128 rounds of shift and subtract, as a function on numbers, and the
+-- proof that it gives the quotient and the remainder. This file imports nothing of any processor: a backend
+-- shows that its loop body does `round_r` and `round_a`, and gets the result from `divides`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use leb
+from native.Nat use
+    add-mul, div-add-mod', div-lt_iff_lt-mul, le-div_iff_mul-le, mod-zero, mul-add, mul_comm
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- One round. `r` is the remainder so far and `a` holds the dividend's bits that are left, in its high end,
+-- above the quotient's bits so far. The top bit of `a` comes into `r`; if the divisor fits it is subtracted;
+-- `a` moves up by one and takes the new quotient bit.
+unfoldable pub fits : (b r a : ℕ) → Bool
+fits b r a = leb b (2 * r + a / 2 ^ 127)
+
+unfoldable pub round_r : (b r a : ℕ) → ℕ
+round_r b r a = cond (fits b r a) (2 * r + a / 2 ^ 127 - b) (2 * r + a / 2 ^ 127)
+
+unfoldable pub round_a : (b r a : ℕ) → ℕ
+round_a b r a = 2 * a % 2 ^ 128 + cond (fits b r a) 1 0
+
+-- n rounds; gives the remainder and the last `a`
+unfoldable pub rounds : (n b r a : ℕ) → ℕ × ℕ
+rounds zero b r a = (r, a)
+rounds (suc n) b r a = rounds n b (round_r b r a) (round_a b r a)
+
+-- 2^k, by doubling
+unfoldable pub weight : ℕ → ℕ
+weight zero = 1
+weight (suc k) = 2 * weight k
+
+by_test : {Goal : Type 0} (test : Bool) → (test ≡ true → Goal) → (test ≡ false → Goal) → Goal
+by_test true holds otherwise = holds refl
+by_test false holds otherwise = otherwise refl
+
+-- After k rounds: q is the quotient so far. (A divisor 0 is allowed: then every round subtracts 0.)
+pub record Inv (a0 b k r a : ℕ) : Type 0 where
+  pub q : ℕ
+  pub small : q < weight k
+  pub less : 0 < b → r < b
+  pub low : r < weight k
+  pub fits : a < 2 ^ 128
+  pub is : a0 * weight k + q ≡ (q * b + r) * 2 ^ 128 + a
+
+pub inv_start : (a0 b : ℕ) → a0 < 2 ^ 128 → Inv a0 b 0 0 a0
+unfolding weight
+inv_start a0 b h =
+    let e1 : a0 * 1 ≡ a0 = mul_comm a0 1 ∙ omega in
+    let e2 : 0 * b ≡ 0 = omega in
+    record { q = 0; small = omega; less = λ p. p; low = omega; fits = h; is = omega (e1, e2) }
+
+pub inv_round : (a0 b k r a : ℕ) → Inv a0 b k r a → Inv a0 b (suc k) (round_r b r a) (round_a b r a)
+unfolding weight round_r round_a fits
+inv_round a0 b k r a inv =
+    let q : ℕ = inv.q in
+    let e1 : a0 * (2 * weight k) ≡ 2 * (a0 * weight k) =
+      let double : weight k + weight k ≡ 2 * weight k = omega in
+      let sum : a0 * (weight k + weight k) ≡ 2 * (a0 * weight k) =
+        mul-add a0 (weight k) (weight k) ∙ omega in
+      subst (λ z. a0 * z ≡ 2 * (a0 * weight k)) double sum in
+    by_test (leb b (2 * r + a / 2 ^ 127))
+      (λ fit.
+        let e2 : (q + q + 1) * b ≡ (q + q) * b + 1 * b = add-mul (q + q) 1 b in
+        let e3 : (q + q) * b ≡ q * b + q * b = add-mul q q b in
+        let le : b ≤ 2 * r + a / 2 ^ 127 = grind fit in
+        rw fit (record {
+          q = q + q + 1;
+          small = omega inv.small;
+          less = λ p. omega (inv.less p, inv.fits, le);
+          low = omega (inv.low, inv.fits);
+          fits = omega;
+          is = omega (e1, e2, e3, inv.is, inv.fits, le);
+        }))
+      λ unfit.
+        let e2 : (q + q) * b ≡ q * b + q * b = add-mul q q b in
+        let lt : 2 * r + a / 2 ^ 127 < b = grind unfit in
+        rw unfit (record {
+          q = q + q;
+          small = omega inv.small;
+          less = λ p. lt;
+          low = omega (inv.low, inv.fits);
+          fits = omega;
+          is = omega (e1, e2, inv.is, inv.fits);
+        })
+
+weight_128 : weight 128 ≡ 2 ^ 128
+unfolding weight
+weight_128 = refl
+
+weight_127 : weight 127 ≡ 2 ^ 127
+unfolding weight
+weight_127 = refl
+
+grows : (n k m : ℕ) → n + k ≡ m → weight k ≤ weight m
+unfolding weight
+grows zero k m e = let same : k ≡ m = omega e in subst (λ z. weight k ≤ weight z) same omega
+grows (suc n) k zero e = absurd (omega e)
+grows (suc n) k (suc m) e = omega (grows n k m (omega e))
+
+-- Before each of the 128 rounds the remainder is below 2^127, so a round's remainder is below 2^128 whatever
+-- the divisor is: a backend's two-word registers hold it.
+pub round_fits :
+    (a0 b k r a : ℕ) → Inv a0 b k r a → k < 128 → (r < 2 ^ 127) × (round_r b r a < 2 ^ 128)
+unfolding round_r fits
+round_fits a0 b k r a inv h =
+    let w : weight k ≤ weight 127 = grows (127 - k) k 127 (omega h) in
+    let small : r < 2 ^ 127 = omega (w, weight_127, inv.low) in
+    (small,
+      by_test (leb b (2 * r + a / 2 ^ 127)) (λ fit. rw fit (omega (small, inv.fits)))
+        λ unfit. rw unfit (omega (small, inv.fits)))
+
+-- a quotient and a remainder are the only ones
+pub only_quotient : (n b q r : ℕ) → n ≡ q * b + r → r < b → (r ≡ n % b) × (q ≡ n / b)
+only_quotient n b q r e h =
+    let p : 0 < b = omega h in
+    let e2 : (q + 1) * b ≡ q * b + b = add-mul q 1 b ∙ omega in
+    let lower : q ≤ n / b = (le-div_iff_mul-le {k = b} {x = q} {y = n} p).1 (omega e) in
+    let upper : n / b < q + 1 =
+      (div-lt_iff_lt-mul {k = b} {x = n} {y = q + 1} p).1 (omega (e, e2, h)) in
+    let same : q ≡ n / b = omega (lower, upper) in
+    let e' : n / b * b + n % b ≡ n = div-add-mod' n b in (omega (e, e', ap (λ z. z * b) same), same)
+
+-- After 128 rounds the remainder is the remainder (also by 0, where it is the dividend), and `a` is the
+-- quotient if the divisor is not 0.
+pub inv_end : (a0 b r a : ℕ) → Inv a0 b 128 r a → (r ≡ a0 % b) × (0 < b → a ≡ a0 / b)
+inv_end a0 b r a inv =
+    let w : a0 * weight 128 ≡ a0 * 2 ^ 128 = ap (λ z. a0 * z) weight_128 in
+    let c : a0 * 2 ^ 128 ≡ 2 ^ 128 * a0 = mul_comm a0 (2 ^ 128) in
+    let small : inv.q < 2 ^ 128 = subst (λ z. inv.q < z) weight_128 inv.small in
+    let same : inv.q ≡ a = omega (w, c, inv.is, small, inv.fits) in
+    let whole : a0 ≡ inv.q * b + r = omega (w, c, inv.is, small, inv.fits) in
+    by_zero b refl whole same
+  where
+    by_zero : (d : ℕ) → d ≡ b → a0 ≡ inv.q * d + r → inv.q ≡ a → (r ≡ a0 % b) × (0 < b → a ≡ a0 / b)
+    by_zero zero e whole same =
+        let none : inv.q * 0 ≡ 0 = mul_comm inv.q 0 ∙ omega in
+        let all : r ≡ a0 = omega (whole, none) in
+        (all ∙ sym (mod-zero a0) ∙ ap (λ z. a0 % z) e, λ p. absurd (omega (p, e)))
+    by_zero (suc d) e whole same =
+        let whole' : a0 ≡ inv.q * b + r = subst (λ z. a0 ≡ inv.q * z + r) e whole in
+        let both : (r ≡ a0 % b) × (inv.q ≡ a0 / b) =
+          only_quotient a0 b inv.q r whole' (inv.less (omega e)) in
+        (both.0, λ p. sym same ∙ both.1)
+
+-- from the state after k rounds, the rounds that are left give the remainder and the quotient
+pub finishes : (n k a0 b r a : ℕ)
+    → Inv a0 b k r a
+    → k + n ≡ 128
+    → ((rounds n b r a).0 ≡ a0 % b) × (0 < b → (rounds n b r a).1 ≡ a0 / b)
+unfolding rounds
+finishes zero k a0 b r a inv e =
+    let at : k ≡ 128 = omega e in inv_end a0 b r a (subst (λ z. Inv a0 b z r a) at inv)
+finishes (suc n) k a0 b r a inv e =
+    finishes n (suc k) a0 b (round_r b r a) (round_a b r a) (inv_round a0 b k r a inv) (omega e)
+
+-- THEOREM. 128 rounds from remainder 0 give the remainder of a number below 2^128 by any divisor (by 0 it is
+-- the number itself, as `%` has it), and the quotient if the divisor is not 0.
+pub divides : (a0 b : ℕ)
+    → a0 < 2 ^ 128
+    → ((rounds 128 b 0 a0).0 ≡ a0 % b) × (0 < b → (rounds 128 b 0 a0).1 ≡ a0 / b)
+divides a0 b h = finishes 128 0 a0 b 0 a0 (inv_start a0 b h) omega

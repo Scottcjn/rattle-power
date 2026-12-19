@@ -1,0 +1,188 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- THEOREM `opening_runs_a64`: upstream's `runs_opening` for the A64 opening, in upstream's `From`. In a host
+-- on the A64 chip, in a world that has the entry's memory and any thread, if the image holds the A64
+-- opening at the entry's program counter, then from the entry's core the goal is reached if it is reached
+-- from every core after the opening that is upstream's `IsOpen 0`.
+--
+-- It is the case with room on the stack: the `Call` of this slice already has upstream's `has_room`. The
+-- other case is `opening_overflows_a64` (A64Slice.Overflows); A64Slice.Prologue puts the two together.
+--
+-- THEOREM `entering_runs_a64`: the same through the A64 spills, to `IsOpen count` for any count.
+-- `opening_reaches_a64` and `entering_reaches_a64` are the two from the entry state, in upstream's `Reaches`.
+--
+-- Hypotheses that upstream does not need: the frame's size + 8 is below 4096 (the A64 opening lowers the
+-- stack pointer with one SUB); where the opening is in the image (`quads` instruction words after its
+-- start, the start below 2^64, the words to the overflow routine below 2^18); the entry is at a multiple
+-- of 4.
+use A64.Frame.Open as Open
+use A64.Frame.Rest as Rest
+from A64.Proc.Convention use opening_len
+use A64.Proc.Processor as Model
+from A64.Proc.Reaches use Placed, model_of, placed_loaded
+use A64.State as State
+from A64.Theorem use len
+use A64.Up.Run as Run
+from A64Slice.Bridge use opened_is_open
+from A64Slice.Chip use a64_chip, role, view
+from A64Slice.Plain use plain_runs_a64
+from A64Slice.Runs use abi_of
+from A64Slice.Seat use Call, activation_of
+from A64Slice.Spilled use spills_run_a64
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Follows use core_of
+from Rattle.assembler.specs.Instructions use R15, Register, Rsp
+from Rattle.assembler.specs.Lemmas.Running use From, Goal, from_state, state_of, the_processor
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Machine use Core
+from RattleFunction.Simulation use Reaches
+from RattleMachine.Thread use Thread
+from RattleMiniProof.Activation.Changes use is_ordered
+from RattleMiniProof.Activation.Trees use world_on
+from RattleMiniProof.Control.Entering.Opening use IsOpen, first_heap, is_free
+from RattleMiniProof.Host use mini_abi, runner_of
+from RattleMiniProof.Invariant use Activation, entry_core
+from RattleNeutral.Seat use Seat
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {linked : Linked} {seat : Seat linked} (call : Call seat)
+    {goal : Goal (runner_of (activation_of call).host)} where
+  abbrev this : Activation linked
+  this = activation_of call
+
+  abbrev pc : ℕ
+  pc = call.start.cpu.registers.pc
+
+  mod _ {thread : Thread} where
+    abbrev Reaching : (pc : ℕ) → Core → Type 0
+    Reaching = From goal (world_on this call.start.frames thread (first_heap this))
+
+    pub opening_runs_a64 : (quads over : ℕ)
+        → Placed seat.setting.image pc (Open.opening call.plan.size quads over)
+        → pc % 4 ≡ 0
+        → call.plan.size + 8 < 4096
+        → pc - 4 * quads ≡ linked.start
+        → linked.start < 2 ^ 64
+        → quads + 8 ≤ 2 ^ 18
+        → over < 2 ^ 18
+        → 4 * quads ≤ pc
+        → pc + 4 * over + 48 < 2 ^ 64
+        → ((t : Core) → IsOpen this 0 t → Reaching (pc + 48) t)
+        → Reaching pc (entry_core this)
+    unfolding view role
+    opening_runs_a64 quads over placed aligned small_size at small_start h_quads h_over h_back h_end
+          rest =
+        let abi = mini_abi a64_chip linked.start seat.places in
+        let order = is_ordered this in
+        let passes = call.is_entry.is_call.passes in
+        let w = world_on this call.start.frames thread (first_heap this) in
+        let code = Open.opening call.plan.size quads over in
+        plain_runs_a64 abi seat.setting seat.has_code goal w code pc (entry_core this) placed
+          aligned
+          λ registers steps count shows.
+            let m : State.State =
+              model_of (abi_of abi) seat.setting
+                (state_of w registers (entry_core this).bytes steps count) in
+            let shown : (r : Register) → m.regs (role r) ≡ (entry_core this).register r =
+              λ r. ap (λ f. f r) shows.register in
+            let at_pc : m.pc ≡ pc = shows.is_at in
+            let top_is : m.regs 25 ≡ (entry_core this).register Rsp = shown Rsp in
+            let limit_is : m.regs 26 ≡ (entry_core this).register R15 = shown R15 in
+            let run =
+              Open.opening_runs call.plan.size quads over m
+                (placed_loaded seat.setting.image m.pc code
+                  (subst (λ x. Placed seat.setting.image x code) (sym at_pc) placed))
+                (λ a low high.
+                  let is_hidden = is_free this a (
+                    omega (low, high, top_is, order.has_reserve, order.has_frame, order.has_return,
+                      order.has_plan)) in
+                  grind_qf only is_hidden)
+                small_size (omega (top_is, order.has_reserve, order.has_frame))
+                (omega (top_is, order.has_reserve, order.has_frame)) (omega (top_is, order.is_low))
+                (omega
+                  (limit_is, passes.has_limit, order.is_low, order.has_reserve, order.has_frame))
+                (omega (limit_is, top_is, call.has_room)) h_quads h_over (omega (at_pc, h_back))
+                (omega (at_pc, h_end)) in
+            let size : pc + 48 ≡ pc + 4 * len code =
+              ap (λ n. pc + 4 * n) (sym (opening_len call.plan.size quads over)) in
+            (run.0,
+              subst (λ x. Run.Reaches pc x m run.0) size
+                (subst (λ x. Run.Reaches x (x + 48) m run.0) at_pc run.1),
+              run.2.pc ∙ omega (at_pc, size),
+              λ fit.
+                subst (λ x. Reaching x (core_of a64_chip (Model.cpu_of run.0 fit))) size
+                  (rest (core_of a64_chip (Model.cpu_of run.0 fit)) (
+                    opened_is_open call m shown at_pc refl registers.narrow quads run.0 fit run.2 at
+                      small_start)))
+
+    pub entering_runs_a64 : (count quads over : ℕ)
+        → Placed seat.setting.image pc (Open.opening call.plan.size quads over)
+        → Placed seat.setting.image (pc + 48) Rest.spills
+        → pc % 4 ≡ 0
+        → call.plan.size + 8 < 4096
+        → pc - 4 * quads ≡ linked.start
+        → linked.start < 2 ^ 64
+        → quads + 8 ≤ 2 ^ 18
+        → over < 2 ^ 18
+        → 4 * quads ≤ pc
+        → pc + 4 * over + 76 < 2 ^ 64
+        → ((t : Core) → IsOpen this count t → Reaching (pc + 76) t)
+        → Reaching pc (entry_core this)
+    entering_runs_a64 count quads over placed at_spills aligned small_size at small_start h_quads
+          h_over h_back h_end rest =
+        opening_runs_a64 quads over placed aligned small_size at small_start h_quads h_over h_back
+          (omega h_end)
+          λ t opened.
+            spills_run_a64 {call = call} count (pc + 48) t at_spills (omega aligned) (omega h_end)
+              opened λ u now. subst (λ x. Reaching x u) omega (rest u now)
+
+  pub opening_reaches_a64 : (quads over : ℕ)
+      → Placed seat.setting.image pc (Open.opening call.plan.size quads over)
+      → pc % 4 ≡ 0
+      → call.plan.size + 8 < 4096
+      → pc - 4 * quads ≡ linked.start
+      → linked.start < 2 ^ 64
+      → quads + 8 ≤ 2 ^ 18
+      → over < 2 ^ 18
+      → 4 * quads ≤ pc
+      → pc + 4 * over + 48 < 2 ^ 64
+      → (goal.steps ≤ call.start.steps) × (goal.instructions ≤ call.start.instructions)
+      → ((t : Core)
+          → IsOpen this 0 t
+          → From goal
+              (world_on this call.start.frames call.start.thread (first_heap this))
+              (pc + 48)
+              t)
+      → Reaches (the_processor (runner_of this.host)) seat.setting goal.Holds call.start
+  opening_reaches_a64 quads over placed aligned small_size at small_start h_quads h_over h_back
+        h_end counts rest =
+      from_state goal call.start counts (
+        opening_runs_a64 quads over placed aligned small_size at small_start h_quads h_over h_back
+          h_end rest)
+
+  pub entering_reaches_a64 : (count quads over : ℕ)
+      → Placed seat.setting.image pc (Open.opening call.plan.size quads over)
+      → Placed seat.setting.image (pc + 48) Rest.spills
+      → pc % 4 ≡ 0
+      → call.plan.size + 8 < 4096
+      → pc - 4 * quads ≡ linked.start
+      → linked.start < 2 ^ 64
+      → quads + 8 ≤ 2 ^ 18
+      → over < 2 ^ 18
+      → 4 * quads ≤ pc
+      → pc + 4 * over + 76 < 2 ^ 64
+      → (goal.steps ≤ call.start.steps) × (goal.instructions ≤ call.start.instructions)
+      → ((t : Core)
+          → IsOpen this count t
+          → From goal
+              (world_on this call.start.frames call.start.thread (first_heap this))
+              (pc + 76)
+              t)
+      → Reaches (the_processor (runner_of this.host)) seat.setting goal.Holds call.start
+  entering_reaches_a64 count quads over placed at_spills aligned small_size at small_start h_quads
+        h_over h_back h_end counts rest =
+      from_state goal call.start counts (
+        entering_runs_a64 count quads over placed at_spills aligned small_size at small_start
+          h_quads h_over h_back h_end rest)

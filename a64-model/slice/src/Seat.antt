@@ -1,0 +1,25 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- Hosts and activations on the A64 chip, for upstream's bootstrap proof (patched as the README says). They
+-- are the shared library's (RattleNeutral.Seat: `Seat`, `host_on`, `Call`, `activation_on`, over any chip)
+-- at the A64 chip; this file only gives them their A64 names.
+from A64Slice.Chip use a64_chip, a64_follows
+from Rattle.assembler.specs.Loaded use Linked
+from RattleMiniProof.Host use Host
+from RattleMiniProof.Invariant use Activation
+use RattleNeutral.Seat as Shared
+from RattleNeutral.Seat use Seat, activation_on, host_on
+
+-- the host on the A64 chip
+abbrev pub host_of : {linked : Linked} → Seat linked → Host linked
+host_of seat = host_on a64_chip a64_follows seat
+
+-- upstream's `Activation` without its host, in the host on the A64 chip
+abbrev pub Call : {linked : Linked} → Seat linked → Type 1
+Call seat = Shared.Call a64_chip a64_follows seat
+
+-- the activation in the host on the A64 chip
+abbrev pub activation_of : {linked : Linked} {seat : Seat linked} → Call seat → Activation linked
+activation_of call = activation_on a64_chip a64_follows call

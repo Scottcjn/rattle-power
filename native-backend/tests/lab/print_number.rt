@@ -1,0 +1,9 @@
+// Copyright 2026 Elyan Labs
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Lab-written: `println!` that formats numbers.
+#![dialect(Rust)]
+
+fn main() -> u8 {
+    println!("{} and {}", 5u8, 70_000u32);
+    0
+}

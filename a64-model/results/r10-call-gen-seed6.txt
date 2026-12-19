@@ -1,0 +1,14 @@
+w00  no change: 30 programs of 81..81 words
+w01  two argument registers spilled in each other's place: 30 programs of 81..81 words
+w02  the return address is taken from the saved frame pointer's place: 30 programs of 81..81 words
+w03  the return address is not popped: 30 programs of 81..81 words
+w04  the frame pointer is reloaded from the return address's place: 30 programs of 81..81 words
+w05  the return address is one word too far: 30 programs of 81..81 words
+w06  the call lowers the stack pointer by 16: 30 programs of 81..81 words
+w07  the argument is taken from the next spare word: 30 programs of 81..81 words
+w08  the argument is stored 8 above its home: 30 programs of 81..81 words
+w09  the result word goes to X1: 30 programs of 81..81 words
+w10  the result word is taken 8 lower: 30 programs of 81..81 words
+w11  the caller keeps the result 8 too high: 30 programs of 81..81 words
+w12  the caller keeps X1: 30 programs of 81..81 words
+w13  the body loads the word at the frame pointer as the image: 30 programs of 81..81 words

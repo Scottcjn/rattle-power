@@ -1,0 +1,46 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The state of one processor in problem state, as far as the integer instructions see it.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌^◌
+from native.Bool use eqb
+from std.Bool use Bool, cond
+
+pub record Core : Type 0 where
+  -- general registers 0 to 31; what the function says of other numbers means nothing
+  pub gpr : ℕ → ℕ
+  -- the condition register, below 2 ^ 32; field 0 is the highest four digits
+  pub cr : ℕ
+  -- XER as the 64-bit register value: SO is digit 31, OV 30, CA 29, OV32 19, CA32 18
+  pub xer : ℕ
+  pub lr : ℕ
+  pub ctr : ℕ
+  -- the address of the current instruction
+  pub cia : ℕ
+  -- memory, a byte for each address; what the function says above 255 means nothing
+  pub bytes : ℕ → ℕ
+
+unfoldable pub set_gpr : ℕ → ℕ → Core → Core
+set_gpr r v s = record s { gpr = λ i. cond (eqb i r) v (s.gpr i) }
+
+-- what an instruction that names register 0 as a base reads there
+unfoldable pub gpr_or_zero : Core → ℕ → ℕ
+gpr_or_zero s r = cond (eqb r 0) 0 (s.gpr r)
+
+-- on to the next instruction
+unfoldable pub advance : Core → Core
+advance s = record s { cia = (s.cia + 4) % 2 ^ 64 }
+
+-- What differs between processors, or is left open by the architecture.
+pub record Profile : Type 0 where
+  -- the digits of XER that keep what `mtxer` writes; all others read as zero
+  pub xer_kept : ℕ
+  -- the quotient where the architecture defines none: signed?, dividend, divisor
+  pub quotient_undefined : ℕ → ℕ → ℕ
+
+-- What the address space allows at each address. A step that needs more ends in a fault.
+pub record Rights : Type 0 where
+  pub readable : ℕ → Bool
+  pub writable : ℕ → Bool
+  pub executable : ℕ → Bool

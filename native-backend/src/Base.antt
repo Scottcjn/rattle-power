@@ -1,0 +1,61 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- What both targets share before any instruction: marks around code that a proved compiler made,
+-- and small helpers.
+--
+-- A mark is a `mention` of a runtime routine that no program has. It adds no bytes. The survey
+-- drops every runtime item from the list of needs, so a mark changes nothing in the build; `Stats`
+-- reads the marks back to count the bytes between them.
+
+from Prim.Native.Nat use ℕ, ◌^◌
+from Rattle.object.types use symbol-Runtime as Runtime
+from RattleMini.Code use Code, given, mention, nothing, piece, ◌++◌
+from RattleMini.Item use Item, routine_item
+from RattleNative.Numbers use has_call
+from native.Bool use ltb
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+
+abbrev pub open_mark : ℕ
+open_mark = 4000000001
+
+abbrev pub close_mark : ℕ
+close_mark = 4000000002
+
+abbrev pub marked : Code → Code
+marked code =
+    mention (routine_item (Runtime.SystemCall open_mark))
+    ++ code
+    ++ mention (routine_item (Runtime.SystemCall close_mark))
+
+-- 32-bit instruction words, each with its first byte lowest.
+pub words : List ℕ → Code
+words [] = nothing
+words (first ∷ rest) = given (ltb first (2 ^ 32)) (piece 4 first) ++ words rest
+
+-- The unit that the sections of the file are aligned to. No Linux for either target has pages
+-- larger than this, so no two sections share a page.
+abbrev pub page : ℕ
+page = 65536
+
+-- The routines that `Runtime` has. Code that names another one is invalid wherever it lies, so
+-- its function is a stub in the survey as well as in the executable.
+abbrev pub has_routine : Runtime → Bool
+has_routine Runtime.Start = true
+has_routine Runtime.Overflow = true
+has_routine Runtime.Panic = true
+has_routine Runtime.Settings = true
+has_routine Runtime.IgnoreAction = true
+has_routine Runtime.MapPages = true
+has_routine Runtime.UnmapPages = true
+has_routine Runtime.RemapPages = true
+has_routine Runtime.Wait = true
+has_routine Runtime.Wake = true
+has_routine Runtime.Spawn = true
+has_routine (Runtime.SystemCall id) = has_call id
+has_routine _ = false
+
+abbrev pub is_provided : Item → Bool
+is_provided (routine_item routine) = has_routine routine
+is_provided _ = true

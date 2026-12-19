@@ -1,0 +1,11 @@
+// Copyright 2026 Elyan Labs
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Lab-written: a line to each of the standard output and the standard error, by `print!` and
+// `eprint!` with no value to format.
+#![dialect(Rust)]
+
+fn main() -> u8 {
+    print!("hello from rattle\n");
+    eprint!("and to the standard error\n");
+    3
+}

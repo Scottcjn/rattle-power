@@ -1,0 +1,116 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The arithmetic of dividing one 128-digit number by another in 128 rounds of shift and
+-- subtract, with nothing of any processor in it: this file imports only the checker's own
+-- libraries, so another target's proof can use it as it stands.
+--
+-- A round takes the top digit t of the 128 digits W that began as the number N, puts it at
+-- the bottom of the remainder R, takes the divisor D from that if it is no less, and puts
+-- the digit g that says so at the bottom of W:
+--     W' = 2 * (W % 2 ^ 127) + g,   R' = 2 * R + t - g * D,   t = W / 2 ^ 127,   g = (D ≤ 2 * R + t)
+-- `Dividing N D n W R` holds when n rounds are left: `divide_first` gives it for 128 rounds
+-- with W = N and R = 0, `divides_on` carries it over one round, and `divided` reads the
+-- quotient and the remainder off it when no round is left. In `Dividing`, hi is the part of
+-- N that has been taken (its top 128 - n digits), lo the part still in W, q the quotient's
+-- digits so far, and  hi = q * D + R,  R < D. `remainder_low` says that no digit is lost
+-- from the top of R by a round's shift.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use leb
+from std.Bool use Bool, cond
+from std.Path use refl, sym, ◌≡◌
+
+-- ---- the arithmetic of the rounds
+
+-- 2 ^ n, by its own equations
+unfoldable pub two : ℕ → ℕ
+two zero = 1
+two (suc n) = 2 * two n
+
+two_128 : two 128 ≡ 2 ^ 128
+unfolding two
+two_128 = refl
+
+-- What holds between the registers when n rounds are left: N is the number that is divided,
+-- D the divisor, W the 128 digits that began as N, R the remainder so far.
+pub record Dividing (N D n W R : ℕ) : Type 0 where
+  pub p : ℕ
+  pub s : ℕ
+  pub hi : ℕ
+  pub lo : ℕ
+  pub q : ℕ
+  pub whole : p * s ≡ 2 ^ 128
+  pub left : s ≡ two n
+  pub split : N ≡ hi * s + lo
+  pub rest : lo < s
+  pub held : W ≡ lo * p + q
+  pub low : q < p
+  pub parts : hi ≡ q * D + R
+  pub less : R < D
+
+abbrev pub bit : Bool → ℕ
+bit b = cond b 1 0
+
+top : (lo p q h : ℕ) → q < p → lo < 2 * h → p * h ≡ 2 ^ 127
+    → ((lo * p + q) / 2 ^ 127 ≡ bit (leb h lo))
+      × ((lo * p + q) % 2 ^ 127 ≡ (lo - bit (leb h lo) * h) * p + q)
+top lo p q h small less whole = (grind (small, less, whole), grind (small, less, whole))
+
+pub divides_on : (N D n W R : ℕ)
+    → Dividing N D (suc n) W R
+    → Dividing N D n (2 * (W % 2 ^ 127) + bit (leb D (2 * R + W / 2 ^ 127)))
+        (2 * R + W / 2 ^ 127 - bit (leb D (2 * R + W / 2 ^ 127)) * D)
+unfolding two
+divides_on N D n W R inv =
+    let h : ℕ = two n in
+    let half : inv.p * h ≡ 2 ^ 127 = grind (inv.whole, inv.left) in
+    let tb = top inv.lo inv.p inv.q h inv.low (grind (inv.rest, inv.left)) half in
+    let t : ℕ = bit (leb h inv.lo) in
+    let is_t : W / 2 ^ 127 ≡ t = grind (tb.0, inv.held) in
+    let is_m : W % 2 ^ 127 ≡ (inv.lo - t * h) * inv.p + inv.q = grind (tb.1, inv.held) in
+    let g : ℕ = bit (leb D (2 * R + W / 2 ^ 127)) in
+    record {
+      p = 2 * inv.p;
+      s = h;
+      hi = 2 * inv.hi + t;
+      lo = inv.lo - t * h;
+      q = 2 * inv.q + g;
+      whole = grind half;
+      left = refl;
+      split = grind (inv.split, inv.left, inv.rest);
+      rest = grind (inv.rest, inv.left);
+      held = grind is_m;
+      low = grind inv.low;
+      parts = grind (inv.parts, is_t, inv.less);
+      less = grind (inv.less, is_t);
+    }
+
+pub divided : (N D W R : ℕ) → Dividing N D 0 W R → (W ≡ N / D) × (R ≡ N % D)
+unfolding two
+divided N D W R inv = (grind (inv.whole, inv.left, inv.split, inv.rest, inv.held, inv.low, inv.parts, inv.less),
+                       grind (inv.whole, inv.left, inv.split, inv.rest, inv.held, inv.low, inv.parts, inv.less))
+
+pub divide_first : (N D : ℕ) → N < 2 ^ 128 → 0 < D → Dividing N D 128 N 0
+divide_first N D small pos = record {
+  p = 1; s = 2 ^ 128; hi = 0; lo = N; q = 0;
+  whole = refl; left = sym two_128; split = omega; rest = small; held = omega; low = omega; parts = omega; less = pos;
+}
+
+two_pos : (n : ℕ) → 0 < two n
+unfolding two
+two_pos zero = omega
+two_pos (suc n) = omega (two_pos n)
+
+-- While a round is still to come the remainder is below 2 ^ 127, so no digit leaves its top
+-- when the round shifts it: it is no more than the part of N taken so far, which is below
+-- 2 ^ (128 - n) with n rounds left.
+pub remainder_low : (N D n W R : ℕ) → Dividing N D (suc n) W R → N < 2 ^ 128 → R < 2 ^ 127
+unfolding two
+remainder_low N D n W R inv small =
+    let h : ℕ = two n in
+    let half : inv.p * h ≡ 2 ^ 127 = grind (inv.whole, inv.left) in
+    let taken : inv.hi < inv.p = grind (inv.split, inv.whole, small) in
+    let few : inv.p ≤ 2 ^ 127 = grind (half, two_pos n) in
+    let under : R ≤ inv.hi = grind inv.parts in
+    omega (taken, few, under)

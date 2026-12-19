@@ -1,0 +1,161 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The code of a command with one instruction before it that reads the image's address from
+-- the frame, as Rattle's own function layer keeps it: in the doubleword at `image_depth`
+-- below the frame pointer. `command_performs` asks that register 30 holds the image's
+-- address; here that is asked of memory instead, and the register is filled first.
+--
+-- Register 30 is therefore not among the registers that this code leaves as they were.
+from PPC64.Bits use sext
+from PPC64.Core use Core, Profile, Rights, advance, gpr_or_zero, set_gpr
+from PPC64.Exec use effective
+from PPC64.Insn use Bits64 as Eight, Insn, Load
+from PPC64.Machine use done, step_insn
+from PPC64.Memory use load as read
+from PPC64Proof.Loaded use HasCode, Lies
+from PPC64Proof.Runs use Straight, go, len, stop
+from PPC64Rattle.Bridge use all_in, same_read
+from PPC64Rattle.Calls use load_same, step_ld
+from PPC64Rattle.Performs use Suited, backend, command_performs, in_image, readable_under
+from PPC64Rattle.R64 use PlainCommand, command_code, registers
+from PPC64Rattle.Target use Abi, code_of, core_of, many_steps, power
+from PPC64Words.Reaches use lies_at, lies_left, lies_right, straight_ends, straight_reaches
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Lemmas.Bytes use load-lt
+from Rattle.assembler.specs.Machine use load
+from RattleFunction.Processor use Cpu, Setting
+from RattleFunction.Simulation use State, assumes, plain_rights
+from RattleLanguage.Bytes use in_range
+from RattleMini.Frames use image_depth
+from RattleMini.Item use Places
+from RattleMini.Words use Command
+use RattleMiniProof.Machine.Meaning as Meaning
+from RattleMiniProof.Machine.Meaning use AllIn, CanRun, Frame, after
+from RattleMiniProof.Machine.Words use after_keeps
+from RattleNeutral.Neutral use Backend, Performs
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ld r30, -8(r31), then the command's code
+abbrev pub framed_code : Places → Command → List Insn
+framed_code places command = Load Eight 30 31 65528 ∷ command_code places command
+
+-- The registers that the framed code may not use are as they were: all that
+-- `command_performs` keeps, but register 30.
+pub record FramedKept (before after : Cpu Core) : Type 0 where
+  pub low : (i : ℕ) → i < 3 → after.registers.gpr i ≡ before.registers.gpr i
+  pub high : (i : ℕ) → 13 ≤ i → ¬ (i ≡ 30) → after.registers.gpr i ≡ before.registers.gpr i
+  pub lr : after.registers.lr ≡ before.registers.lr
+  pub ctr : after.registers.ctr ≡ before.registers.ctr
+
+-- The processor is at the frame: registers 31 and 13 hold the frame pointer and the thread
+-- pointer in their low 64 digits, and the frame holds the image's address.
+abbrev pub FramedAt : Frame → (bytes : ℕ → ℕ) → Cpu Core → Type 0
+FramedAt frame bytes cpu =
+    (cpu.bytes ≡ bytes)
+    × (cpu.registers.gpr 31 % 2 ^ 64 ≡ frame.pointer)
+    × (cpu.registers.gpr 13 % 2 ^ 64 ≡ frame.thread)
+    × (load 8 (frame.pointer - image_depth) bytes ≡ frame.image)
+
+-- Besides what `command_performs` asks: the processor may read the doubleword that holds the
+-- image's address, and the command may not write it.
+abbrev pub FramedSuits : (p : Profile) (abi : Abi)
+    → Setting → Frame → Meaning.Rights → State (power p abi) → Type 0
+FramedSuits p abi setting frame rights now =
+    Suited p abi setting frame rights now
+    × AllIn (readable_under (plain_rights (power p abi) setting now)) (frame.pointer - image_depth) 8
+    × (image_depth ≤ frame.pointer)
+    × ((address : ℕ)
+        → frame.pointer - image_depth ≤ address
+        → address < frame.pointer
+        → rights.may_write address ≡ false)
+
+abbrev pub framed_backend : (p : Profile) (abi : Abi) → Backend (power p abi)
+framed_backend p abi = record {
+  Code = List Insn;
+  code = framed_code;
+  Placed = λ image code from. (len code < 2 ^ 22) × Lies (code_of image) from code;
+  past = λ code from. from + 4 * len code;
+  Suits = FramedSuits p abi;
+  IsAt = λ setting frame bytes cpu. FramedAt frame bytes cpu;
+  KeepsSaved = FramedKept;
+}
+
+mod _ (p : Profile) (abi : Abi) (setting : Setting) where
+  pub performs_framed : (frame : Frame) (rights : Meaning.Rights) (command : Command)
+      → PlainCommand command
+      → registers command ≤ 10
+      → Performs (power p abi) setting (framed_backend p abi) frame rights command
+  unfolding len advance set_gpr effective gpr_or_zero sext
+  performs_framed frame rights command is_plain room Goal now bytes can suits placed at rest =
+      assumes λ valid.
+        let s : Core = core_of now.cpu in
+        let i : Insn = Load Eight 30 31 65528 in
+        let code : List Insn = command_code frame.places command in
+        let slot : ℕ = frame.pointer - image_depth in
+        let small : Rights = record {
+              readable = readable_under (plain_rights (power p abi) setting now);
+              writable = λ _. false;
+              executable = in_range setting.image.code;
+            } in
+        let has : HasCode (code_of setting.image) small s.bytes = record {
+              byte = λ address n is_code.
+                  valid.0.has_image address n (in_image _ _ n is_code).1;
+              may_run = λ address n is_code. (in_image _ _ n is_code).0;
+            } in
+        let t : Core = advance (set_gpr 30 (read 8 slot s.bytes) s) in
+        let ea : effective 31 65528 s ≡ slot = grind (at.1, suits.2, suits.0.0.pointer) in
+        let one : step_insn p small i s ≡ done t =
+              step_ld p small 30 31 65528 slot s ea (all_in small.readable 8 slot suits.1)
+                (omega suits.0.0.pointer) in
+        let straight : Straight p small (i ∷ []) s t = go i [] s t t one refl refl (stop t) in
+        let lies_i : Lies (code_of setting.image) s.cia (i ∷ []) =
+              lies_left (code_of setting.image) (i ∷ []) code s.cia placed.1 in
+        let reaches = straight_reaches p small (code_of setting.image) (i ∷ []) s t straight lies_i has in
+        let in_frame : read 8 slot s.bytes ≡ frame.image =
+              same_read 8 slot s.bytes ∙ ap (load 8 slot) at.0 ∙ at.3 in
+        many_steps p abi setting Goal reaches.count now small s t refl
+          (record {
+            readable = λ _ may. may;
+            writable = λ _ may. absurd (cc may);
+            executable = λ _ is_code. is_code;
+          })
+          reaches.runs
+          λ cpu1 n1 same least.
+            let cia1 : cpu1.registers.cia ≡ s.cia + 4 * len (i ∷ []) =
+                  ap (λ (x : Core). x.cia) same
+                  ∙ straight_ends p small (code_of setting.image) (i ∷ []) s t s.cia straight lies_i refl in
+            command_performs p abi setting frame rights command is_plain room Goal
+              (record now { cpu = cpu1; instructions = n1 }) bytes can suits.0
+              (omega placed.0,
+                lies_at (code_of setting.image) code (s.cia + 4 * len (i ∷ [])) cpu1.registers.cia cia1
+                  (lies_right (code_of setting.image) (i ∷ []) code s.cia placed.1))
+              (ap (λ (x : Core). x.bytes) same ∙ at.0,
+                record {
+                  pointer = omega (ap (λ (x : Core). x.gpr 31) same, at.1);
+                  thread = omega (ap (λ (x : Core). x.gpr 13) same, at.2);
+                  image = omega (ap (λ (x : Core). x.gpr 30) same, in_frame,
+                    load-lt 8 slot bytes, at.3);
+                })
+              λ cpu steps instructions at' keeps pc more_steps more_instructions.
+                rest cpu steps instructions
+                  (at'.0,
+                    at'.1.pointer,
+                    at'.1.thread,
+                    sym (same_read 8 slot (after frame command bytes))
+                    ∙ load_same 8 slot (after frame command bytes) bytes
+                        (λ x low high. after_keeps command can x (suits.3 x low (omega (high, suits.2))))
+                    ∙ same_read 8 slot bytes
+                    ∙ at.3)
+                  (record {
+                    low = λ k far. keeps.low k far ∙ grind (ap (λ (x : Core). x.gpr k) same, far);
+                    high = λ k far other.
+                        keeps.high k far ∙ grind (ap (λ (x : Core). x.gpr k) same, far, other);
+                    lr = keeps.lr ∙ ap (λ (x : Core). x.lr) same;
+                    ctr = keeps.ctr ∙ ap (λ (x : Core). x.ctr) same;
+                  })
+                  (pc ∙ omega cia1)
+                  more_steps
+                  (omega (least, more_instructions))

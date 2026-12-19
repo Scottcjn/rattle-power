@@ -1,0 +1,41 @@
+scratch copy = unmodified upstream copy + patches/neutral-owed/upstream-invariant.patch (one file differs):
+Files upstream/rattle/bootstrap/proof/src/Invariant.antt and upstream-patched/rattle/bootstrap/proof/src/Invariant.antt differ
+
+$ cd <scratch copy>/rattle/bootstrap/proof && antt check --no-cache -j 4 --process-memory 12GiB .
+2026-12-19T07:06:24Z
+./src/Invariant.antt: 30 declaration(s) admitted, 0 rejected, 0 with holes
+./antt-project.json: library `RattleMiniProof`: 156 module(s), 2507 declaration(s) admitted, 0 not, with 1617 module(s) of its dependencies (1617 elaborated); native code enabled (nat, char, string: "native-extensions" in the project file): it answered in the checks of 49645 kernel item(s) of this library or of what it reaches
+./antt-project.json: 68 libraries checked together: 2755 module(s), 51462 declaration(s) admitted, 0 not, in 42.29 s
+exit status: 0
+
+$ cd <rattle64 with Owed.antt, mounted on the scratch copy> && antt check --no-cache -j 4 --process-memory 12GiB .
+2026-12-19T07:07:07Z
+./src/Protect.antt: 3 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Loops.antt: 30 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Blocks.antt: 11 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Bridge.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Compare.antt: 14 declaration(s) admitted, 0 rejected, 0 with holes
+./src/LongDivision.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Divide.antt: 40 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Tails.antt: 30 declaration(s) admitted, 0 rejected, 0 with holes
+./src/R64.antt: 14 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Moves.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Counts.antt: 8 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Ops.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes
+./src/WordRuns.antt: 18 declaration(s) admitted, 0 rejected, 0 with holes
+./src/CommandRuns.antt: 13 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Neutral.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Target.antt: 23 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Performs.antt: 11 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Avoiding.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Calls.antt: 30 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Elfv2.antt: 19 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Function.antt:499:35: note: large solution: the implicit argument {b} of `◌∙◌` was filled in with a large term too (895258 steps) (this declaration has more large solutions than the 9 that its notes list) (in `implements_one`)
+./src/Function.antt: 23 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Example.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Lib.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Linux.antt: 11 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Owed.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Program.antt: 9 declaration(s) admitted, 0 rejected, 0 with holes
+./antt-project.json: 73 libraries checked together: 2815 module(s), 52124 declaration(s) admitted, 0 not, in 53.92 s
+exit status: 0

@@ -1,0 +1,8 @@
+o00  no change: 60 programs (40 with room, 20 without; the frame pointer is not a multiple of 16 in 18), sizes 0..1240
+o01  the stack check is inverted: 60 programs (40 with room, 20 without; the frame pointer is not a multiple of 16 in 18), sizes 0..1240
+o02  the image's address and the result's address in each other's place: 60 programs (40 with room, 20 without; the frame pointer is not a multiple of 16 in 18), sizes 0..1240
+o03  the ADR is one word off: 60 programs (40 with room, 20 without; the frame pointer is not a multiple of 16 in 18), sizes 0..1240
+o04  the stack pointer is not lowered by the frame's size: 60 programs (40 with room, 20 without; the frame pointer is not a multiple of 16 in 18), sizes 0..1240
+o05  the comparison is the other way round: 60 programs (40 with room, 20 without; the frame pointer is not a multiple of 16 in 18), sizes 0..1240
+o06  the new stack pointer is 8 too high: 60 programs (40 with room, 20 without; the frame pointer is not a multiple of 16 in 18), sizes 0..1240
+o07  the caller's frame pointer is saved 8 too high: 60 programs (40 with room, 20 without; the frame pointer is not a multiple of 16 in 18), sizes 0..1240

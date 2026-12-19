@@ -1,0 +1,8 @@
+// Copyright 2026 Elyan Labs
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Lab-written: an addition that overflows, found by `checked_add`, and `unwrap` on its `None`.
+#![dialect(Rust)]
+
+fn add(a: u8, b: u8) -> u8 { a.checked_add(b).unwrap() }
+
+fn main() -> u8 { add(200, 56) }

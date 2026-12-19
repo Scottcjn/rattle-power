@@ -1,0 +1,219 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- From a 32-bit instruction word to an instruction. A word is the number that the four bytes
+-- make, the byte at the lowest address lowest (little-endian). `none` is a word outside the
+-- model, which includes every word with a reserved field set.
+
+from PPC64.Insn use
+    Bits16, Bits32, Bits64, Bits8, Branch, BranchCond, BranchCtr, BranchLr, Load, Store, Add, Addc, Adde, Addi, Addic, Addis, Addme, Addze, And, Andc, AndiDot, AndisDot, Arith, ArithOp,
+    Cmp, Cmpi, Cmpl, Cmpli, Cntlzd, Cnttzd, Ctr, Divd, Divdu, Eqv, Extsb, Extsh, Extsw, Imm, Insn,
+    Isel, Logic, LogicOp, Lr, Mfcr, Mfspr, Mtcrf, Mtocrf, Mtspr, Mulhd, Mulhdu, Mulld, Mulli, Nand,
+    Neg, Nor, Or, Orc, Ori, Oris, Popcntd, Rldcl, Rldic, Rldicl, Rldicr, Rldimi, Rotate, Sc, Sld,
+    Spr, Srad, Sradi, Srd, Subf, Subfc, Subfe, Subfic, Subfme, Subfze, Unary, UnaryOp, Xer, Xor,
+    Xori, Xoris
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.Option use Option, none, some
+
+-- the fields, by the weight of their lowest digit
+abbrev pub f1 : ℕ → ℕ
+f1 w = w / 2 ^ 21 % 32
+
+abbrev pub f2 : ℕ → ℕ
+f2 w = w / 2 ^ 16 % 32
+
+abbrev pub f3 : ℕ → ℕ
+f3 w = w / 2 ^ 11 % 32
+
+abbrev pub imm16 : ℕ → ℕ
+imm16 w = w % 2 ^ 16
+
+abbrev pub rc : ℕ → Bool
+rc w = eqb (w % 2) 1
+
+abbrev pub oe : ℕ → Bool
+oe w = eqb (w / 2 ^ 10 % 2) 1
+
+-- the six-digit shift count and mask bound of the rotates
+abbrev pub sh6 : ℕ → ℕ
+sh6 w = f3 w + w / 2 % 2 * 32
+
+abbrev pub mb6 : ℕ → ℕ
+mb6 w = w / 2 ^ 6 % 32 + w / 2 ^ 5 % 2 * 32
+
+unfoldable pub only_if {ℓ} : {A : Type ℓ} → Bool → A → Option A
+only_if b a = cond b (some a) none
+
+unfoldable pub spr_of : ℕ → Option Spr
+spr_of n = cond (eqb n 1) (some Xer) (cond (eqb n 8) (some Lr) (cond (eqb n 9) (some Ctr) none))
+
+-- primary opcode 31, by the nine-digit extended opcode under the OE digit
+unfoldable pub arith_op : ℕ → Option ArithOp
+arith_op x =
+    cond (eqb x 266) (some Add) (
+    cond (eqb x 40) (some Subf) (
+    cond (eqb x 10) (some Addc) (
+    cond (eqb x 8) (some Subfc) (
+    cond (eqb x 138) (some Adde) (
+    cond (eqb x 136) (some Subfe) (
+    cond (eqb x 234) (some Addme) (
+    cond (eqb x 232) (some Subfme) (
+    cond (eqb x 202) (some Addze) (
+    cond (eqb x 200) (some Subfze) (
+    cond (eqb x 104) (some Neg) (
+    cond (eqb x 233) (some Mulld) (
+    cond (eqb x 73) (some Mulhd) (
+    cond (eqb x 9) (some Mulhdu) (
+    cond (eqb x 489) (some Divd) (
+    cond (eqb x 457) (some Divdu) none)))))))))))))))
+
+-- whether the form has an RB field, and an OE digit
+unfoldable pub one_operand : ArithOp → Bool
+one_operand Addme = true
+one_operand Addze = true
+one_operand Subfme = true
+one_operand Subfze = true
+one_operand Neg = true
+one_operand _ = false
+
+unfoldable pub has_oe : ArithOp → Bool
+has_oe Mulhd = false
+has_oe Mulhdu = false
+has_oe _ = true
+
+unfoldable pub arith_of : ArithOp → ℕ → Option Insn
+arith_of op w =
+    only_if ((not (one_operand op) || eqb (f3 w) 0) && (has_oe op || not (oe w)))
+      (Arith op (f1 w) (f2 w) (f3 w) (oe w) (rc w))
+
+-- primary opcode 31, by the ten-digit extended opcode
+unfoldable pub logic_op : ℕ → Option LogicOp
+logic_op x =
+    cond (eqb x 28) (some And) (
+    cond (eqb x 444) (some Or) (
+    cond (eqb x 316) (some Xor) (
+    cond (eqb x 476) (some Nand) (
+    cond (eqb x 124) (some Nor) (
+    cond (eqb x 284) (some Eqv) (
+    cond (eqb x 60) (some Andc) (
+    cond (eqb x 412) (some Orc) (
+    cond (eqb x 27) (some Sld) (
+    cond (eqb x 539) (some Srd) (
+    cond (eqb x 794) (some Srad) none))))))))))
+
+unfoldable pub unary_op : ℕ → Option UnaryOp
+unary_op x =
+    cond (eqb x 954) (some Extsb) (
+    cond (eqb x 922) (some Extsh) (
+    cond (eqb x 986) (some Extsw) (
+    cond (eqb x 58) (some Cntlzd) (
+    cond (eqb x 570) (some Cnttzd) (
+    cond (eqb x 506) (some Popcntd) none)))))
+
+unfoldable pub unary_of : UnaryOp → ℕ → Option Insn
+unary_of Popcntd w = only_if (eqb (f3 w) 0 && not (rc w)) (Unary Popcntd (f1 w) (f2 w) false)
+unary_of op w = only_if (eqb (f3 w) 0) (Unary op (f1 w) (f2 w) (rc w))
+
+unfoldable pub move_spr : Bool → ℕ → Option Insn
+move_spr to w =
+    elim (spr_of (f2 w + f3 w * 32)) [
+    | none ↦ none
+    | some r ↦ only_if (not (rc w)) (cond to (Mtspr (f1 w) r) (Mfspr (f1 w) r))
+    ]
+
+-- the forms of opcode 31 that are neither `arith_op`'s, `logic_op`'s nor `unary_op`'s
+unfoldable pub decode31_rest : ℕ → ℕ → Option Insn
+decode31_rest x w =
+    cond (eqb x 0) (only_if (not (rc w) && eqb (w / 2 ^ 22 % 2) 0)
+      (Cmp (f1 w / 4) (eqb (f1 w % 2) 1) (f2 w) (f3 w))) (
+    cond (eqb x 32) (only_if (not (rc w) && eqb (w / 2 ^ 22 % 2) 0)
+      (Cmpl (f1 w / 4) (eqb (f1 w % 2) 1) (f2 w) (f3 w))) (
+    cond (eqb x 19) (only_if (not (rc w) && eqb (f2 w) 0 && eqb (f3 w) 0) (Mfcr (f1 w))) (
+    cond (eqb x 144) (only_if (not (rc w) && eqb (w / 2 ^ 11 % 2) 0)
+      (cond (eqb (w / 2 ^ 20 % 2) 1)
+        (Mtocrf (f1 w) (w / 2 ^ 12 % 256))
+        (Mtcrf (f1 w) (w / 2 ^ 12 % 256)))) (
+    cond (eqb x 339) (move_spr false w) (
+    cond (eqb x 467) (move_spr true w) (
+    elim (arith_op (x % 512)) [
+    | some op ↦ arith_of op w
+    | none ↦ none
+    ]))))))
+
+unfoldable pub decode31 : ℕ → ℕ → Option Insn
+decode31 x w =
+    cond (eqb (x % 32) 15) (only_if (not (rc w)) (Isel (f1 w) (f2 w) (f3 w) (w / 2 ^ 6 % 32))) (
+    cond (eqb (x / 2) 413) (Option.some (Sradi (f1 w) (f2 w) (sh6 w) (rc w))) (
+    elim (logic_op x) [
+    | some op ↦ some (Logic op (f1 w) (f2 w) (f3 w) (rc w))
+    | none ↦
+      elim (unary_op x) [
+      | some op ↦ unary_of op w
+      | none ↦ decode31_rest x w
+      ]
+    ]))
+
+-- primary opcode 30: the rotates of a doubleword
+unfoldable pub decode30 : ℕ → Option Insn
+decode30 w =
+    cond (eqb (w / 2 ^ 4 % 2) 1)
+      (only_if (eqb (w / 2 % 16) 8) (Rldcl (f1 w) (f2 w) (f3 w) (mb6 w) (rc w)))
+      (some (Rotate
+        (cond (eqb (w / 4 % 8) 0) Rldicl (
+         cond (eqb (w / 4 % 8) 1) Rldicr (
+         cond (eqb (w / 4 % 8) 2) Rldic Rldimi)))
+        (f1 w) (f2 w) (sh6 w) (mb6 w) (rc w)))
+
+unfoldable pub compare_imm : Bool → ℕ → Option Insn
+compare_imm signed w =
+    only_if (eqb (w / 2 ^ 22 % 2) 0)
+      (cond signed
+        (Cmpi (f1 w / 4) (eqb (f1 w % 2) 1) (f2 w) (imm16 w))
+        (Cmpli (f1 w / 4) (eqb (f1 w % 2) 1) (f2 w) (imm16 w)))
+
+-- primary opcode 19: the branches to LR and to CTR. The hint field is zero, and a branch to
+-- CTR does not count CTR down.
+unfoldable pub decode19 : ℕ → Option Insn
+decode19 w =
+    cond (eqb (w / 2 % 1024) 16)
+      (only_if (eqb (f3 w) 0) (BranchLr (f1 w) (f2 w) (rc w)))
+      (only_if (eqb (w / 2 % 1024) 528 && eqb (f3 w) 0 && eqb (f1 w / 4 % 2) 1)
+        (BranchCtr (f1 w) (f2 w) (rc w)))
+
+unfoldable pub decode_at : ℕ → ℕ → Option Insn
+decode_at op w =
+    cond (eqb op 30) (decode30 w) (
+    cond (eqb op 14) (some (Addi (f1 w) (f2 w) (imm16 w))) (
+    cond (eqb op 15) (some (Addis (f1 w) (f2 w) (imm16 w))) (
+    cond (eqb op 31) (decode31 (w / 2 % 1024) w) (
+    cond (eqb op 24) (some (Imm Ori (f1 w) (f2 w) (imm16 w))) (
+    cond (eqb op 25) (some (Imm Oris (f1 w) (f2 w) (imm16 w))) (
+    cond (eqb op 26) (some (Imm Xori (f1 w) (f2 w) (imm16 w))) (
+    cond (eqb op 27) (some (Imm Xoris (f1 w) (f2 w) (imm16 w))) (
+    cond (eqb op 28) (some (Imm AndiDot (f1 w) (f2 w) (imm16 w))) (
+    cond (eqb op 29) (some (Imm AndisDot (f1 w) (f2 w) (imm16 w))) (
+    cond (eqb op 12) (some (Addic (f1 w) (f2 w) (imm16 w) false)) (
+    cond (eqb op 13) (some (Addic (f1 w) (f2 w) (imm16 w) true)) (
+    cond (eqb op 8) (some (Subfic (f1 w) (f2 w) (imm16 w))) (
+    cond (eqb op 7) (some (Mulli (f1 w) (f2 w) (imm16 w))) (
+    cond (eqb op 11) (compare_imm true w) (
+    cond (eqb op 10) (compare_imm false w) (
+    cond (eqb op 17)
+      (only_if (eqb (w % 32) 2 && eqb (w / 2 ^ 12 % 2 ^ 14) 0) (Sc (w / 32 % 128))) (
+    cond (eqb op 34) (some (Load Bits8 (f1 w) (f2 w) (imm16 w))) (
+    cond (eqb op 40) (some (Load Bits16 (f1 w) (f2 w) (imm16 w))) (
+    cond (eqb op 32) (some (Load Bits32 (f1 w) (f2 w) (imm16 w))) (
+    cond (eqb op 58) (only_if (eqb (w % 4) 0) (Load Bits64 (f1 w) (f2 w) (imm16 w))) (
+    cond (eqb op 38) (some (Store Bits8 (f1 w) (f2 w) (imm16 w))) (
+    cond (eqb op 44) (some (Store Bits16 (f1 w) (f2 w) (imm16 w))) (
+    cond (eqb op 36) (some (Store Bits32 (f1 w) (f2 w) (imm16 w))) (
+    cond (eqb op 62) (only_if (eqb (w % 4) 0) (Store Bits64 (f1 w) (f2 w) (imm16 w))) (
+    cond (eqb op 18) (some (Branch (w / 4 % 2 ^ 24) (eqb (w / 2 % 2) 1) (rc w))) (
+    cond (eqb op 16) (some (BranchCond (f1 w) (f2 w) (w / 4 % 2 ^ 14) (eqb (w / 2 % 2) 1) (rc w))) (
+    cond (eqb op 19) (decode19 w)
+      none)))))))))))))))))))))))))))
+
+unfoldable pub decode : ℕ → Option Insn
+decode w = decode_at (w / 2 ^ 26) w

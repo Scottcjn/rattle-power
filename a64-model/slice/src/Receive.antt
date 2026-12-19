@@ -1,0 +1,124 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- THEOREM `receives_a64`: upstream's `receives` (bootstrap/proof/src/Control/Entering.antt) after the
+-- spills, for an activation in a host on the A64 chip. Upstream receives the arguments with a command of the
+-- word language, `receive_all plan count`: for each parameter a copy of its home's size from where the
+-- argument came in (a spare word below the frame pointer for the first six, the caller's stack above it
+-- for the rest; through the address it holds if the argument is not a word). So the A64 code that receives
+-- every argument, stack arguments and homes smaller than a word included, is the framed code of that
+-- command, and its proof is upstream's own `receives_all` joined to `run_command_a64`.
+--
+-- `receive_all_compiles`: the A64 compiler covers every command that `receive_all` gives.
+from A64.Frame.Rest use spills
+from A64.Proc.Backend use IsPlaced
+from A64.Proc.Framed use framed_code
+from A64.Proc.Reaches use Placed
+from A64.Theorem use len
+from A64.Up.Code use Compiles, Covered, height
+from A64Slice.Owed use run_command_a64
+from A64Slice.Seat use Call, activation_of
+from A64Slice.Spilled use spills_run_a64
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from Rattle.assembler.specs.Lemmas.Running use From, Goal, assume_valid
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Machine use Core
+from RattleDenotation.Context use have_types
+use RattleFunction.Frames as Stack
+from RattleFunction.Proofs.Blocks use by_test
+from RattleLanguage.Proofs.Options use bind_found
+from RattleMachine.Thread use Thread
+from RattleMini.Frames use Home, Plan
+from RattleMini.Statements.Calls use is_word, receive, receive_all
+from RattleMini.Words use Command, skip
+from RattleMiniProof.Activation.Changes use is_ordered, with_scratch
+from RattleMiniProof.Activation.Trees use world_on
+from RattleMiniProof.Control.Entering.Opening use IsOpen, first_heap, is_laid_out
+from RattleMiniProof.Control.Entering.Receiving use receives_all
+from RattleMiniProof.Control.Entering.Start use outermost
+from RattleMiniProof.Host use runner_of
+from RattleMiniProof.Invariant use Activation, Ready, is_temporary
+from RattleNeutral.Seat use Seat
+from native.Bool use ltb
+from native.List use get_elem?, length
+from std.Bool use true
+from std.List use List
+from std.Logic use inl, inr
+from std.Option use some, some-injective
+from std.Path use ◌≡◌
+
+receive_compiles : (index : ℕ) (home : Home) → Compiles (receive index home)
+unfolding receive Compiles Covered height
+receive_compiles index home =
+    by_test (is_word home.type)
+      (λ yes.
+        rw yes (
+          by_test (ltb index 6) (λ a. rw a (tt, tt, omega, omega))
+            λ a. rw a (tt, tt, omega, omega)))
+      λ no.
+        rw no (
+          by_test (ltb index 6) (λ a. rw a (tt, tt, omega, omega)) λ a. rw a (tt, tt, omega, omega))
+
+pub receive_all_compiles : (plan : Plan) (count : ℕ) (command : Command)
+    → receive_all plan count ≡ some command
+    → Compiles command
+unfolding receive_all Compiles
+receive_all_compiles plan zero command found = rw (← some-injective skip command found) tt
+receive_all_compiles plan (suc index) command found =
+    let (earlier, is_earlier, rest) = bind_found (receive_all plan index) _ found in
+    let (home, is_home, same) = bind_found (plan.home index) _ rest in
+    rw (← some-injective _ command same)
+      (receive_all_compiles plan index earlier is_earlier, receive_compiles index home)
+
+mod _ {linked : Linked} {seat : Seat linked} {call : Call seat}
+    {goal : Goal (runner_of (activation_of call).host)} {frames : List Stack.Frame}
+    {thread : Thread} where
+  abbrev this : Activation linked
+  this = activation_of call
+
+  abbrev Reaching : (pc : ℕ) → Core → Type 0
+  Reaching = From goal (world_on this frames thread (first_heap this))
+
+  pub receives_a64 : (command : Command) (from : ℕ) (s : Core)
+      → have_types this.context this.site.arguments this.f.parameters ≡ true
+      → receive_all this.plan (length this.f.parameters) ≡ some command
+      → IsPlaced seat.setting.image (framed_code seat.places command) from
+      → IsOpen this (length this.f.parameters) s
+      → ((t : Core)
+          → Ready this (outermost this) (get_elem? this.site.arguments) this.start.memory t
+          → Reaching (from + 4 * len (framed_code seat.places command)) t)
+      → Reaching from s
+  receives_a64 command from s typed found placed opened rest = assume_valid λ valid.
+      let order = is_ordered this in
+      let (can_run, frame) = receives_all this typed s opened valid.well_formed command found in
+      run_command_a64 {scope = outermost this} command (is_laid_out this opened)
+        (receive_all_compiles this.plan _ command found) placed opened.registers opened.has_image
+        can_run
+        λ u registers agrees. rest u (record {
+          registers = registers;
+          frame = with_scratch frame valid.well_formed u.bytes λ address.
+              by_test (is_temporary this address)
+                (λ is. inr (inl
+                    (grind_qf only (is, order.has_reserve, order.has_frame, order.has_plan))))
+                λ is_not. inl (agrees address is_not);
+        })
+
+  -- THEOREM. Upstream's `receives` whole: from a core that is `IsOpen 0` at the A64 spills, which the
+  -- framed code of `receive_all` follows, the goal is reached if it is reached from every core that is
+  -- upstream's `Ready` for the function's body, with the arguments as its locals.
+  pub spills_and_receives_a64 : (command : Command) (from : ℕ) (s : Core)
+      → have_types this.context this.site.arguments this.f.parameters ≡ true
+      → receive_all this.plan (length this.f.parameters) ≡ some command
+      → Placed seat.setting.image from spills
+      → IsPlaced seat.setting.image (framed_code seat.places command) (from + 28)
+      → from % 4 ≡ 0
+      → from + 28 < 2 ^ 64
+      → IsOpen this 0 s
+      → ((t : Core)
+          → Ready this (outermost this) (get_elem? this.site.arguments) this.start.memory t
+          → Reaching (from + 28 + 4 * len (framed_code seat.places command)) t)
+      → Reaching from s
+  spills_and_receives_a64 command from s typed found at_spills placed aligned ends opened rest =
+      spills_run_a64 (length this.f.parameters) from s at_spills aligned ends opened
+        λ t now. receives_a64 command (from + 28) t typed found placed now rest

@@ -1,0 +1,43 @@
+== scratch copy = unmodified upstream copy + neutral-follows.RunsX86.patch + executes-threaded.RunsX86.patch + public-helpers.RunsX86.patch, nothing else
+patching file rattle/compiler/backend/x86/assembler/specs/Lemmas/Running.antt
+neutral-follows.RunsX86: patch exit 0
+patching file rattle/compiler/backend/x86/assembler/theory/lemmas/Chip.antt
+executes-threaded.RunsX86: patch exit 0
+patching file rattle/bootstrap/proof/src/Functions.antt
+public-helpers.RunsX86: patch exit 0
+files that differ from the unmodified copy (outside build/): 47
+files that differ from the tree the generator left (outside build/): 0
+
+$ cd <scratch copy>/rattle/bootstrap/proof && antt check --no-cache -j 4 --process-memory 12GiB .
+2026-12-19T09:40:23Z
+./antt-project.json: 68 libraries checked together: 2755 module(s), 51459 declaration(s) admitted, 0 not, in 33.53 s
+exit status: 0
+
+== the same copy with in-frame-pub.RunsX86.patch as well
+patching file rattle/bootstrap/proof/src/Control/Entering/Opening.antt
+patch exit: 0
+$ antt check --no-cache -j 4 --process-memory 12GiB .
+2026-12-19T09:40:56Z
+./antt-project.json: 68 libraries checked together: 2755 module(s), 51459 declaration(s) admitted, 0 not, in 36.55 s
+exit status: 0
+
+== RattleNeutral (with Seat and Owed) and rattle64 + patches/neutral-follows/{PowerChip,PowerSimple,PowerJoins,PowerOwed}.antt, mounted on that copy
+PowerChip.antt: same as the file in patches/
+PowerSimple.antt: same as the file in patches/
+PowerJoins.antt: same as the file in patches/
+PowerOwed.antt: same as the file in patches/
+$ antt check --no-cache -j 4 --process-memory 12GiB .
+2026-12-19T09:41:33Z
+/path/to/build/rattle-ppc64-model/neutral-c/src/Neutral.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/neutral-c/src/Joins.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/neutral-c/src/LongDivision.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/neutral-c/src/Owed.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes
+/path/to/build/rattle-ppc64-model/neutral-c/src/Seat.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Framed.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+./src/PowerChip.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+./src/PowerJoins.antt: 8 declaration(s) admitted, 0 rejected, 0 with holes
+./src/PowerOwed.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+./src/PowerSimple.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Table.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+./antt-project.json: 74 libraries checked together: 2824 module(s), 52176 declaration(s) admitted, 0 not, in 47.78 s
+exit status: 0

@@ -1,0 +1,83 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Running the model on a whole test program (tools/gen_prog.py): an image of words at an address, zero elsewhere.
+from A64.Exec use fault, misaligned, next, step, stuck, trap
+from A64.Replay use nth
+from A64.State use State, load
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+pub image : ℕ → List ℕ → ℕ → ℕ
+image base ws a = cond (ltb a base) 0 (nth ws ((a - base) / 4) / 2 ^ (8 * ((a - base) % 4)) % 256)
+
+-- lo ≤ a < hi
+pub within : ℕ → ℕ → ℕ → Bool
+within lo hi a = not (ltb a lo) && ltb a hi
+
+pub length : List ℕ → ℕ
+length [] = 0
+length (w ∷ ws) = suc (length ws)
+
+-- The program's words may be read; the 4096 bytes from `area` may be read and written; nothing else.
+pub start : ℕ → List ℕ → ℕ → State
+start base ws area = record {
+  regs = λ k. 0;
+  sp = 0;
+  pc = base;
+  flag_n = false;
+  flag_z = false;
+  flag_c = false;
+  flag_v = false;
+  mem = image base ws;
+  code = image base ws;
+  may_read = λ a. within base (base + 4 * length ws) a || within area (area + 4096) a;
+  may_write = within area (area + 4096);
+}
+
+-- step until the program counter is `stop`, at most `fuel` times
+pub until : ℕ → ℕ → State → List State
+until zero stop s = []
+until (suc fuel) stop s = cond (eqb s.pc stop) [ s ] (elim (step s) [
+  | next t ↦ until fuel stop t
+  | trap i t ↦ []
+  | stuck ↦ []
+  | fault a t ↦ []
+  | misaligned t ↦ []
+])
+
+pub regs_from : State → ℕ → ℕ → List ℕ
+regs_from s k zero = []
+regs_from s k (suc n) = s.regs k ∷ regs_from s (k + 1) n
+
+pub cells : State → ℕ → ℕ → List ℕ
+cells s a zero = []
+cells s a (suc n) = load 8 a s.mem ∷ cells s (a + 8) n
+
+-- the address of the fault that ended the run, if one did
+pub fault_of : ℕ → ℕ → State → List ℕ
+fault_of zero stop s = []
+fault_of (suc fuel) stop s = cond (eqb s.pc stop) [] (elim (step s) [
+  | next t ↦ fault_of fuel stop t
+  | trap i t ↦ []
+  | stuck ↦ []
+  | fault a t ↦ [ a ]
+  | misaligned t ↦ [ t.sp, t.sp % 16 ]
+])
+
+-- X1 .. X8, then `count` 8-byte cells from `area`; [] if the run did not reach `stop`
+pub observe : List State → ℕ → ℕ → List ℕ
+observe [] area count = []
+observe (s ∷ r) area count = regs_from s 1 8 ++ cells s area count
+
+pub outcome : ℕ → List ℕ → ℕ → ℕ → ℕ → List ℕ
+outcome base ws stop area count =
+    fault_of 400 stop (start base ws area)
+    ++ observe (until 400 stop (start base ws area)) area count
+
+-- `count` 8-byte cells of a memory from address a
+pub cells_of : (ℕ → ℕ) → ℕ → ℕ → List ℕ
+cells_of m a zero = []
+cells_of m a (suc n) = load 8 a m ∷ cells_of m (a + 8) n

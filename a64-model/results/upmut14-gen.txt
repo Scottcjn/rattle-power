@@ -1,0 +1,3 @@
+m00  no change: commands: 800  instruction words emitted by AnTT: 77781  commands whose meaning (upstream `after`) changes memory: 715
+m14  sign extension compiled as zero extension: commands: 800  instruction words emitted by AnTT: 77781  commands whose meaning (upstream `after`) changes memory: 715
+m14: programs (of 800) whose code differs: 64

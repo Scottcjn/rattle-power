@@ -1,0 +1,131 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The system calls that the runtime has a routine for, by upstream's name for each, with Linux's
+-- number for it on 64-bit POWER and on AArch64. (On x86-64 upstream's own table has the number.)
+--
+-- Most calls here have arguments that mean the same on the three targets: numbers, buffers,
+-- `struct iovec`, `struct timespec`, `struct rlimit64`, `struct linux_dirent64`, `struct statx`
+-- and `struct utsname` are laid out alike. Three do not, and `Runtime` gives each its own
+-- routine, from the tables in `Abi`: `openat` (four flags are other bits) and `fstat` and
+-- `newfstatat` (AArch64's `struct stat` is laid out differently).
+--
+-- `olds` are x86-64's older calls that take a path and no directory, which the libraries still
+-- use (`mkdir`, `symlink`, `lstat`, ...). AArch64 has none of them, so on both targets each
+-- becomes the newer call that `Old.newer` names, with its arguments moved and the current
+-- directory, a flag or 0 put in.
+--
+-- Still left out on purpose: `openat2` and `fcntl_setfl`-like calls that carry the open flags,
+-- `ioctl` (POWER's request numbers differ), the socket options (POWER's SO_RCVTIMEO and its
+-- neighbours differ), and the rest, which nothing here has run.
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌^◌
+from Prim.Native.String use String
+from Rattle.base.specs.Item use item_id
+from RattleLemmas.Text use codes
+from native.Bool use eqb
+from std.Bool use Bool, false, true
+from std.List use List, [], map, ◌∷◌
+
+pub record Row : Type 0 where
+  pub name : String
+  pub p64 : ℕ
+  pub a64 : ℕ
+
+abbrev row : String → ℕ → ℕ → Row
+row name p64 a64 = record { name = name; p64 = p64; a64 = a64 }
+
+pub rows : List Row
+rows = [
+  row "read" 3 63, row "write" 4 64, row "close" 6 57, row "lseek" 19 62,
+  row "pread64" 179 67, row "pwrite64" 180 68, row "readv" 145 65, row "writev" 146 66,
+  row "exit_group" 234 94, row "getpid" 20 172, row "gettid" 207 178, row "getppid" 64 173,
+  row "getuid" 24 174, row "geteuid" 49 175, row "getgid" 47 176, row "getegid" 50 177,
+  row "clock_gettime" 246 113, row "clock_getres" 247 114, row "nanosleep" 162 101,
+  row "clock_nanosleep" 248 115, row "getrandom" 359 278, row "dup" 41 23, row "dup3" 316 24,
+  row "pipe2" 317 59, row "fsync" 118 82, row "fdatasync" 148 83, row "ftruncate" 93 46,
+  row "getcwd" 182 17, row "chdir" 12 49, row "fchdir" 133 50, row "uname" 122 160,
+  row "umask" 60 166, row "sync" 36 81, row "getdents64" 202 61, row "mkdirat" 287 34,
+  row "unlinkat" 292 35, row "symlinkat" 295 36, row "readlinkat" 296 78, row "linkat" 294 37,
+  row "renameat2" 357 276, row "fchmod" 94 52, row "prlimit64" 325 261,
+  row "openat" 286 56, row "fstat" 108 80, row "newfstatat" 291 79, row "statx" 383 291,
+  row "preadv" 320 69, row "pwritev" 321 70, row "preadv2" 380 286, row "pwritev2" 381 287,
+  row "faccessat" 298 48, row "fchmodat" 297 53, row "fchownat" 289 54
+]
+
+-- Where an argument of the newer call comes from.
+pub data Source : Type 0 where
+  old fixed : ℕ → Source
+
+pub record Old : Type 0 where
+  pub name : String
+  pub newer : String
+  pub sources : List Source
+
+abbrev was : String → String → List Source → Old
+was name newer sources = record { name = name; newer = newer; sources = sources }
+
+-- AT_FDCWD is -100. Linux reads the low half.
+abbrev pub here : Source
+here = fixed (2 ^ 32 - 100)
+
+-- AT_SYMLINK_NOFOLLOW and AT_REMOVEDIR, which are the same on the three targets.
+abbrev pub no_follow : Source
+no_follow = fixed 0x100
+
+abbrev pub remove_directory : Source
+remove_directory = fixed 0x200
+
+-- Every source is an argument at or before its own place, which `Runtime.moved` relies on.
+pub olds : List Old
+olds = [
+  was "open" "openat" [ here, old 0, old 1, old 2 ],
+  was "stat" "newfstatat" [ here, old 0, old 1, fixed 0 ],
+  was "lstat" "newfstatat" [ here, old 0, old 1, no_follow ],
+  was "mkdir" "mkdirat" [ here, old 0, old 1 ],
+  was "unlink" "unlinkat" [ here, old 0, fixed 0 ],
+  was "rmdir" "unlinkat" [ here, old 0, remove_directory ],
+  was "symlink" "symlinkat" [ old 0, here, old 1 ],
+  was "readlink" "readlinkat" [ here, old 0, old 1, old 2 ],
+  was "link" "linkat" [ here, old 0, here, old 1, fixed 0 ],
+  was "rename" "renameat2" [ here, old 0, here, old 1, fixed 0 ],
+  was "access" "faccessat" [ here, old 0, old 1 ],
+  was "chmod" "fchmodat" [ here, old 0, old 1 ],
+  was "chown" "fchownat" [ here, old 0, old 1, old 2, fixed 0 ],
+  was "lchown" "fchownat" [ here, old 0, old 1, old 2, no_follow ]
+]
+
+pub find_old : (id : ℕ) → List Old → List Old
+find_old _ [] = []
+find_old id (first ∷ rest) =
+    elim (eqb (item_id [ codes first.name ]) id) [ true ↦ [ first ] | false ↦ find_old id rest ]
+
+-- The id that a program names a call's routine by.
+abbrev pub id_of : Row → ℕ
+id_of it = item_id [ codes it.name ]
+
+pub find : (id : ℕ) → List Row → List Row
+find _ [] = []
+find id (first ∷ rest) = elim (eqb (id_of first) id) [ true ↦ [ first ] | false ↦ find id rest ]
+
+abbrev pub openat_id : ℕ
+openat_id = item_id [ codes "openat" ]
+
+abbrev pub fstat_id : ℕ
+fstat_id = item_id [ codes "fstat" ]
+
+abbrev pub newfstatat_id : ℕ
+newfstatat_id = item_id [ codes "newfstatat" ]
+
+-- "report", which is no call of Linux's, has a routine too.
+abbrev pub report_id : ℕ
+report_id = item_id [ codes "report" ]
+
+pub has_call : (id : ℕ) → Bool
+has_call id = elim (eqb id report_id) [
+  | true ↦ true
+  | false ↦ elim (find id rows) [
+      | _ ∷ _ ↦ true
+      | [] ↦ elim (find_old id olds) [ [] ↦ false | _ ∷ _ ↦ true ]
+    ]
+]

@@ -1,0 +1,11 @@
+t00  programs 30  failures 0  as it must be  (no change)  [('deep:ok', 10), ('panic:ok', 10), ('ret:ok', 10)]
+t01  programs 30  failures 30  as it must be  (the region is mapped for reading only)  [('deep:-11', 10), ('panic:-11', 10), ('ret:-11', 10)]
+t02  programs 30  failures 30  as it must be  (X25 is twice the region's size, not its end)  [('deep:-11', 10), ('panic:-11', 10), ('ret:-11', 10)]
+t03  programs 30  failures 10  as it must be  (the overflow routine is the undefined word)  [('deep:-4', 10), ('panic:ok', 10), ('ret:ok', 10)]
+t04  programs 30  failures 10  as it must be  (the limit is 2056, not in the region)  [('deep:-11', 10), ('panic:ok', 10), ('ret:ok', 10)]
+t05  programs 30  failures 10  as it must be  (the panic routine is the breakpoint)  [('deep:ok', 10), ('panic:-5', 10), ('ret:ok', 10)]
+mutants caught: 5 of 5; unchanged failures: 0; machine: aarch64
+status 0
+CPU implementer	: 0x61
+left in VM folder: 0
+left in Mac folder: 0

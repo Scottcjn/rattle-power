@@ -1,0 +1,22 @@
+-- position-independent
+first stack (a local)              00007fffc8f55c40  below 2^47
+argument strings                   00007fffc8f5fe04  below 2^47
+code (main)                        00000001069308d4  below 2^47
+mmap, no hint                      00007fff90880000  below 2^47
+mmap, hint 2^36                    0000001000000000  below 2^47
+mmap, the same hint again          00007fff90500000  below 2^47
+mmap, fixed-no-replace, taken      ffffffffffffffff  failed
+mmap, fixed-no-replace, 2^36+2^30  0000001040000000  below 2^47
+mmap, 64 GiB, hint 2^40            0000010000000000  below 2^47
+-- fixed address
+first stack (a local)              00007ffff92044f0  below 2^47
+argument strings                   00007ffff920fdfe  below 2^47
+code (main)                        0000000010000bfc  below 2^47
+mmap, no hint                      00007fffa2060000  below 2^47
+mmap, hint 2^36                    0000001000000000  below 2^47
+mmap, the same hint again          00007fffa1f60000  below 2^47
+mmap, fixed-no-replace, taken      ffffffffffffffff  failed
+mmap, fixed-no-replace, 2^36+2^30  0000001040000000  below 2^47
+mmap, 64 GiB, hint 2^40            0000010000000000  below 2^47
+Linux 7.3.4+deb13-powerpc64le-64k ppc64le
+65536

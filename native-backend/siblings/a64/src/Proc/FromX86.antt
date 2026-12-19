@@ -1,0 +1,109 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- Upstream's own x86 theorem `command_runs` gives the neutral `Performs` of A64.Proc.Neutral, for an x86
+-- `Backend` made of upstream's definitions. So the neutral statement is a generalisation of upstream's: it
+-- follows from upstream's for x86. (Nothing here is about A64; it is here to check the patch.)
+use A64.Proc.Neutral
+from A64.Proc.Neutral use Backend
+from Prim.Native.Nat use ℕ
+from Rattle.assembler.specs.Follows use core_of
+from Rattle.assembler.specs.Instructions use R14, Rbp, Rsp
+from Rattle.assembler.specs.Lemmas.Running use From, Goal, Runner, World, the_processor, world_of
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Machine use Core
+from RattleFunction.Processor use Cpu, Setting
+from RattleFunction.Simulation use State
+from RattleMini.Code use Code
+from RattleMini.Commands use command_code
+from RattleMini.Words use Command
+from RattleMiniProof.Machine.Commands use command_runs
+from RattleMiniProof.Machine.Meaning use CanRun, Frame, Rights, after
+from RattleMiniProof.Machine.Placed use At, past
+from RattleMiniProof.Machine.Processor use IsAside, IsAt, KeepsSaved, Station
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {linked : Linked} (runner : Runner linked) where
+  -- Upstream's `Station` for the state's world, for this frame and these rights, with its stack at `rsp`.
+  pub record Suits (setting : Setting) (frame : Frame) (rights : Rights)
+      (now : State (the_processor runner)) : Type 0 where
+    pub station : Station runner (world_of runner now)
+    pub frame_is : station.frame ≡ frame
+    pub rights_is : station.rights ≡ rights
+    pub stack_is : station.stack ≡ runner.chip.register now.cpu.registers Rsp
+
+  abbrev pub x86_backend : Backend (the_processor runner)
+  x86_backend = record {
+    Code = Code;
+    code = command_code;
+    Placed = λ image code from. At linked.text code from;
+    past = past;
+    Suits = Suits;
+    IsAt = λ setting frame bytes cpu.
+        IsAt frame (runner.chip.register cpu.registers Rsp) bytes (core_of runner.chip cpu);
+    KeepsSaved =
+        λ before after. KeepsSaved (core_of runner.chip before) (core_of runner.chip after);
+  }
+
+  -- THEOREM. Upstream's `command_runs` implies the neutral `Performs` for the x86 backend, for every command.
+  pub x86_performs : (frame : Frame) (rights : Rights) (command : Command)
+      → Neutral.Performs (the_processor runner) runner.setting x86_backend frame rights command
+  x86_performs frame rights command Target now bytes can suits placed at rest =
+      let chip = runner.chip in
+      let station : Station runner (world_of runner now) = suits.station in
+      let w : World runner = world_of runner now in
+      let s : Core = core_of chip now.cpu in
+      let from : ℕ = chip.program_counter now.cpu.registers in
+      let goal : Goal runner = record {
+        Holds = Target;
+        steps = now.steps;
+        instructions = now.instructions;
+      } in
+      let can' : CanRun station.frame station.rights bytes command =
+        subst (λ f. CanRun f station.rights bytes command) (sym suits.frame_is)
+          (subst (λ r. CanRun frame r bytes command) (sym suits.rights_is) can) in
+      let placed' : At linked.text (command_code station.frame.places command) from =
+        subst (λ f. At linked.text (command_code f.places command) from) (sym suits.frame_is)
+          placed in
+      let at' : IsAt station.frame station.stack bytes s =
+        subst (λ f. IsAt f station.stack bytes s) (sym suits.frame_is)
+          (subst (λ k. IsAt frame k bytes s) (sym suits.stack_is) at) in
+      let code : Code = command_code station.frame.places command in
+      let start : From goal w from s =
+        command_runs goal station command bytes from s can' placed' at' λ t ends. record {
+          reaches = λ registers steps instructions shows counts.
+              let cpu : Cpu chip.Registers = record { registers = registers; bytes = t.bytes } in
+              let same : chip.register registers ≡ t.register = shows.register in
+              let there : IsAt station.frame station.stack (after station.frame command bytes) t =
+                ends.0 in
+              let stack : chip.register registers Rsp ≡ station.stack =
+                ap (λ f. f Rsp) same ∙ there.stack_pointer in
+              let here : IsAt station.frame (chip.register registers Rsp)
+                  (after station.frame command bytes) (core_of chip cpu) =
+                record {
+                  pointer = ap (λ f. f Rbp) same ∙ there.pointer;
+                  thread = ap (λ f. f R14) same ∙ there.thread;
+                  stack_pointer = refl;
+                  image = there.image;
+                  has_bytes = λ address aside.
+                      there.has_bytes address (subst (λ k. IsAside k 0 address) stack aside);
+                } in
+              rest cpu steps instructions
+                (subst
+                  (λ f.
+                    IsAt f (chip.register registers Rsp) (after f command bytes) (core_of chip cpu))
+                  suits.frame_is here)
+                (λ r saved. ap (λ f. f r) same ∙ ends.1 r saved)
+                (shows.is_at ∙ ap (λ f. past (command_code f.places command) from) suits.frame_is)
+                counts.0 counts.1;
+        } in
+      start.reaches now.cpu.registers now.steps now.instructions
+        (record {
+          is_at = refl;
+          register = refl;
+          xmm = refl;
+          wide = refl;
+          flags = runner.follows.has_unknown_flags now.cpu.registers;
+        })
+        (omega, omega)

@@ -1,0 +1,26 @@
+a01  ended    0  expected    0  as expected  SP = 0 mod 16: LDR X0,[SP]
+a02  ended   -7  expected   -7  as expected  SP = 8 mod 16: LDR X0,[SP]
+a03  ended   -7  expected   -7  as expected  SP = 8 mod 16: STR X0,[SP]
+a04  ended   -7  expected   -7  as expected  SP = 15 mod 16: LDR X0,[SP]
+a05  ended   -7  expected   -7  as expected  SP = 14 mod 16: LDR X0,[SP]
+a06  ended   -7  expected   -7  as expected  SP = 12 mod 16: LDR X0,[SP]
+a07  ended    0  expected    0  as expected  SP = 0 mod 16: LDR X0,[SP,#8] (the address is 8 mod 16)
+a08  ended   -7  expected   -7  as expected  SP = 8 mod 16: LDR X0,[SP,#8] (the address is 0 mod 16)
+a09  ended   -7  expected   -7  as expected  SP = 8 mod 16: LDR W0,[SP]
+a10  ended   -7  expected   -7  as expected  SP = 8 mod 16: LDRB W0,[SP]
+a11  ended    0  expected    0  as expected  SP = 8 mod 16: MOV X1,SP ; LDR X0,[X1] (same address, base not SP)
+a12  ended    0  expected    0  as expected  SP = 8 mod 16: ADD X1,SP,#8 ; ADD SP,SP,#8 ; then LDR X0,[SP]
+a13  ended   -7  expected   -7  as expected  SP = 8 (unmapped, not aligned): LDR X0,[SP]
+a14  ended  -11  expected  -11  as expected  SP = 16 (unmapped, aligned): LDR X0,[SP]
+a15  ended    0  expected    0  as expected  SP = 0 mod 16: STR X0,[SP,#-8]! (pre-index; the address is 8 mod 16)
+a16  ended   -7  expected   -7  as expected  the same, then LDR X0,[SP] (SP now 8 mod 16)
+a17  ended   -7  expected   -7  as expected  SP = 8 mod 16: STR X0,[SP,#-8]! (the address is 0 mod 16)
+a18  ended    0  expected    0  as expected  SP = 0 mod 16: LDR X0,[SP],#8 (post-index)
+a19  ended   -7  expected   -7  as expected  the same, then LDR X0,[SP]
+a20  ended   -7  expected   -7  as expected  SP = 8 mod 16: LDR X0,[SP,X1] with X1 = 0
+a21  ended   -7  expected   -7  as expected  SP = 8 mod 16: LDUR X0,[SP]
+probes not as expected: 0; machine: aarch64 7.0.0-44-generic
+status 0
+CPU implementer	: 0x61
+left in VM folder: 0
+left in Mac folder: 0

@@ -1,0 +1,25 @@
+[1] no-op (ori r0,r0,0) leaves all 36 captured registers unchanged
+  248 runs (8 random states x base r1..r31), 0 bad
+[2] hand-checked results (all other registers must be unchanged)
+  ok   add r3,r4,r5                 word 0x7c642a14  (0x1111+0x2222=0x3333)
+  ok   addc r3,r4,r5                word 0x7c642814  (-1+1=0, CA=CA32=1)
+  ok   cmp cr7,1,r4,r5              word 0x7fa42800  (1<2 signed: CR7=LT)
+  ok   mfspr r3,8                   word 0x7c6802a6  (r3=LR)
+  ok   mtspr 9,r3                   word 0x7c6903a6  (CTR=r3)
+  ok   addi r3,0,-5                 word 0x3860fffb  (RA=0 means zero: r3=-5)
+  ok   subf r3,r4,r5                word 0x7c642850  (0-1=-1)
+  ok   addo. r3,r4,r5               word 0x7c642e15  (max+1 overflows: SO OV, CR0=LT|SO)
+[3] fault path with random r1/r2/r13
+  ok   .long 0x00000000   -> SIGILL si_code 1 at the test instruction, state at fault = initial state (base r5)
+  ok   .long 0x00000000   -> SIGILL si_code 1 at the test instruction, state at fault = initial state (base r12)
+  ok   .long 0x00000000   -> SIGILL si_code 1 at the test instruction, state at fault = initial state (base r19)
+  ok   .long 0x00000000   -> SIGILL si_code 1 at the test instruction, state at fault = initial state (base r26)
+  ok   tw 31,r0,r0        -> SIGTRAP si_code 1 at the test instruction, state at fault = initial state (base r5)
+  ok   tw 31,r0,r0        -> SIGTRAP si_code 1 at the test instruction, state at fault = initial state (base r12)
+  ok   tw 31,r0,r0        -> SIGTRAP si_code 1 at the test instruction, state at fault = initial state (base r19)
+  ok   tw 31,r0,r0        -> SIGTRAP si_code 1 at the test instruction, state at fault = initial state (base r26)
+[4] wall-clock limit
+  ok   b .                -> timeout (killed by SIGALRM)
+[5] observation only: XER after writing all ones, then a no-op
+  XER written 0xffffffffffffffff reads back 0x00000000e00fffff
+selftest: PASSED (0 failures)

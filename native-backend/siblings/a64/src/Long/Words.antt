@@ -1,0 +1,68 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- One round of A64.Long.Divide on numbers held as two 64-bit words each, said with carries: what a processor
+-- with add-with-carry and subtract-with-carry computes. Nothing here is about any one processor.
+from A64.Long.Divide use fits, round_a, round_r
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use leb
+from std.Bool use Bool, cond, false, true
+from std.Path use refl, ◌≡◌
+
+by_test : {Goal : Type 0} (test : Bool) → (test ≡ true → Goal) → (test ≡ false → Goal) → Goal
+by_test true holds otherwise = holds refl
+by_test false holds otherwise = otherwise refl
+
+-- The round on words. The remainder (rl, rh) moves up by one with the top bit of the dividend's high word;
+-- the divisor (bl, bh, and a third word 0) is subtracted from the three words (xl, xh, c4) by adding its
+-- complement with carry; the last carry `bit` says whether it fits, and chooses the difference or what was
+-- there; the dividend (al, ah) moves up by one and takes `bit`.
+pub round_words : (al ah rl rh bl bh xl xh c1 c4 d0 d1 k0 k1 bit rl' rh' al' ah' ca : ℕ)
+    → al < 2 ^ 64
+    → ah < 2 ^ 64
+    → rl < 2 ^ 64
+    → rh < 2 ^ 64
+    → bl < 2 ^ 64
+    → bh < 2 ^ 64
+    → round_r (bl + 2 ^ 64 * bh) (rl + 2 ^ 64 * rh) (al + 2 ^ 64 * ah) < 2 ^ 128
+    → xl ≡ (rl + rl + ah / 2 ^ 63) % 2 ^ 64
+    → c1 ≡ (rl + rl + ah / 2 ^ 63) / 2 ^ 64
+    → xh ≡ (rh + rh + c1) % 2 ^ 64
+    → c4 ≡ (rh + rh + c1) / 2 ^ 64
+    → d0 ≡ (xl + (2 ^ 64 - 1 - bl) + 1) % 2 ^ 64
+    → k0 ≡ (xl + (2 ^ 64 - 1 - bl) + 1) / 2 ^ 64
+    → d1 ≡ (xh + (2 ^ 64 - 1 - bh) + k0) % 2 ^ 64
+    → k1 ≡ (xh + (2 ^ 64 - 1 - bh) + k0) / 2 ^ 64
+    → bit ≡ (c4 + (2 ^ 64 - 1) + k1) / 2 ^ 64
+    → (bit ≡ 1 → (rl' ≡ d0) × (rh' ≡ d1))
+    → (bit ≡ 0 → (rl' ≡ xl) × (rh' ≡ xh))
+    → al' ≡ (al + al + bit) % 2 ^ 64
+    → ca ≡ (al + al + bit) / 2 ^ 64
+    → ah' ≡ (ah + ah + ca) % 2 ^ 64
+    → (rl' + 2 ^ 64 * rh' ≡ round_r (bl + 2 ^ 64 * bh) (rl + 2 ^ 64 * rh) (al + 2 ^ 64 * ah))
+      × (al' + 2 ^ 64 * ah' ≡ round_a (bl + 2 ^ 64 * bh) (rl + 2 ^ 64 * rh) (al + 2 ^ 64 * ah))
+unfolding round_r round_a fits
+round_words al ah rl rh bl bh xl xh c1 c4 d0 d1 k0 k1 bit rl' rh' al' ah' ca h1 h2 h3 h4 h5 h6 small e1
+  e2 e3 e4 e5 e6 e7 e8 e9 taken left e10 e11 e12 =
+    let top : (al + 2 ^ 64 * ah) / 2 ^ 127 ≡ ah / 2 ^ 63 = omega (h1, h2) in
+    by_test
+      (leb (bl + 2 ^ 64 * bh) (2 * (rl + 2 ^ 64 * rh) + (al + 2 ^ 64 * ah) / 2 ^ 127))
+      (λ fit.
+        let le : bl + 2 ^ 64 * bh ≤ 2 * (rl + 2 ^ 64 * rh) + (al + 2 ^ 64 * ah) / 2 ^ 127 =
+          grind fit in
+        let less : 2 * (rl + 2 ^ 64 * rh) + (al + 2 ^ 64 * ah) / 2 ^ 127 - (bl + 2 ^ 64 * bh)
+            < 2 ^ 128 =
+          grind (small, fit) in
+        let one : bit ≡ 1 = omega (h1, h2, h3, h4, h5, h6, e1, e2, e3, e4, e5, e6, e7, e8, e9, le, top) in
+        let got : (rl' ≡ d0) × (rh' ≡ d1) = taken one in
+        rw fit (
+          omega
+            (h1, h2, h3, h4, h5, h6, e1, e2, e3, e4, e5, e6, e7, e8, le, less, top, got.0, got.1),
+          omega (h1, h2, e10, e11, e12, one)))
+      λ unfit.
+        let lt : 2 * (rl + 2 ^ 64 * rh) + (al + 2 ^ 64 * ah) / 2 ^ 127 < bl + 2 ^ 64 * bh =
+          grind unfit in
+        let none : bit ≡ 0 = omega (h1, h2, h3, h4, h5, h6, e1, e2, e3, e4, e5, e6, e7, e8, e9, lt, top) in
+        let got : (rl' ≡ xl) × (rh' ≡ xh) = left none in
+        rw unfit (omega (h1, h2, h3, h4, h5, h6, e1, e2, e3, e4, lt, top, got.0, got.1),
+          omega (h1, h2, e10, e11, e12, none))

@@ -1,0 +1,25 @@
+g00  no change: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+f01  the prologue saves X30 and X27 in each other's place: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+f02  the epilogue gives back 16 bytes of the save area only: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+f03  the prologue's ADR is one word off: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+f04  the epilogue reloads X29 from the return address's place: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+m01  subtract compiled as add: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+m02  is_below with the inverse condition: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+m03  forward copy steps its source by two: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+m04  fork's jump is one instruction short: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+m05  store_long writes the high word over the low: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+m06  shift_right compiled as the signed shift: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+m07  compare_bytes takes bit 62 for the sign: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+m08  backward move starts from a wrong source end: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+m09  trailing_zeros without the bit reversal: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+m10  fill_bytes stores the count, not the byte: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+m11  `below` adds the offset: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+m12  spread copies one element too many: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+m13  remainder multiplies by the dividend: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+m14  sign extension compiled as zero extension: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+m15  long division chooses the remainder's high word with the inverse condition: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+m16  long division runs 127 rounds: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+m17  the high half of the long remainder is taken from its low word: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+m18  long division subtracts the divisor's low word from the remainder's high word: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+m19  long division shifts in the top bit of the dividend's low word: 100 programs, 25055 instruction words from AnTT, the command changes memory in 100
+constructor uses: above 133, add 67, address_of 866, and 74, below 200, branch 62, choose 49, compare_bytes 56, copy 51, count_ones 8, divide 18, fill_bytes 39, is_below 31, is_equal 12, is_less 12, leading_zeros 8, load 111, long_quotient 47, long_remainder 53, move_bytes 46, multiply 12, multiply_high 7, number 1128, or 95, remainder 40, shift_left 5, shift_right 21, shift_right_signed 10, sign_extend_from 36, skip 67, spread 41, store 330, store_long 56, subtract 28, then 468, thread_pointer 53, trailing_zeros 32, xor 5, zero_extend 13

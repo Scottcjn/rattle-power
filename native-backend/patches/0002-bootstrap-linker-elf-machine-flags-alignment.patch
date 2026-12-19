@@ -1,0 +1,38 @@
+--- a/rattle/bootstrap/backend/src/Linker/Header.antt
++++ b/rattle/bootstrap/backend/src/Linker/Header.antt
+@@ -18,22 +18,28 @@
+     ++ flat_map (to_le_bytes w64) [ start, start, start ]
+     ++ flat_map (to_le_bytes w64) [ file_size, memory_size, alignment ]
+ 
+-abbrev pub headers : (text variables zeros end entry : ℕ) → List ℕ
+-headers text variables zeros end entry =
++-- `machine` and `flags` are ELF's `e_machine` and `e_flags`, and `align` is what the segments
++-- that are loaded ask for, which has to be a multiple of the largest page that Linux may have.
++abbrev pub headers_for : (machine flags align text variables zeros end entry : ℕ) → List ℕ
++headers_for machine flags align text variables zeros end entry =
+     ([ 0x7f, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 ]
+-      ++ flat_map (to_le_bytes w16) [ 3, 62 ]  -- position-independent, for x86-64
++      ++ flat_map (to_le_bytes w16) [ 3, machine ]  -- position-independent
+       ++ to_le_bytes w32 1
+       ++ flat_map (to_le_bytes w64) [ entry, 64, 1024 ]
+-      ++ to_le_bytes w32 0
++      ++ to_le_bytes w32 flags
+       ++ flat_map (to_le_bytes w16) [ 64, 56, 7 ]
+       ++ flat_map (to_le_bytes w16) [ 64, 4, 3 ])
+     ++ flat_map (λ it. it) [ segment 6 4 64 (456 - 64) (456 - 64) 8,
+-        segment 1 4 0 (text - 0) (text - 0) 4096,
+-        segment 1 5 text (variables - text) (variables - text) 4096,
+-        segment 1 6 variables (zeros - variables) (end - variables) 4096,
++        segment 1 4 0 (text - 0) (text - 0) align,
++        segment 1 5 text (variables - text) (variables - text) align,
++        segment 1 6 variables (zeros - variables) (end - variables) align,
+         segment 2 4 520 (680 - 520) (680 - 520) 8, segment 0x6474e551 6 0 0 0 0,
+         segment 4 4 456 (480 - 456) (480 - 456) 4 ]
+ 
++-- For x86-64, whose Linux has pages of 4096 bytes.
++abbrev pub headers : (text variables zeros end entry : ℕ) → List ℕ
++headers = headers_for 62 0 4096
++
+ abbrev section : (name kind flags address start size link entry_size : ℕ) → List ℕ
+ section name kind flags address start size link entry_size =
+     flat_map (to_le_bytes w32) [ name, kind ]

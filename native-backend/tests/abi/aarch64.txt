@@ -1,0 +1,203 @@
+nr read 63
+nr write 64
+nr openat 56
+nr openat2 437
+nr open none
+nr close 57
+nr lseek 62
+nr pread64 67
+nr pwrite64 68
+nr readv 65
+nr writev 66
+nr exit 93
+nr exit_group 94
+nr getpid 172
+nr gettid 178
+nr getppid 173
+nr getuid 174
+nr geteuid 175
+nr getgid 176
+nr getegid 177
+nr clock_gettime 113
+nr clock_getres 114
+nr nanosleep 101
+nr clock_nanosleep 115
+nr getrandom 278
+nr dup 23
+nr dup3 24
+nr pipe2 59
+nr fsync 82
+nr fdatasync 83
+nr ftruncate 46
+nr getcwd 17
+nr chdir 49
+nr fchdir 50
+nr uname 160
+nr umask 166
+nr sync 81
+nr getdents64 61
+nr mkdirat 34
+nr unlinkat 35
+nr symlinkat 36
+nr readlinkat 78
+nr linkat 37
+nr renameat2 276
+nr fchmod 52
+nr fchmodat 53
+nr prlimit64 261
+nr stat none
+nr lstat none
+nr fstat 80
+nr newfstatat 79
+nr statx 291
+nr fstatfs 44
+nr statfs 43
+nr faccessat 48
+nr faccessat2 439
+nr fcntl 25
+nr ioctl 29
+nr flock 32
+nr utimensat 88
+nr fchownat 54
+nr fallocate 47
+nr mmap 222
+nr munmap 215
+nr mremap 216
+nr madvise 233
+nr mprotect 226
+nr futex 98
+nr sched_yield 124
+nr rt_sigaction 134
+nr rt_sigprocmask 135
+nr rt_sigreturn 139
+nr sysinfo 179
+nr clone 220
+nr clone3 435
+nr set_tid_address 96
+nr tgkill 131
+nr kill 129
+nr timer_create 107
+nr timer_settime 110
+nr setitimer 103
+const O_RDONLY 00
+const O_WRONLY 01
+const O_RDWR 02
+const O_ACCMODE 03
+const O_CREAT 0100
+const O_EXCL 0200
+const O_NOCTTY 0400
+const O_TRUNC 01000
+const O_APPEND 02000
+const O_NONBLOCK 04000
+const O_DSYNC 010000
+const FASYNC 020000
+const O_DIRECT 0200000
+const O_LARGEFILE 0400000
+const O_DIRECTORY 040000
+const O_NOFOLLOW 0100000
+const O_NOATIME 01000000
+const O_CLOEXEC 02000000
+const __O_SYNC 04000000
+const O_SYNC 04010000
+const O_PATH 010000000
+const __O_TMPFILE 020000000
+const O_TMPFILE 020040000
+const AT_FDCWD 037777777634
+const AT_SYMLINK_NOFOLLOW 0400
+const AT_REMOVEDIR 01000
+const AT_SYMLINK_FOLLOW 02000
+const AT_EMPTY_PATH 010000
+const F_DUPFD 00
+const F_GETFD 01
+const F_SETFD 02
+const F_GETFL 03
+const F_SETFL 04
+const F_GETLK 05
+const F_SETLK 06
+const F_SETLKW 07
+const F_OFD_GETLK 044
+const F_OFD_SETLK 045
+const F_OFD_SETLKW 046
+const F_DUPFD_CLOEXEC 02006
+const CLONE_VM 0400
+const CLONE_FS 01000
+const CLONE_FILES 02000
+const CLONE_SIGHAND 04000
+const CLONE_THREAD 0200000
+const CLONE_SYSVSEM 01000000
+const CLONE_SETTLS 02000000
+const CLONE_PARENT_SETTID 04000000
+const CLONE_CHILD_CLEARTID 010000000
+const PROT_READ 01
+const PROT_WRITE 02
+const MAP_PRIVATE 02
+const MAP_ANONYMOUS 040
+const MAP_FIXED 020
+const MAP_STACK 0400000
+const MAP_NORESERVE 040000
+const MAP_GROWSDOWN 0400
+const MREMAP_MAYMOVE 01
+const MADV_DONTNEED 04
+const MADV_HUGEPAGE 016
+const MADV_NOHUGEPAGE 017
+const MADV_FREE 010
+const FUTEX_WAIT 00
+const FUTEX_WAKE 01
+const FUTEX_PRIVATE_FLAG 0200
+const SA_SIGINFO 04
+const SA_RESTART 02000000000
+const SA_ONSTACK 01000000000
+const SA_NODEFER 010000000000
+const SA_RESTORER 0400000000
+const SIGPIPE 015
+const SIGUSR1 012
+const SIGALRM 016
+const SIG_BLOCK 00
+const SIG_SETMASK 02
+const _NSIG 0100
+const RLIMIT_STACK 03
+const TCGETS 052001
+const TIOCGWINSZ 052023
+const FIONREAD 052033
+const FIONBIO 052041
+const TIOCOUTQ 052021
+const SOL_SOCKET 01
+const SO_REUSEADDR 02
+const SO_TYPE 03
+const SO_ERROR 04
+const SO_BROADCAST 06
+const SO_SNDBUF 07
+const SO_RCVBUF 010
+const SO_KEEPALIVE 011
+const SO_LINGER 015
+const SO_REUSEPORT 017
+const SO_PASSCRED 020
+const SO_PEERCRED 021
+const SO_RCVLOWAT 022
+const SO_SNDLOWAT 023
+const SO_RCVTIMEO_OLD 024
+const SO_SNDTIMEO_OLD 025
+const SO_RCVTIMEO 024
+const SO_SNDTIMEO 025
+stat size 128
+stat st_dev 0 8
+stat st_ino 8 8
+stat st_nlink 20 4
+stat st_mode 16 4
+stat st_uid 24 4
+stat st_gid 28 4
+stat st_rdev 32 8
+stat st_size 48 8
+stat st_blksize 56 4
+stat st_blocks 64 8
+stat st_atime 72 8
+stat st_atime_nsec 80 8
+stat st_mtime 88 8
+stat st_mtime_nsec 96 8
+stat st_ctime 104 8
+stat st_ctime_nsec 112 8
+sigaction size 32
+sigaction sa_handler 0 8
+sigaction sa_flags 8 8
+sigaction sa_restorer 16 8
+sigaction sa_mask 24 8

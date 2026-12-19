@@ -1,0 +1,104 @@
+diff -ruN --no-dereference a/rattle/library/std/src/fs/status.rt b/rattle/library/std/src/fs/status.rt
+--- a/rattle/library/std/src/fs/status.rt	2026-12-18 19:46:31.781800362 -0600
++++ b/rattle/library/std/src/fs/status.rt	2026-12-19 02:36:28.523904326 -0600
+@@ -9,8 +9,7 @@
+ use crate::os::unix::fs::MetadataExt;
+ use crate::time::SystemTime;
+ 
+-/// The size of an x86-64 `struct stat`.
+-pub(super) const STATUS_BYTES: usize = 144;
++pub(super) use crate::fs::target::STATUS_BYTES;
+ 
+ /// Bits 12 to 15 of a mode are the kind of file.
+ pub(super) const REGULAR: u32 = 8;
+diff -ruN --no-dereference a/rattle/library/std/src/fs/target.rt b/rattle/library/std/src/fs/target.rt
+--- a/rattle/library/std/src/fs/target.rt	1969-12-31 18:00:00.000000000 -0600
++++ b/rattle/library/std/src/fs/target.rt	2026-12-19 02:36:28.503659970 -0600
+@@ -0,0 +1,26 @@
++//! The numbers of Linux's interface that this module's siblings use and that aren't the same on
++//! every processor, for the processor that this build is for. That is x86-64, the only target so
++//! far. A second target needs its own copy of this file, chosen by the build.
++//!
++//! |                 | x86-64     | 64-bit POWER | AArch64    |
++//! |-----------------|------------|--------------|------------|
++//! | `O_DIRECT`      | `0o40000`  | `0o400000`   | `0o200000` |
++//! | `O_LARGEFILE`   | `0o100000` | `0o200000`   | `0o400000` |
++//! | `O_DIRECTORY`   | `0o200000` | `0o40000`    | `0o40000`  |
++//! | `O_NOFOLLOW`    | `0o400000` | `0o100000`   | `0o100000` |
++//! | `struct stat`   | 144 bytes  | 144 bytes    | 128 bytes  |
++//!
++//! POWER's `struct stat` has x86-64's fields at x86-64's offsets. AArch64's has the mode at 16
++//! and the count of links at 20, each of 4 bytes, the owner at 24, the group at 28, the special
++//! device at 32, and a block size of 4 bytes at 56; the other fields are where x86-64 has them.
++//! So `status::Metadata::of` and its contract's `status_of` read x86-64's offsets, and need a
++//! parameter for the target before a second one can use them.
++
++pub(super) const O_DIRECT: u32 = 0o40000;
++
++pub(super) const O_DIRECTORY: u32 = 0o200000;
++
++pub(super) const O_NOFOLLOW: u32 = 0o400000;
++
++/// The size of this target's `struct stat`.
++pub(super) const STATUS_BYTES: usize = 144;
+diff -ruN --no-dereference a/rattle/library/std/src/fs.rt b/rattle/library/std/src/fs.rt
+--- a/rattle/library/std/src/fs.rt	2026-12-18 19:46:31.780884669 -0600
++++ b/rattle/library/std/src/fs.rt	2026-12-19 02:36:28.523759154 -0600
+@@ -24,6 +24,7 @@
+ mod rename;
+ mod status;
+ mod system;
++mod target;
+ mod times;
+ pub(crate) mod tree;
+ pub(crate) mod working;
+diff -ruN --no-dereference a/rattle/library/third_party/rust/std/src/fs/directory.rt b/rattle/library/third_party/rust/std/src/fs/directory.rt
+--- a/rattle/library/third_party/rust/std/src/fs/directory.rt	2026-12-18 19:46:31.827155318 -0600
++++ b/rattle/library/third_party/rust/std/src/fs/directory.rt	2026-12-19 02:36:28.533606812 -0600
+@@ -18,7 +18,7 @@
+ use crate::sync::Arc;
+ use crate::{intrinsics, mem};
+ 
+-pub(super) const O_DIRECTORY: u32 = 0o200000;
++pub(super) use crate::fs::target::O_DIRECTORY;
+ 
+ const BUFFER_BYTES: u32 = 4096;
+ 
+diff -ruN --no-dereference a/rattle/library/third_party/rust/std/src/fs/options.rt b/rattle/library/third_party/rust/std/src/fs/options.rt
+--- a/rattle/library/third_party/rust/std/src/fs/options.rt	2026-12-18 19:46:31.827475508 -0600
++++ b/rattle/library/third_party/rust/std/src/fs/options.rt	2026-12-19 02:36:28.533150490 -0600
+@@ -5,13 +5,13 @@
+ use crate::fs::file::{self, O_CREAT, O_RDWR, O_TRUNC, O_WRONLY, READING};
+ use crate::fs::path::Terminated;
+ use crate::fs::{AsPath, File};
++use crate::fs::target::O_DIRECT;
+ use crate::io::{self, Error, Message, message};
+ use crate::os::unix::fs::OpenOptionsExt;
+ 
+ const O_EXCL: u32 = 0o200;
+ const O_APPEND: u32 = 0o2000;
+ const O_ASYNC: u32 = 0o20000;
+-const O_DIRECT: u32 = 0o40000;
+ const O_TMPFILE: u32 = 0o20000000;
+ 
+ const O_ACCMODE: u32 = 3;
+diff -ruN --no-dereference a/rattle/library/third_party/rust/std/src/fs/tree.rt b/rattle/library/third_party/rust/std/src/fs/tree.rt
+--- a/rattle/library/third_party/rust/std/src/fs/tree.rt	2026-12-18 19:46:31.827475508 -0600
++++ b/rattle/library/third_party/rust/std/src/fs/tree.rt	2026-12-19 02:36:28.533505172 -0600
+@@ -5,6 +5,7 @@
+ use crate::ffi::OsString;
+ use crate::fmt::Debug;
+ use crate::fs::directory::O_DIRECTORY;
++use crate::fs::target::O_NOFOLLOW;
+ use crate::fs::file::{AT_FDCWD, READING};
+ use crate::fs::remove::AT_REMOVEDIR;
+ use crate::fs::system::{to_string, to_unit};
+@@ -15,8 +16,6 @@
+ use crate::path::RefPath;
+ use crate::vec::Vec;
+ 
+-const O_NOFOLLOW: u32 = 0o400000;
+-
+ const NOT_A_DIRECTORY: i32 = 20;
+ const IS_A_LINK: i32 = 40;
+ 

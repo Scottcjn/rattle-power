@@ -1,0 +1,400 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- What each instruction word that the compiler of Up.Code emits does in the model: first that the word
+-- decodes to the instruction meant, then what executing it gives.
+from A64.Decode use
+    amount_ok, beqb, bit, dec_1a, dec_addsub_imm, dec_addsub_shift, dec_bitfield, dec_branch,
+    dec_compare_branch, dec_load_store, dec_muladd, dec_mulhigh, decode, dispatch, field, offset_of,
+    shift_of
+from A64.Exec use
+    add_sub, beq2, bitfield, exec, exec_word, holds, mul_add, next, one_source, other, plain,
+    plain_word, shifted, step, two_source, width
+from A64.Insn use
+    AddSubImm, AddSubShift, Bitfield, Branch, CompareBranch, CondSel, Insn, LSL, Load, MulAdd,
+    MulHigh, OneSource, Store, TwoSource
+from A64.Small.Machine use differ, signed_less
+from A64.State use
+    State, allowed, bump, load, read_sp, read_zr, set_flags, set_mem, set_pc, set_reg, stored,
+    word_at, write_sp, write_zr
+from A64.Up.Code use
+    enc_addi, enc_b, enc_back, enc_cbz, enc_cmp, enc_cset, enc_load, enc_msub, enc_one, enc_sbfm,
+    enc_store, enc_subi, enc_two, enc_ubfm, enc_umulh, log_size
+from A64.Word use asr, beq, carry3, clz, lsl, lsr, msb, over3, rbit, trunc, udiv, umulh, wadd3, wnot
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Instructions use Bits16, Bits32, Bits64, Bits8, Width
+from Rattle.assembler.specs.Machine use byte_count
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+pub unfolding decoders = (decode, dispatch, field, bit, dec_1a, dec_bitfield, dec_branch,
+    dec_compare_branch, dec_load_store, dec_mulhigh, dec_muladd, dec_addsub_shift, amount_ok,
+    shift_of, beqb, offset_of, dec_addsub_imm, enc_addi, enc_subi, enc_back, enc_b, enc_cbz,
+    enc_cmp, enc_cset, enc_load, enc_msub, enc_one, enc_sbfm, enc_store, enc_two, enc_ubfm,
+    enc_umulh, log_size)
+
+pub unfolding running = (plain_word, plain, exec, width, read_zr, write_zr)
+
+dec_udiv : (rd rn rm : ℕ)
+    → rd ≤ 31
+    → rn ≤ 31
+    → rm ≤ 31
+    → decode (enc_two 2 rd rn rm) ≡ some (TwoSource true 2 rm rn rd)
+unfolding decoders
+dec_udiv rd rn rm h1 h2 h3 = grind
+
+dec_lslv : (rd rn rm : ℕ)
+    → rd ≤ 31
+    → rn ≤ 31
+    → rm ≤ 31
+    → decode (enc_two 8 rd rn rm) ≡ some (TwoSource true 8 rm rn rd)
+unfolding decoders
+dec_lslv rd rn rm h1 h2 h3 = grind
+
+dec_lsrv : (rd rn rm : ℕ)
+    → rd ≤ 31
+    → rn ≤ 31
+    → rm ≤ 31
+    → decode (enc_two 9 rd rn rm) ≡ some (TwoSource true 9 rm rn rd)
+unfolding decoders
+dec_lsrv rd rn rm h1 h2 h3 = grind
+
+dec_asrv : (rd rn rm : ℕ)
+    → rd ≤ 31
+    → rn ≤ 31
+    → rm ≤ 31
+    → decode (enc_two 10 rd rn rm) ≡ some (TwoSource true 10 rm rn rd)
+unfolding decoders
+dec_asrv rd rn rm h1 h2 h3 = grind
+
+dec_rbit :
+    (rd rn : ℕ) → rd ≤ 31 → rn ≤ 31 → decode (enc_one 0 rd rn) ≡ some (OneSource true 0 rn rd)
+unfolding decoders
+dec_rbit rd rn h1 h2 = grind
+
+dec_clz : (rd rn : ℕ) → rd ≤ 31 → rn ≤ 31 → decode (enc_one 4 rd rn) ≡ some (OneSource true 4 rn rd)
+unfolding decoders
+dec_clz rd rn h1 h2 = grind
+
+dec_umulh : (rd rn rm : ℕ)
+    → rd ≤ 31
+    → rn ≤ 31
+    → rm ≤ 31
+    → decode (enc_umulh rd rn rm) ≡ some (MulHigh true rm rn rd)
+unfolding decoders
+dec_umulh rd rn rm h1 h2 h3 = grind
+
+dec_msub : (rd rn rm ra : ℕ)
+    → rd ≤ 31
+    → rn ≤ 31
+    → rm ≤ 31
+    → ra ≤ 31
+    → decode (enc_msub rd rn rm ra) ≡ some (MulAdd true true rm ra rn rd)
+unfolding decoders
+dec_msub rd rn rm ra h1 h2 h3 h4 = grind
+
+dec_ubfm : (rd rn immr imms : ℕ)
+    → rd ≤ 31
+    → rn ≤ 31
+    → immr ≤ 63
+    → imms ≤ 63
+    → decode (enc_ubfm rd rn immr imms) ≡ some (Bitfield true 2 immr imms rn rd)
+unfolding decoders
+dec_ubfm rd rn immr imms h1 h2 h3 h4 = grind
+
+dec_sbfm : (rd rn immr imms : ℕ)
+    → rd ≤ 31
+    → rn ≤ 31
+    → immr ≤ 63
+    → imms ≤ 63
+    → decode (enc_sbfm rd rn immr imms) ≡ some (Bitfield true 0 immr imms rn rd)
+unfolding decoders
+dec_sbfm rd rn immr imms h1 h2 h3 h4 = grind
+
+dec_cmp : (rn rm : ℕ)
+    → rn ≤ 31
+    → rm ≤ 31
+    → decode (enc_cmp rn rm) ≡ some (AddSubShift true true true LSL 0 rm rn 31)
+unfolding decoders
+dec_cmp rn rm h1 h2 = grind
+
+dec_cset : (rd c : ℕ)
+    → rd ≤ 31
+    → c ≤ 15
+    → decode (enc_cset rd c) ≡ some (CondSel true false true 31 c 31 rd)
+unfolding decoders
+dec_cset rd c h1 h2 = grind
+
+dec_cbz : (rt over : ℕ)
+    → rt ≤ 31
+    → over < 2 ^ 18
+    → decode (enc_cbz rt over) ≡ some (CompareBranch true false (over * 4) rt)
+unfolding decoders
+dec_cbz rt over h1 h2 = grind
+
+dec_b : (over : ℕ) → over < 2 ^ 25 → decode (enc_b over) ≡ some (Branch false (over * 4))
+unfolding decoders
+dec_b over h = grind
+
+dec_load : (w : Width) (rt rn : ℕ)
+    → rt ≤ 31
+    → rn ≤ 31
+    → decode (enc_load w rt rn) ≡ some (Load (byte_count w) 0 rn rt)
+unfolding decoders
+dec_load Bits8 rt rn h1 h2 = grind
+dec_load Bits16 rt rn h1 h2 = grind
+dec_load Bits32 rt rn h1 h2 = grind
+dec_load Bits64 rt rn h1 h2 = grind
+
+dec_store : (w : Width) (rt rn index : ℕ)
+    → rt ≤ 31
+    → rn ≤ 31
+    → index < 4096
+    → decode (enc_store w rt rn index) ≡ some (Store (byte_count w) index rn rt)
+unfolding decoders
+dec_store Bits8 rt rn index h1 h2 h3 = grind
+dec_store Bits16 rt rn index h1 h2 h3 = grind
+dec_store Bits32 rt rn index h1 h2 h3 = grind
+dec_store Bits64 rt rn index h1 h2 h3 = grind
+
+-- UDIV, with a divisor that is not zero
+pub step_udiv : (rd rn rm : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → rm ≤ 30
+    → s.regs rn < 2 ^ 64
+    → s.regs rm < 2 ^ 64
+    → 0 < s.regs rm
+    → plain_word (enc_two 2 rd rn rm) s ≡ next (bump (set_reg rd (s.regs rn / s.regs rm) s))
+unfolding running two_source udiv
+step_udiv rd rn rm s h1 h2 h3 b1 b2 p = grind (dec_udiv rd rn rm omega omega omega)
+
+pub step_lslv : (rd rn rm : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → rm ≤ 30
+    → s.regs rn < 2 ^ 64
+    → s.regs rm < 2 ^ 64
+    → plain_word (enc_two 8 rd rn rm) s
+      ≡ next (bump (set_reg rd (s.regs rn * 2 ^ (s.regs rm % 64) % 2 ^ 64) s))
+unfolding running two_source lsl
+step_lslv rd rn rm s h1 h2 h3 b1 b2 = grind (dec_lslv rd rn rm omega omega omega)
+
+pub step_lsrv : (rd rn rm : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → rm ≤ 30
+    → s.regs rn < 2 ^ 64
+    → s.regs rm < 2 ^ 64
+    → plain_word (enc_two 9 rd rn rm) s
+      ≡ next (bump (set_reg rd (s.regs rn / 2 ^ (s.regs rm % 64)) s))
+unfolding running two_source lsr
+step_lsrv rd rn rm s h1 h2 h3 b1 b2 = grind (dec_lsrv rd rn rm omega omega omega)
+
+pub step_asrv : (rd rn rm : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → rm ≤ 30
+    → s.regs rn < 2 ^ 64
+    → s.regs rm < 2 ^ 64
+    → plain_word (enc_two 10 rd rn rm) s
+      ≡ next (bump (set_reg rd (asr 64 (s.regs rn) (s.regs rm % 64)) s))
+unfolding running two_source
+step_asrv rd rn rm s h1 h2 h3 b1 b2 = grind (dec_asrv rd rn rm omega omega omega)
+
+pub step_rbit : (rd rn : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → plain_word (enc_one 0 rd rn) s ≡ next (bump (set_reg rd (rbit 64 (s.regs rn)) s))
+unfolding running one_source
+step_rbit rd rn s h1 h2 = grind (dec_rbit rd rn omega omega)
+
+pub step_clz : (rd rn : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → plain_word (enc_one 4 rd rn) s ≡ next (bump (set_reg rd (clz 64 (s.regs rn)) s))
+unfolding running one_source
+step_clz rd rn s h1 h2 = grind (dec_clz rd rn omega omega)
+
+pub step_umulh : (rd rn rm : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → rm ≤ 30
+    → s.regs rn < 2 ^ 64
+    → s.regs rm < 2 ^ 64
+    → plain_word (enc_umulh rd rn rm) s
+      ≡ next (bump (set_reg rd (s.regs rn * s.regs rm / 2 ^ 64) s))
+unfolding running umulh
+step_umulh rd rn rm s h1 h2 h3 b1 b2 = grind (dec_umulh rd rn rm omega omega omega)
+
+-- MSUB: Xra - Xrn * Xrm
+pub step_msub : (rd rn rm ra : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → rm ≤ 30
+    → ra ≤ 30
+    → plain_word (enc_msub rd rn rm ra) s
+      ≡ next (bump
+          (set_reg rd ((s.regs ra + (2 ^ 64 - s.regs rn * s.regs rm % 2 ^ 64)) % 2 ^ 64) s))
+unfolding running mul_add
+step_msub rd rn rm ra s h1 h2 h3 h4 = grind (dec_msub rd rn rm ra omega omega omega omega)
+
+-- UBFM Xrd, Xrn, #0, #k: the low k + 1 bits
+pub step_low : (rd rn k : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → k ≤ 63
+    → plain_word (enc_ubfm rd rn 0 k) s ≡ next (bump (set_reg rd (s.regs rn % 2 ^ (k + 1)) s))
+unfolding running bitfield
+step_low rd rn k s h1 h2 h3 = grind (dec_ubfm rd rn 0 k omega omega omega omega)
+
+-- UBFM Xrd, Xrn, #1, #63: a shift right by one
+pub step_half : (rd rn : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → s.regs rn < 2 ^ 64
+    → plain_word (enc_ubfm rd rn 1 63) s ≡ next (bump (set_reg rd (s.regs rn / 2) s))
+unfolding running bitfield
+step_half rd rn s h1 h2 b = grind (dec_ubfm rd rn 1 63 omega omega omega omega)
+
+-- SBFM Xrd, Xrn, #0, #k: the low k + 1 bits, sign-extended
+pub step_signed_low : (rd rn k : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → k ≤ 63
+    → plain_word (enc_sbfm rd rn 0 k) s
+      ≡ next (bump (
+          set_reg rd
+            (s.regs rn % 2 ^ (k + 1)
+              + cond (eqb (s.regs rn % 2 ^ (k + 1) / 2 ^ k) 1) (2 ^ 64 - 2 ^ (k + 1)) 0)
+            s))
+unfolding running bitfield
+step_signed_low rd rn k s h1 h2 h3 = grind (dec_sbfm rd rn 0 k omega omega omega omega)
+
+-- CMP: the flags say how the two registers compare
+pub step_cmp : (rn rm : ℕ) (s : State)
+    → rn ≤ 30
+    → rm ≤ 30
+    → s.regs rn < 2 ^ 64
+    → s.regs rm < 2 ^ 64
+    → plain_word (enc_cmp rn rm) s
+      ≡ next (bump (
+          set_flags
+            (ltb 9223372036854775807 ((s.regs rn + (2 ^ 64 - s.regs rm)) % 2 ^ 64))
+            (eqb (s.regs rn) (s.regs rm))
+            (not (ltb (s.regs rn) (s.regs rm)))
+            (differ
+              (ltb 9223372036854775807 ((s.regs rn + (2 ^ 64 - s.regs rm)) % 2 ^ 64))
+              (signed_less (s.regs rn) (s.regs rm)))
+            s))
+unfolding running add_sub shifted msb wadd3 wnot lsl carry3 over3 beq trunc
+step_cmp rn rm s h1 h2 b1 b2 = grind (dec_cmp rn rm omega omega)
+
+-- CSINC Xrd, XZR, XZR, c
+pub step_cset : (rd c : ℕ) (s : State)
+    → rd ≤ 30
+    → c ≤ 15
+    → plain_word (enc_cset rd c) s ≡ next (bump (set_reg rd (cond (holds c s) 0 1) s))
+unfolding running other trunc
+step_cset rd c s h1 h2 = grind (dec_cset rd c omega omega)
+
+pub step_load : (w : Width) (rt rn : ℕ) (s : State)
+    → rt ≤ 30
+    → rn ≤ 30
+    → s.regs rn < 2 ^ 64
+    → allowed s.may_read (s.regs rn) (byte_count w) ≡ true
+    → plain_word (enc_load w rt rn) s
+      ≡ next (bump (set_reg rt (load (byte_count w) (s.regs rn) s.mem) s))
+unfolding running read_sp
+step_load w rt rn s h1 h2 b ok = grind (dec_load w rt rn omega omega)
+
+-- STR, fetched from memory
+pub step_store : (w : Width) (rt rn index : ℕ) (s : State)
+    → rt ≤ 30
+    → rn ≤ 30
+    → index < 4096
+    → word_at s.mem s.pc ≡ enc_store w rt rn index
+    → s.regs rn + index * byte_count w < 2 ^ 64
+    → allowed s.may_write (s.regs rn + index * byte_count w) (byte_count w) ≡ true
+    → step s
+      ≡ next (bump
+          (set_mem (stored (byte_count w) (s.regs rn + index * byte_count w) (s.regs rt) s.mem) s))
+unfolding step exec_word exec read_sp read_zr
+step_store w rt rn index s h1 h2 h3 l b ok = grind (dec_store w rt rn index omega omega h3)
+
+-- CBZ, fetched from memory
+pub step_cbz : (rt over : ℕ) (s : State)
+    → rt ≤ 30
+    → over < 2 ^ 18
+    → word_at s.mem s.pc ≡ enc_cbz rt over
+    → s.regs rt < 2 ^ 64
+    → s.pc + 4 * over < 2 ^ 64
+    → step s ≡ next (cond (eqb (s.regs rt) 0) (set_pc (s.pc + 4 * over) s) (bump s))
+unfolding step exec_word exec read_zr width beq2
+step_cbz rt over s h1 h2 l b p = grind (dec_cbz rt over omega h2)
+
+-- B, fetched from memory
+pub step_b : (over : ℕ) (s : State)
+    → over < 2 ^ 25
+    → word_at s.mem s.pc ≡ enc_b over
+    → s.pc + 4 * over < 2 ^ 64
+    → step s ≡ next (set_pc (s.pc + 4 * over) s)
+unfolding step exec_word exec
+step_b over s h l p = grind (dec_b over h)
+
+dec_addi : (rd rn imm : ℕ)
+    → rd ≤ 31
+    → rn ≤ 31
+    → imm < 4096
+    → decode (enc_addi rd rn imm) ≡ some (AddSubImm true false false false imm rn rd)
+unfolding decoders
+dec_addi rd rn imm h1 h2 h3 = grind
+
+dec_subi : (rd rn imm : ℕ)
+    → rd ≤ 31
+    → rn ≤ 31
+    → imm < 4096
+    → decode (enc_subi rd rn imm) ≡ some (AddSubImm true true false false imm rn rd)
+unfolding decoders
+dec_subi rd rn imm h1 h2 h3 = grind
+
+dec_back : (back : ℕ)
+    → 1 ≤ back
+    → back < 2 ^ 25
+    → decode (enc_back back) ≡ some (Branch false (2 ^ 64 - back * 4))
+unfolding decoders
+dec_back back h1 h2 = grind
+
+-- ADD Xrd, Xrn, #imm
+pub step_addi : (rd rn imm : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → imm < 4096
+    → s.regs rn < 2 ^ 64
+    → plain_word (enc_addi rd rn imm) s ≡ next (bump (set_reg rd ((s.regs rn + imm) % 2 ^ 64) s))
+unfolding running add_sub wadd3 wnot read_sp write_sp
+step_addi rd rn imm s h1 h2 h3 b = grind (dec_addi rd rn imm omega omega h3)
+
+-- SUB Xrd, Xrn, #imm
+pub step_subi : (rd rn imm : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → imm < 4096
+    → s.regs rn < 2 ^ 64
+    → plain_word (enc_subi rd rn imm) s
+      ≡ next (bump (set_reg rd ((s.regs rn + (2 ^ 64 - imm)) % 2 ^ 64) s))
+unfolding running add_sub wadd3 wnot read_sp write_sp
+step_subi rd rn imm s h1 h2 h3 b = grind (dec_subi rd rn imm omega omega h3)
+
+-- B backward, fetched from memory
+pub step_back : (back : ℕ) (s : State)
+    → 1 ≤ back
+    → back < 2 ^ 25
+    → word_at s.mem s.pc ≡ enc_back back
+    → 4 * back ≤ s.pc
+    → s.pc < 2 ^ 64
+    → step s ≡ next (set_pc (s.pc - 4 * back) s)
+unfolding step exec_word exec
+step_back back s h1 h2 l p q = grind (dec_back back h1 h2)

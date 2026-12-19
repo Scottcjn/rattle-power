@@ -1,0 +1,122 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- A host and an activation on a chosen chip. Upstream's `Host` (bootstrap/proof/src/Host.antt) has its chip
+-- as a field, and the chip of an arbitrary host computes to nothing; so a backend for one chip states its
+-- theorems for hosts built here: `host_on chip follows seat`, where a `Seat` is what a `Host` holds apart
+-- from the chip, and `activation_on call`, where a `Call` is what an `Activation`
+-- (bootstrap/proof/src/Invariant.antt) holds apart from the host. The fields are upstream's own fields, with
+-- upstream's names and types. This file names no processor.
+--
+-- (The shape, a host without its chip, is the one the A64 slice arrived at for its own chip; this is the
+-- same thing over any chip, so that neither backend needs its own copy.)
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Follows use Chip, Follows, HasCode, core_of
+from Rattle.assembler.specs.Instructions use R15, Rsp
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Running use the_processor
+from RattleBehavior.Locals use layout_of_local
+from RattleDenotation.Context use Context, concrete
+from RattleDenotation.Denotation use can_start, context_of
+from RattleFunction.Agreement use IsWellFormed
+from RattleFunction.Function use CallSite, IsOwnEntry
+from RattleFunction.Processor use Routine, Setting
+from RattleFunction.Simulation use State
+from RattleLanguage.Layout use Layout
+from RattleLanguage.Syntax use Function, StaticId, local_types
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Value use Callee
+from RattleMini.Frames use Plan
+from RattleMini.Item use Item, Places, local_item, static_item
+from RattleMiniProof.Host use HasTables, Host, IsAt, item_for, runner_of
+from RattleMiniProof.Invariant use Activation, IsPlanFor
+from std.Bool use true
+from std.List use []
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- upstream's `Host` without `chip` and `follows`
+pub record Seat (linked : Linked) : Type 1 where
+  pub places : Places
+  pub setting : Setting
+  pub has_code : HasCode setting.image linked
+  pub is_for_x86 : setting.program.declarations.target ≡ x86_64
+  pub is_not_null : 0 < linked.start
+  pub places_fit : (item : Item) (offset : ℕ)
+      → places item ≡ some offset
+      → offset < 2 ^ 31 × linked.start + offset + 8 < 2 ^ 47
+  pub has_no_instances : (callee : Callee) → setting.image.instance callee ≡ []
+  pub entry : (routine : Routine) (item : Item) (address : ℕ)
+      → item_for routine ≡ some item
+      → IsAt linked.start places item address
+      → setting.image.entry routine ≡ some address
+  pub static_address : (id : StaticId) (address : ℕ)
+      → IsAt linked.start places (static_item id) address
+      → setting.image.static_address id ≡ address
+  pub local_offset : (id : StaticId) (address : ℕ) (it : Layout)
+      → IsAt linked.start places (local_item id) address
+      → layout_of_local setting.program.declarations id ≡ some it
+      → setting.image.thread_local_offset id it.size it.align ≡ some address
+  pub has_tables : HasTables setting.program.declarations setting.image linked.start places
+
+mod _ (chip : Chip) (follows : Follows chip) {linked : Linked} where
+  -- the host on this chip
+  abbrev pub host_on : Seat linked → Host linked
+  host_on seat = record {
+    chip = chip;
+    follows = follows;
+    places = seat.places;
+    setting = seat.setting;
+    has_code = seat.has_code;
+    is_for_x86 = seat.is_for_x86;
+    is_not_null = seat.is_not_null;
+    places_fit = seat.places_fit;
+    has_no_instances = seat.has_no_instances;
+    entry = seat.entry;
+    static_address = seat.static_address;
+    local_offset = seat.local_offset;
+    has_tables = seat.has_tables;
+  }
+
+  -- upstream's `Activation` without `host`, in the host on this chip
+  pub record Call (seat : Seat linked) : Type 1 where
+    pub f : Function
+    pub context : Context
+    pub plan : Plan
+    pub site : CallSite
+    pub start : State (the_processor (runner_of (host_on seat)))
+    pub is_entry : IsOwnEntry (the_processor (runner_of (host_on seat))) seat.setting site start
+    pub is_valid : IsWellFormed seat.setting start.memory start.cpu.bytes
+    pub by_words : site.way ≡ 1
+    pub has_function : seat.setting.program.functions site.callee.id ≡ some f
+    pub has_context :
+        context_of seat.setting.program.declarations f site.callee.generic_args ≡ some context
+    pub same_declarations : context.declarations ≡ seat.setting.program.declarations
+    pub has_started : can_start context f ≡ true
+    pub has_result : concrete context f.result ≡ some site.result_type
+    pub is_planned : IsPlanFor context (local_types f) plan
+    pub has_room :
+        (core_of chip start.cpu).register R15 + plan.size + 8
+        ≤ (core_of chip start.cpu).register Rsp
+
+  -- the activation in the host on this chip
+  abbrev pub activation_on : {seat : Seat linked} → Call seat → Activation linked
+  activation_on {seat} call = record {
+    host = host_on seat;
+    f = call.f;
+    context = call.context;
+    plan = call.plan;
+    site = call.site;
+    start = call.start;
+    is_entry = call.is_entry;
+    is_valid = call.is_valid;
+    by_words = call.by_words;
+    has_function = call.has_function;
+    has_context = call.has_context;
+    same_declarations = call.same_declarations;
+    has_started = call.has_started;
+    has_result = call.has_result;
+    is_planned = call.is_planned;
+    has_room = call.has_room;
+  }

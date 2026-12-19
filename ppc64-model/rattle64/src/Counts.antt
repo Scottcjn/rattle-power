@@ -1,0 +1,97 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- The model's counts, sign extensions and signed shift are Rattle's.
+
+from PPC64.Bits use is_neg, leading_zeros, ones, sext, shift_right_signed, trailing_zeros
+from Prim.Native.Nat use bit_and, log2, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Loaded use sign_extend
+from Rattle.assembler.specs.Machine use signed_shr
+from RattleLemmas.Bits use count_leading_zeros, count_low_ones, count_trailing_zeros
+from RattleLemmas.Proofs.Bits.Counting use
+    count_leading_zeros-zero, count_leading_zeros_highest, count_trailing_zeros-le,
+    count_trailing_zeros-zero, count_trailing_zeros_even, count_trailing_zeros_odd
+from RattleLemmas.Proofs.Numbers use odd_or_even
+from RattleLists.Cases use below_or_beyond
+from native.Bits use
+    bit_and-bit_not-add, bit_and_self, bit_and_step, bit_not, bit_not_of_lt, log2_self-le, lt-log2_self,
+    two-pow-le-two-pow, two-pow-pos
+from native.Nat use div-add-mod', div-eq_of_lt-le, mod-lt, pow-add, pow-suc
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub same_ones : (width a : ℕ) → ones width a ≡ count_low_ones width a
+unfolding ones count_low_ones
+same_ones zero a = refl
+same_ones (suc width) a = ap (λ rest. a % 2 + rest) (same_ones width (a / 2))
+
+pub same_sign : (a : ℕ)
+    → (sext 8 a ≡ sign_extend 8 a) × (sext 16 a ≡ sign_extend 16 a) × (sext 32 a ≡ sign_extend 32 a)
+unfolding sext sign_extend
+same_sign a = (refl, refl, refl)
+
+pub sign_whole : (a : ℕ) → a < 2 ^ 64 → sign_extend 64 a ≡ a
+unfolding sign_extend
+sign_whole a small = grind small
+
+-- the place of the highest digit is the logarithm
+log2_is : (n k : ℕ) → 2 ^ k ≤ n → n < 2 ^ suc k → log2 n ≡ k
+log2_is n k low high = elim (below_or_beyond (log2 n) k) [
+  | inl less ↦
+      absurd (omega (two-pow-le-two-pow (suc (log2 n)) k less, lt-log2_self n, low))
+  | inr more ↦ elim (below_or_beyond k (log2 n)) [
+      | inl less ↦
+          absurd (omega (two-pow-le-two-pow (suc k) (log2 n) less, log2_self-le n (omega (low, two-pow-pos k)), high))
+      | inr most ↦ omega (more, most)
+    ]
+]
+
+pub same_leading : (a : ℕ) → a < 2 ^ 64 → leading_zeros a ≡ count_leading_zeros 64 a
+unfolding leading_zeros
+same_leading zero small = sym (count_leading_zeros-zero 64)
+same_leading (suc a) small =
+    let (place, total, above, below) = count_leading_zeros_highest 64 (suc a) omega small in
+    grind (total, log2_is (suc a) place above below)
+
+-- a number and its negative share the lowest set digit only
+lowest : (width n : ℕ) → 0 < n → n < 2 ^ width
+    → bit_and n (2 ^ width - n) ≡ 2 ^ count_trailing_zeros width n
+lowest zero n positive fits = absurd omega
+lowest (suc width) n positive fits = elim (odd_or_even n) [
+  | inl odd ↦
+      let half : (2 ^ suc width - n) / 2 ≡ bit_not width (n / 2) =
+            omega (pow-suc 2 width, bit_not_of_lt width (n / 2) (omega (pow-suc 2 width)), odd) in
+      let none : bit_and (n / 2) (bit_not width (n / 2)) ≡ 0 =
+            omega (rw (bit_and_self (n / 2)) at (bit_and-bit_not-add width (n / 2) (n / 2))) in
+      rw (count_trailing_zeros_odd width n odd)
+        (omega (bit_and_step n (2 ^ suc width - n), ap (λ x. bit_and (n / 2) x) half, none, odd,
+                pow-suc 2 width))
+  | inr even ↦
+      let half : (2 ^ suc width - n) / 2 ≡ 2 ^ width - n / 2 = omega (pow-suc 2 width, even) in
+      rw (count_trailing_zeros_even width n even)
+        (omega (bit_and_step n (2 ^ suc width - n), ap (λ x. bit_and (n / 2) x) half, even,
+                lowest width (n / 2) omega (omega (pow-suc 2 width)),
+                pow-suc 2 (count_trailing_zeros width (n / 2)), pow-suc 2 width))
+]
+
+pub same_trailing : (a : ℕ) → a < 2 ^ 64 → trailing_zeros a ≡ count_trailing_zeros 64 a
+unfolding trailing_zeros
+same_trailing zero small = sym (count_trailing_zeros-zero 64)
+same_trailing (suc a) small =
+    let c = count_trailing_zeros 64 (suc a) in
+    grind (ap log2 (lowest 64 (suc a) omega small) ∙ log2_is (2 ^ c) c omega (omega (pow-suc 2 c, two-pow-pos c)))
+
+pub same_signed : (a n : ℕ) → a < 2 ^ 64 → n < 64 → shift_right_signed a n ≡ signed_shr a n
+unfolding shift_right_signed signed_shr is_neg
+same_signed a n small few =
+    let m = 2 ^ n in
+    let k = 2 ^ (64 - n) in
+    let sum : 64 - n + n ≡ 64 = omega in
+    let whole : k * m ≡ 2 ^ 64 = sym (pow-add 2 (64 - n) n) ∙ ap (λ e. 2 ^ e) sum in
+    let q = a / m in
+    let parts : q * m + a % m ≡ a = div-add-mod' a m in
+    let rest : a % m < m = mod-lt a (two-pow-pos n) in
+    let inverse : (2 ^ 64 - 1 - a) / m ≡ k - 1 - q =
+          div-eq_of_lt-le m (grind (whole, parts, rest, small)) (grind (whole, parts, rest, small)) in
+    grind (inverse, few, small)

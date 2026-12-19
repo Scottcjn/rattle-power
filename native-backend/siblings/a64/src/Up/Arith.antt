@@ -1,0 +1,156 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The model's arithmetic against upstream's: each result an instruction gives is the value upstream's meaning
+-- names (count_leading_zeros, count_trailing_zeros, signed_shr, sign_extend, remainder, the tests), and the
+-- model's `load`, `stored` and `allowed` are upstream's `load`, `stored` and `AllIn`.
+use A64.State
+from A64.State use allowed
+from A64.Word use asr, bitlen, clz, msb, rbit
+from Prim.Native.Nat use
+    bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Instructions use Bits16, Bits32, Bits64, Bits8, Width
+from Rattle.assembler.specs.Loaded use sign_extend
+use Rattle.assembler.specs.Machine
+from Rattle.assembler.specs.Machine use bit_count, byte_count, signed_shr
+from RattleLemmas.Bits use count_leading_zeros, count_trailing_zeros
+from RattleLemmas.Proofs.Bits.Counting use count_trailing_zeros_even, count_trailing_zeros_odd
+from RattleLemmas.Proofs.Numbers use odd_or_even
+from RattleMiniProof.Machine.Meaning use AllIn
+from native.Bits use bit_and-le_left, bit_or-lt-two-pow, bit_xor-lt-two-pow
+from native.Bool use eqb, ltb
+from native.Nat use div-add-mod, div-div-eq-div-mul, div-le_self, mod-lt, pow-suc
+from std.Bool use Bool, cond, true
+from std.Logic use inl, inr
+from std.Path use fun_ext, refl, sym, ◌∙◌, ◌≡◌
+
+pub bitlen_le : (w n : ℕ) → bitlen w n ≤ w
+unfolding bitlen
+bitlen_le zero n = omega
+bitlen_le (suc w) n = grind (bitlen_le w (n / 2))
+
+pub clz_is : (w n : ℕ) → w - bitlen w n ≡ count_leading_zeros w n
+unfolding bitlen count_leading_zeros
+clz_is zero n = refl
+clz_is (suc w) zero = omega
+clz_is (suc w) (suc n) = grind (clz_is w (suc n / 2), bitlen_le w (suc n / 2))
+
+pub leading_is : (a : ℕ) → a < 2 ^ 64 → clz 64 a ≡ count_leading_zeros 64 a
+unfolding clz
+leading_is a h = grind (clz_is 64 a)
+
+bitlen_fuel : (n y : ℕ) → y < 2 ^ n → bitlen (suc n) y ≡ bitlen n y
+unfolding bitlen
+bitlen_fuel zero y h = grind
+bitlen_fuel (suc n) y h = grind (bitlen_fuel n (y / 2) (omega (h, pow-suc 2 n)))
+
+bitlen_big : (n y : ℕ) → 2 ^ n ≤ y → bitlen (suc n) y ≡ suc n
+unfolding bitlen
+bitlen_big zero y h = grind
+bitlen_big (suc n) y h = grind (bitlen_big n (y / 2) (omega (h, pow-suc 2 n)), pow-suc 2 n)
+
+pub rbit_lt : (n x : ℕ) → rbit n x < 2 ^ n
+unfolding rbit
+rbit_lt zero x = omega
+rbit_lt (suc n) x = elim (odd_or_even x) [
+  | inl odd ↦ rw odd (omega (rbit_lt n (x / 2), pow-suc 2 n))
+  | inr even ↦ rw even (omega (rbit_lt n (x / 2), pow-suc 2 n))
+]
+
+ctz_is : (n x : ℕ) → n - bitlen n (rbit n x) ≡ count_trailing_zeros n x
+ctz_is zero x = unfold bitlen in unfold count_trailing_zeros in refl
+ctz_is (suc n) x = elim (odd_or_even x) [
+  | inl odd ↦
+      let big : 2 ^ n ≤ rbit (suc n) x = unfold rbit in rw odd omega in
+      omega (bitlen_big n (rbit (suc n) x) big, count_trailing_zeros_odd n x odd)
+  | inr even ↦
+      let same : rbit (suc n) x ≡ rbit n (x / 2) = unfold rbit in rw even omega in
+      omega (ap_bitlen n (rbit (suc n) x) (rbit n (x / 2)) same,
+        bitlen_fuel n (rbit n (x / 2)) (rbit_lt n (x / 2)), bitlen_le n (rbit n (x / 2)),
+        ctz_is n (x / 2), count_trailing_zeros_even n x even)
+]
+  where
+    ap_bitlen : (n a b : ℕ) → a ≡ b → bitlen (suc n) a ≡ bitlen (suc n) b
+    ap_bitlen n a b e = rw e refl
+
+-- RBIT then CLZ counts the trailing zeros
+pub trailing_is : (a : ℕ) → a < 2 ^ 64 → clz 64 (rbit 64 a) ≡ count_trailing_zeros 64 a
+unfolding clz
+trailing_is a h = grind (ctz_is 64 a, rbit_lt 64 a)
+
+sar_sum : (a n : ℕ) → a < 2 ^ 64 → n ≤ 64 → a / 2 ^ n + (2 ^ 64 - 1 - a) / 2 ^ n + 1 ≡ 2 ^ (64 - n)
+sar_sum a zero h le = omega
+sar_sum a (suc n) h le =
+    let m : 64 - n ≡ suc (64 - suc n) = omega in
+    let p : 2 ^ (64 - n) ≡ 2 ^ (64 - suc n) * 2 = rw m (pow-suc 2 (64 - suc n)) in
+    let d1 : a / 2 ^ suc n ≡ a / 2 ^ n / 2 =
+      rw (pow-suc 2 n) (sym (div-div-eq-div-mul a (2 ^ n) 2)) in
+    let d2 : (2 ^ 64 - 1 - a) / 2 ^ suc n ≡ (2 ^ 64 - 1 - a) / 2 ^ n / 2 =
+      rw (pow-suc 2 n) (sym (div-div-eq-div-mul (2 ^ 64 - 1 - a) (2 ^ n) 2)) in
+    omega (sar_sum a n h omega, p, d1, d2)
+
+-- ASRV is upstream's signed shift
+pub sar_is : (a n : ℕ) → a < 2 ^ 64 → n < 64 → asr 64 a n ≡ signed_shr a n
+unfolding asr msb signed_shr
+sar_is a n h lt =
+    grind (sar_sum a n h omega, div-le_self (2 ^ 64 - 1 - a) (2 ^ n), div-le_self a (2 ^ n))
+
+pub sar_lt : (a n : ℕ) → a < 2 ^ 64 → n < 64 → asr 64 a n < 2 ^ 64
+sar_lt a n h lt =
+    rw (sar_is a n h lt)
+      unfold signed_shr in grind (h, div-le_self (2 ^ 64 - 1 - a) (2 ^ n), div-le_self a (2 ^ n))
+
+-- SBFM #0, #(bits - 1) is upstream's sign extension
+pub sign_is : (w : Width) (a : ℕ)
+    → a % 2 ^ (bit_count w - 1 + 1)
+        + cond
+            (eqb (a % 2 ^ (bit_count w - 1 + 1) / 2 ^ (bit_count w - 1)) 1)
+            (2 ^ 64 - 2 ^ (bit_count w - 1 + 1))
+            0
+      ≡ sign_extend (bit_count w) a
+unfolding sign_extend
+sign_is Bits8 a = grind
+sign_is Bits16 a = grind
+sign_is Bits32 a = grind
+sign_is Bits64 a = grind
+
+-- UDIV then MSUB gives the remainder
+pub rem_is : (a b : ℕ)
+    → a < 2 ^ 64
+    → b < 2 ^ 64
+    → 0 < b
+    → (a + (2 ^ 64 - a / b * b % 2 ^ 64)) % 2 ^ 64 ≡ a % b
+rem_is a b h1 h2 p =
+    let e : b * (a / b) + a % b ≡ a = div-add-mod a b in
+    let c : a / b * b ≡ b * (a / b) = grind in omega (e, c)
+
+pub and_is : (a b : ℕ) → a < 2 ^ 64 → bit_and a b % 2 ^ 64 ≡ bit_and a b
+and_is a b h = omega (bit_and-le_left a b)
+
+pub or_is : (a b : ℕ) → a < 2 ^ 64 → b < 2 ^ 64 → bit_or a b % 2 ^ 64 ≡ bit_or a b
+or_is a b h1 h2 = omega (bit_or-lt-two-pow 64 a b h1 h2)
+
+pub xor_is : (a b : ℕ) → a < 2 ^ 64 → b < 2 ^ 64 → bit_xor a b % 2 ^ 64 ≡ bit_xor a b
+xor_is a b h1 h2 = omega (bit_xor-lt-two-pow 64 a b h1 h2)
+
+pub allowed_of : (test : ℕ → Bool) (a n : ℕ) → AllIn test a n → allowed test a n ≡ true
+unfolding allowed
+allowed_of test a zero all = refl
+allowed_of test a (suc n) all =
+    let first : test a ≡ true = all a omega omega in
+    let rest : allowed test (a + 1) n ≡ true =
+      allowed_of test (a + 1) n λ x lo hi. all x omega omega in
+    rw (first, rest) refl
+
+pub load_is : (n a : ℕ) (m : ℕ → ℕ) → State.load n a m ≡ Machine.load n a m
+unfolding State.load Machine.load
+load_is zero a m = refl
+load_is (suc n) a m = rw (load_is n (a + 1) m) refl
+
+stored_at : (n a v : ℕ) (m : ℕ → ℕ) (x : ℕ) → State.stored n a v m x ≡ Machine.stored n a v m x
+unfolding State.stored Machine.stored
+stored_at zero a v m x = refl
+stored_at (suc n) a v m x = rw (stored_at n (a + 1) (v / 256) m x) refl
+
+pub stored_is : (n a v : ℕ) (m : ℕ → ℕ) → State.stored n a v m ≡ Machine.stored n a v m
+stored_is n a v m = fun_ext (stored_at n a v m)

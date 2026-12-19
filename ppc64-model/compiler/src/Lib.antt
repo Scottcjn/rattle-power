@@ -1,0 +1,10 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- A compiler from expressions over 64-bit numbers to instruction words of 64-bit POWER.
+-- Reading order: Expr, Encode, Compile. The proof is in ../proof.
+
+pub mod Expr
+pub mod Encode
+pub mod Compile
+pub mod Valid

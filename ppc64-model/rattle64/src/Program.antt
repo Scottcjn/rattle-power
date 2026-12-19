@@ -1,0 +1,273 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- A command's code as a linked program: the run from its start reaches its end and is never
+-- stuck on the way; and with the instructions that end the process after it, the run
+-- reaches the system call that asks the kernel for that.
+
+from PPC64.Core use Core, Profile, Rights
+from PPC64.Exec use access_of, destination
+from PPC64.Insn use Insn, Sc
+from PPC64.Machine use allowed, call_level, done, perform, step, step_insn, steps, system_call, wraps
+from PPC64Compiler.Compile use load_constant
+from PPC64Proof.Code use constant_ran
+from PPC64Proof.Follows use fetches
+from PPC64Proof.Loaded use HasCode, Lies, Linked
+from PPC64Proof.Runs use len
+from PPC64Proof.Safe use goes_on, goes_on_before, is_fault, is_stuck, never_faults, never_stuck
+from PPC64Rattle.Blocks use Small, after_small
+from PPC64Rattle.CommandRuns use Performed, command_runs
+from PPC64Rattle.Protect use Protected
+from PPC64Rattle.Linux use Kernel, ending, exit_group, exit_group_ends
+from PPC64Rattle.R64 use Plain, PlainCommand, command_code, height, registers, word_code
+from PPC64Rattle.WordRuns use Bounded, IsAt, seen, word_runs
+from PPC64Words.Pieces use Went, lies_head, went_ran
+from PPC64Words.Reaches use Reaches, lies_at, lies_left, lies_right, reaches_then
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleMini.Item use Places
+from RattleMini.Words use Command, Word
+from RattleMiniProof.Machine.Meaning use CanCompute, CanRun, Frame, after, value
+from RattleMiniProof.Machine.Scene use Fits
+from RattleMiniProof.Machine.Words use value_is_word
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The text of the linked program is the code of c, from its start to its end.
+pub record Holds (l : Linked) (places : Places) (c : Command) : Type 0 where
+  pub lies : Lies l.text l.start (command_code places c)
+  pub ends : l.end ≡ l.start + 4 * len (command_code places c)
+
+-- From s, `count` steps end in `last`, at the end of the program, with memory as Rattle
+-- says the command leaves it. At every step up to there the processor went on: it was not
+-- stuck, met no fault and made no system call.
+pub record Finishes (p : Profile) (rights : Rights) (l : Linked) (frame : Frame) (c : Command) (s : Core) : Type 0 where
+  pub last : Core
+  pub count : ℕ
+  pub runs : steps p rights count s ≡ done last
+  pub went_on : (k : ℕ) → k ≤ count → goes_on (steps p rights k s) ≡ true
+  pub never_stuck : (k : ℕ) → k ≤ count → is_stuck (steps p rights k s) ≡ false
+  pub never_faults : (k : ℕ) → k ≤ count → is_fault (steps p rights k s) ≡ false
+  pub at_end : last.cia ≡ l.end
+  pub bytes : last.bytes ≡ after frame c s.bytes
+  pub has : HasCode l.text rights last.bytes
+
+pub program_finishes :
+    (p : Profile) (rights : Rights) (l : Linked) (frame : Frame) (c : Command)
+    → Fits frame
+    → Bounded rights
+    → Protected l.text rights
+    → PlainCommand c
+    → Holds l frame.places c
+    → registers c ≤ 10
+    → len (command_code frame.places c) < 2 ^ 22
+    → (s : Core)
+    → s.cia ≡ l.start
+    → HasCode l.text rights s.bytes
+    → IsAt frame s
+    → CanRun frame (seen rights) s.bytes c
+    → Small s.bytes
+    → Finishes p rights l frame c s
+program_finishes p rights l frame c fits bounded protected plain holds room short s at has is_at can small =
+    let done_it : Performed p rights l.text frame c s =
+          command_runs p rights l.text frame fits bounded protected c plain room short s
+            (lies_at l.text (command_code frame.places c) l.start s.cia at holds.lies) has is_at can small in
+    record {
+      last = done_it.last;
+      count = done_it.reaches.count;
+      runs = done_it.reaches.runs;
+      went_on = λ k le. goes_on_before p rights k done_it.reaches.count s done_it.last done_it.reaches.runs le;
+      never_stuck = λ k le. never_stuck p rights k done_it.reaches.count s done_it.last done_it.reaches.runs le;
+      never_faults = λ k le. never_faults p rights k done_it.reaches.count s done_it.last done_it.reaches.runs le;
+      at_end = done_it.cia ∙ omega (at, holds.ends);
+      bytes = done_it.bytes;
+      has = done_it.has;
+    }
+
+-- the command, and then `exit_group` with this status
+unfoldable pub exit_code : Places → Command → ℕ → List Insn
+exit_code places c status =
+    command_code places c ++ (load_constant 0 exit_group ++ (load_constant 3 status ++ (Sc 0 ∷ [])))
+
+-- From s, `count` steps end in `before`, where the system call instruction lies; none of
+-- them was stuck, met a fault or made a system call. The step from there is the system
+-- call, in a state that asks for `exit_group` with the status, and memory is then as Rattle
+-- says the command leaves it. A kernel that keeps the convention ends the process with the
+-- low eight digits of the status.
+pub record Exits (p : Profile) (rights : Rights) (frame : Frame) (c : Command) (status : ℕ) (s : Core) : Type 0 where
+  pub before : Core
+  pub last : Core
+  pub count : ℕ
+  pub runs : steps p rights count s ≡ done before
+  pub went_on : (k : ℕ) → k ≤ count → goes_on (steps p rights k s) ≡ true
+  pub call : step p rights before ≡ system_call 0 last
+  pub number : last.gpr 0 ≡ exit_group
+  pub first : last.gpr 3 ≡ status % 2 ^ 64
+  pub bytes : last.bytes ≡ after frame c s.bytes
+  pub over : (kernel : Kernel) → ending kernel (step p rights before) ≡ some (status % 256)
+
+step_call : (p : Profile) (rights : Rights) (s : Core)
+    → step_insn p rights (Sc 0) s ≡ system_call 0 (record s { cia = destination (Sc 0) s })
+unfolding step_insn perform call_level wraps allowed access_of
+step_call p rights s = refl
+
+pub program_exits :
+    (p : Profile) (rights : Rights) (l : Linked) (frame : Frame) (c : Command) (status : ℕ)
+    → Fits frame
+    → Bounded rights
+    → Protected l.text rights
+    → PlainCommand c
+    → Lies l.text l.start (exit_code frame.places c status)
+    → registers c ≤ 10
+    → len (command_code frame.places c) < 2 ^ 22
+    → (s : Core)
+    → s.cia ≡ l.start
+    → HasCode l.text rights s.bytes
+    → IsAt frame s
+    → CanRun frame (seen rights) s.bytes c
+    → Small s.bytes
+    → Exits p rights frame c status s
+unfolding exit_code
+program_exits p rights l frame c status fits bounded protected plain lies room short s at has is_at can small =
+    let cs = command_code frame.places c in
+    let k0 = load_constant 0 exit_group in
+    let k3 = load_constant 3 status in
+    let i : Insn = Sc 0 in
+    let all : Lies l.text s.cia (cs ++ (k0 ++ (k3 ++ (i ∷ [])))) =
+          lies_at l.text (cs ++ (k0 ++ (k3 ++ (i ∷ [])))) l.start s.cia at lies in
+    let d : Performed p rights l.text frame c s =
+          command_runs p rights l.text frame fits bounded protected c plain room short s
+            (lies_left l.text cs (k0 ++ (k3 ++ (i ∷ []))) s.cia all) has is_at can small in
+    let rest : Lies l.text d.last.cia (k0 ++ (k3 ++ (i ∷ []))) =
+          lies_at l.text (k0 ++ (k3 ++ (i ∷ []))) (s.cia + 4 * len cs) d.last.cia d.cia
+            (lies_right l.text cs (k0 ++ (k3 ++ (i ∷ []))) s.cia all) in
+    let a : Went p rights k0 0 1 (exit_group % 2 ^ 64) d.last =
+          went_ran p rights l.text k0 0 1 (exit_group % 2 ^ 64) 5 d.last
+            (constant_ran p rights exit_group 0 d.last) (lies_left l.text k0 (k3 ++ (i ∷ [])) d.last.cia rest)
+            d.has in
+    let more : Lies l.text a.last.cia (k3 ++ (i ∷ [])) =
+          lies_at l.text (k3 ++ (i ∷ [])) (d.last.cia + 4 * len k0) a.last.cia a.cia
+            (lies_right l.text k0 (k3 ++ (i ∷ [])) d.last.cia rest) in
+    let has_a : HasCode l.text rights a.last.bytes = rw a.bytes d.has in
+    let b : Went p rights k3 3 1 (status % 2 ^ 64) a.last =
+          went_ran p rights l.text k3 3 1 (status % 2 ^ 64) 5 a.last (constant_ran p rights status 3 a.last)
+            (lies_left l.text k3 (i ∷ []) a.last.cia more) has_a in
+    let m = b.last in
+    let here : Lies l.text m.cia (i ∷ []) =
+          lies_at l.text (i ∷ []) (a.last.cia + 4 * len k3) m.cia b.cia
+            (lies_right l.text k3 (i ∷ []) a.last.cia more) in
+    let has_m : HasCode l.text rights m.bytes = rw b.bytes has_a in
+    let t : Core = record m { cia = destination i m } in
+    let reached : Reaches p rights s m =
+          reaches_then p rights s d.last m d.reaches
+            (reaches_then p rights d.last a.last m a.reaches b.reaches) in
+    let call : step p rights m ≡ system_call 0 t =
+          fetches p rights l.text i m.cia (m.cia + 4) m has_m (lies_head l.text i [] m.cia here) refl
+            ∙ step_call p rights m in
+    let number : t.gpr 0 ≡ exit_group = b.below 0 omega ∙ a.value in
+    let first : t.gpr 3 ≡ status % 2 ^ 64 = b.value in
+    record {
+      before = m;
+      last = t;
+      count = reached.count;
+      runs = reached.runs;
+      went_on = λ k le. goes_on_before p rights k reached.count s m reached.runs le;
+      call = call;
+      number = number;
+      first = first;
+      bytes = b.bytes ∙ a.bytes ∙ d.bytes;
+      over = λ kernel.
+        rw call (exit_group_ends kernel t (status % 2 ^ 64) number first ∙ ap some omega);
+    }
+
+-- ---- a status that the program computes
+
+-- the command, then a word into register 3, and then `exit_group` with that register
+unfoldable pub status_code : Places → Command → Word → List Insn
+status_code places c w =
+    command_code places c ++ (word_code places w 3 ++ (load_constant 0 exit_group ++ (Sc 0 ∷ [])))
+
+-- As `program_exits`, with the status the value that Rattle gives the word in the memory
+-- that the command leaves.
+pub program_exits_with :
+    (p : Profile) (rights : Rights) (l : Linked) (frame : Frame) (c : Command) (w : Word)
+    → Fits frame
+    → Bounded rights
+    → Protected l.text rights
+    → PlainCommand c
+    → Plain w
+    → Lies l.text l.start (status_code frame.places c w)
+    → registers c ≤ 10
+    → height w ≤ 10
+    → len (command_code frame.places c) < 2 ^ 22
+    → len (word_code frame.places w 3) < 2 ^ 22
+    → (s : Core)
+    → s.cia ≡ l.start
+    → HasCode l.text rights s.bytes
+    → IsAt frame s
+    → CanRun frame (seen rights) s.bytes c
+    → CanCompute frame (seen rights) (after frame c s.bytes) w
+    → Small s.bytes
+    → Exits p rights frame c (value frame (after frame c s.bytes) w) s
+unfolding status_code
+program_exits_with p rights l frame c w fits bounded protected plain plain_w lies room room_w short short_w s at has is_at can can_w small =
+    let cs = command_code frame.places c in
+    let ws = word_code frame.places w 3 in
+    let k0 = load_constant 0 exit_group in
+    let i : Insn = Sc 0 in
+    let status : ℕ = value frame (after frame c s.bytes) w in
+    let all : Lies l.text s.cia (cs ++ (ws ++ (k0 ++ (i ∷ [])))) =
+          lies_at l.text (cs ++ (ws ++ (k0 ++ (i ∷ [])))) l.start s.cia at lies in
+    let d : Performed p rights l.text frame c s =
+          command_runs p rights l.text frame fits bounded protected c plain room short s
+            (lies_left l.text cs (ws ++ (k0 ++ (i ∷ []))) s.cia all) has is_at can small in
+    let rest : Lies l.text d.last.cia (ws ++ (k0 ++ (i ∷ []))) =
+          lies_at l.text (ws ++ (k0 ++ (i ∷ []))) (s.cia + 4 * len cs) d.last.cia d.cia
+            (lies_right l.text cs (ws ++ (k0 ++ (i ∷ []))) s.cia all) in
+    let b' : Went p rights ws 3 (height w) (value frame d.last.bytes w) d.last =
+          word_runs p rights l.text frame fits bounded w plain_w 3 omega (omega room_w) short_w d.last
+            (lies_left l.text ws (k0 ++ (i ∷ [])) d.last.cia rest) d.has
+            (record {
+              pointer = ap (λ (x : ℕ). x % 2 ^ 64) (d.high 31 (omega room)) ∙ is_at.pointer;
+              thread = ap (λ (x : ℕ). x % 2 ^ 64) (d.high 13 (omega room)) ∙ is_at.thread;
+              image = ap (λ (x : ℕ). x % 2 ^ 64) (d.high 30 (omega room)) ∙ is_at.image;
+            })
+            (rw d.bytes can_w) (rw d.bytes (after_small frame c s.bytes small)) in
+    let same : value frame d.last.bytes w ≡ status = ap (λ (m : ℕ → ℕ). value frame m w) d.bytes in
+    let more : Lies l.text b'.last.cia (k0 ++ (i ∷ [])) =
+          lies_at l.text (k0 ++ (i ∷ [])) (d.last.cia + 4 * len ws) b'.last.cia b'.cia
+            (lies_right l.text ws (k0 ++ (i ∷ [])) d.last.cia rest) in
+    let has_b : HasCode l.text rights b'.last.bytes = rw b'.bytes d.has in
+    let a : Went p rights k0 0 1 (exit_group % 2 ^ 64) b'.last =
+          went_ran p rights l.text k0 0 1 (exit_group % 2 ^ 64) 5 b'.last
+            (constant_ran p rights exit_group 0 b'.last) (lies_left l.text k0 (i ∷ []) b'.last.cia more)
+            has_b in
+    let m = a.last in
+    let here : Lies l.text m.cia (i ∷ []) =
+          lies_at l.text (i ∷ []) (b'.last.cia + 4 * len k0) m.cia a.cia
+            (lies_right l.text k0 (i ∷ []) b'.last.cia more) in
+    let has_m : HasCode l.text rights m.bytes = rw a.bytes has_b in
+    let t : Core = record m { cia = destination i m } in
+    let reached : Reaches p rights s m =
+          reaches_then p rights s d.last m d.reaches
+            (reaches_then p rights d.last b'.last m b'.reaches a.reaches) in
+    let call : step p rights m ≡ system_call 0 t =
+          fetches p rights l.text i m.cia (m.cia + 4) m has_m (lies_head l.text i [] m.cia here) refl
+            ∙ step_call p rights m in
+    let number : t.gpr 0 ≡ exit_group = a.value in
+    let low : status < 2 ^ 64 = value_is_word {rights = seen rights} fits w can_w in
+    let first : t.gpr 3 ≡ status % 2 ^ 64 = a.above 3 omega ∙ b'.value ∙ same ∙ omega low in
+    record {
+      before = m;
+      last = t;
+      count = reached.count;
+      runs = reached.runs;
+      went_on = λ k le. goes_on_before p rights k reached.count s m reached.runs le;
+      call = call;
+      number = number;
+      first = first;
+      bytes = a.bytes ∙ b'.bytes ∙ d.bytes;
+      over = λ kernel.
+        rw call (exit_group_ends kernel t (status % 2 ^ 64) number first ∙ ap some omega);
+    }

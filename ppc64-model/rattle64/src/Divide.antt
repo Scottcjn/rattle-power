@@ -1,0 +1,779 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Division of one 128-digit number by another, for `long_quotient` and `long_remainder` of
+-- Rattle's words: 128 rounds of shift and subtract.
+--
+-- Registers, from the word's register r: r and r + 1 hold the low and the high half of the
+-- number that is divided, and take the quotient digit by digit as the number is shifted out;
+-- r + 2 and r + 3 the divisor; r + 4 and r + 5 the remainder so far; r + 6 the rounds that
+-- are left; r + 7 and r + 8 are scratch.
+--
+-- A round shifts remainder and number left by one digit as a single 256-digit number, takes
+-- the divisor from the remainder, and adds it back if that went below zero. The quotient's
+-- digit is 1 where it is not added back. No digit leaves the top of the remainder in the
+-- shift (`remainder_low`), so the carry out of it is not looked at.
+
+from PPC64.Bits use add3, complement, put, sext, test
+from PPC64.Core use Core, Profile, Rights, advance, gpr_or_zero, set_gpr
+from PPC64.Exec use
+    access_of, addends, arith, arith_sum, carries, destination, execute, is_sum, next, product, set_carry, when
+from PPC64.Insn use
+    Addc, Adde, Addi, Arith, Branch, BranchCond, Cmpli, Insn, Mulld, Neg, Subf, Subfc, Subfe
+from PPC64.Machine use allowed, call_level, done, perform, step_insn, wraps
+from PPC64Compiler.Compile use move
+from PPC64Proof.Code use step_move
+from PPC64Proof.Loaded use HasCode, Lies, Text
+from PPC64Proof.Runs use Straight, go, len, stop, straight_append
+from PPC64Rattle.Compare use close_at, closes_at
+from RattleNeutral.LongDivision use Dividing, bit, divide_first, divided, divides_on, remainder_low, two
+from PPC64Rattle.Loops use Ends, loop_rule, step_addi
+from PPC64Words.Jumps use Jumped, jump_nonzero, jump_zero, one_reaches
+from PPC64Words.P64 use if_zero_jump
+from PPC64Words.Pieces use Went, lies_head, lies_low
+from PPC64Words.Reaches use
+    Reaches, lies_at, lies_left, lies_right, reaches_then, straight_ends, straight_reaches
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use leb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- the registers
+
+-- what the nine registers hold
+pub record Regs (r : ℕ) (s : Core) (nl nh dl dh rl rh n t1 t2 : ℕ) : Type 0 where
+  pub at_nl : s.gpr r ≡ nl
+  pub at_nh : s.gpr (r + 1) ≡ nh
+  pub at_dl : s.gpr (r + 2) ≡ dl
+  pub at_dh : s.gpr (r + 3) ≡ dh
+  pub at_rl : s.gpr (r + 4) ≡ rl
+  pub at_rh : s.gpr (r + 5) ≡ rh
+  pub at_n : s.gpr (r + 6) ≡ n
+  pub at_t1 : s.gpr (r + 7) ≡ t1
+  pub at_t2 : s.gpr (r + 8) ≡ t2
+
+-- The instructions run straight from s to a state in which the nine registers hold these.
+pub record Run (p : Profile) (rights : Rights) (is : List Insn) (r : ℕ) (s : Core)
+    (nl nh dl dh rl rh n t1 t2 : ℕ) : Type 0 where
+  pub last : Core
+  pub straight : Straight p rights is s last
+  pub regs : Regs r last nl nh dl dh rl rh n t1 t2
+  pub below : (i : ℕ) → i < r → last.gpr i ≡ s.gpr i
+  pub above : (i : ℕ) → r + 9 ≤ i → last.gpr i ≡ s.gpr i
+  pub lr : last.lr ≡ s.lr
+  pub ctr : last.ctr ≡ s.ctr
+  pub bytes : last.bytes ≡ s.bytes
+
+pub run_then :
+    (p : Profile) (rights : Rights) (xs ys : List Insn) (r : ℕ) (s : Core)
+    (nl nh dl dh rl rh n t1 t2 : ℕ) (nl' nh' dl' dh' rl' rh' n' t1' t2' : ℕ)
+    → (a : Run p rights xs r s nl nh dl dh rl rh n t1 t2)
+    → Run p rights ys r a.last nl' nh' dl' dh' rl' rh' n' t1' t2'
+    → Run p rights (xs ++ ys) r s nl' nh' dl' dh' rl' rh' n' t1' t2'
+run_then p rights xs ys r s nl nh dl dh rl rh n t1 t2 nl' nh' dl' dh' rl' rh' n' t1' t2' a b = record {
+  last = b.last;
+  straight = straight_append p rights xs ys s a.last b.last a.straight b.straight;
+  regs = b.regs;
+  below = λ i low. b.below i low ∙ a.below i low;
+  above = λ i high. b.above i high ∙ a.above i high;
+  lr = b.lr ∙ a.lr;
+  ctr = b.ctr ∙ a.ctr;
+  bytes = b.bytes ∙ a.bytes;
+}
+
+-- a run that leaves the carry as c
+pub record Carried (p : Profile) (rights : Rights) (is : List Insn) (r : ℕ) (s : Core)
+    (nl nh dl dh rl rh n t1 t2 : ℕ) (c : Bool) : Type 0 where
+  pub run : Run p rights is r s nl nh dl dh rl rh n t1 t2
+  pub carry : test 29 run.last.xer ≡ c
+
+-- ---- the pieces of a round
+
+-- the number that is divided, shifted left by one digit; the carry is the digit shifted out
+unfoldable pub shift_low : ℕ → List Insn
+shift_low r = Arith Addc r r r false false ∷ Arith Adde (r + 1) (r + 1) (r + 1) false false ∷ []
+
+pub shift_low_runs : (p : Profile) (rights : Rights) (r : ℕ) (s : Core) (nl nh dl dh rl rh n t1 t2 : ℕ)
+    → Regs r s nl nh dl dh rl rh n t1 t2
+    → Carried p rights (shift_low r) r s
+        ((nl + nl) % 2 ^ 64) ((nh + nh + bit (leb (2 ^ 64) (nl + nl))) % 2 ^ 64) dl dh rl rh n t1 t2
+        (leb (2 ^ 64) (nh + nh + bit (leb (2 ^ 64) (nl + nl))))
+unfolding shift_low step_insn perform call_level wraps allowed access_of destination next execute arith arith_sum is_sum carries addends add3 complement when set_carry set_gpr put test
+shift_low_runs p rights r s nl nh dl dh rl rh n t1 t2 at =
+    let i1 : Insn = Arith Addc r r r false false in
+    let i2 : Insn = Arith Adde (r + 1) (r + 1) (r + 1) false false in
+    let m1 : Core = record (execute p i1 s) { cia = next s } in
+    let m2 : Core = record (execute p i2 m1) { cia = next m1 } in
+    record {
+      run = record {
+        last = m2;
+        straight = go i1 (i2 ∷ []) s m1 m2 refl refl refl (go i2 [] m1 m2 m2 refl refl refl (stop m2));
+        regs = record {
+          at_nl = grind at.at_nl;
+          at_nh = grind (at.at_nl, at.at_nh);
+          at_dl = grind at.at_dl;
+          at_dh = grind at.at_dh;
+          at_rl = grind at.at_rl;
+          at_rh = grind at.at_rh;
+          at_n = grind at.at_n;
+          at_t1 = grind at.at_t1;
+          at_t2 = grind at.at_t2;
+        };
+        below = λ i low. grind low;
+        above = λ i high. grind high;
+        lr = refl;
+        ctr = refl;
+        bytes = refl;
+      };
+      carry = grind (at.at_nl, at.at_nh);
+    }
+
+-- the remainder, shifted left by one digit, takes the digit shifted out of the number
+unfoldable pub shift_high : ℕ → List Insn
+shift_high r =
+    Arith Adde (r + 4) (r + 4) (r + 4) false false
+      ∷ Arith Adde (r + 5) (r + 5) (r + 5) false false
+      ∷ []
+
+pub shift_high_runs : (p : Profile) (rights : Rights) (r : ℕ) (s : Core) (nl nh dl dh rl rh n t1 t2 : ℕ) (c : Bool)
+    → Regs r s nl nh dl dh rl rh n t1 t2
+    → test 29 s.xer ≡ c
+    → Carried p rights (shift_high r) r s
+        nl nh dl dh ((rl + rl + bit c) % 2 ^ 64) ((rh + rh + bit (leb (2 ^ 64) (rl + rl + bit c))) % 2 ^ 64) n t1 t2
+        (leb (2 ^ 64) (rh + rh + bit (leb (2 ^ 64) (rl + rl + bit c))))
+unfolding shift_high step_insn perform call_level wraps allowed access_of destination next execute arith arith_sum is_sum carries addends add3 complement when set_carry set_gpr put test product advance gpr_or_zero sext
+shift_high_runs p rights r s nl nh dl dh rl rh n t1 t2 c at carry =
+    let i1 : Insn = Arith Adde (r + 4) (r + 4) (r + 4) false false in
+    let i2 : Insn = Arith Adde (r + 5) (r + 5) (r + 5) false false in
+    let m1 : Core = record (execute p i1 s) { cia = next s } in
+    let m2 : Core = record (execute p i2 m1) { cia = next m1 } in
+    record {
+      run = record {
+        last = m2;
+        straight =
+          go i1 (i2 ∷ []) s m1 m2 refl refl refl
+          (go i2 [] m1 m2 m2 refl refl refl
+          (stop m2));
+        regs = record {
+          at_nl = grind (at.at_nl);
+          at_nh = grind (at.at_nh);
+          at_dl = grind (at.at_dl);
+          at_dh = grind (at.at_dh);
+          at_rl = grind (at.at_nl, at.at_nh, at.at_dl, at.at_dh, at.at_rl, at.at_rh, at.at_n, at.at_t1, at.at_t2, carry);
+          at_rh = grind (at.at_nl, at.at_nh, at.at_dl, at.at_dh, at.at_rl, at.at_rh, at.at_n, at.at_t1, at.at_t2, carry);
+          at_n = grind (at.at_n);
+          at_t1 = grind (at.at_t1);
+          at_t2 = grind (at.at_t2);
+        };
+        below = λ i low. grind low;
+        above = λ i high. grind high;
+        lr = refl;
+        ctr = refl;
+        bytes = refl;
+      };
+      carry = grind (at.at_nl, at.at_nh, at.at_dl, at.at_dh, at.at_rl, at.at_rh, at.at_n, at.at_t1, at.at_t2, carry);
+    }
+
+-- the divisor is taken from the remainder; register r + 8 takes 1 if that went below zero
+unfoldable pub take_divisor : ℕ → List Insn
+take_divisor r =
+    Arith Subfc (r + 4) (r + 2) (r + 4) false false
+      ∷ Arith Subfe (r + 5) (r + 3) (r + 5) false false
+      ∷ Arith Subfe (r + 8) (r + 8) (r + 8) false false
+      ∷ Arith Neg (r + 8) (r + 8) 0 false false
+      ∷ []
+
+pub take_divisor_runs : (p : Profile) (rights : Rights) (r : ℕ) (s : Core) (nl nh dl dh rl rh n t1 t2 : ℕ)
+    → Regs r s nl nh dl dh rl rh n t1 t2
+    → Run p rights (take_divisor r) r s
+        nl nh dl dh ((complement dl + rl + 1) % 2 ^ 64) ((complement dh + rh + bit (leb (2 ^ 64) (complement dl + rl + 1))) % 2 ^ 64) n t1 (cond (leb (2 ^ 64) (complement dh + rh + bit (leb (2 ^ 64) (complement dl + rl + 1)))) 0 1)
+unfolding take_divisor step_insn perform call_level wraps allowed access_of destination next execute arith arith_sum is_sum carries addends add3 complement when set_carry set_gpr put test product advance gpr_or_zero sext
+take_divisor_runs p rights r s nl nh dl dh rl rh n t1 t2 at =
+    let i1 : Insn = Arith Subfc (r + 4) (r + 2) (r + 4) false false in
+    let i2 : Insn = Arith Subfe (r + 5) (r + 3) (r + 5) false false in
+    let i3 : Insn = Arith Subfe (r + 8) (r + 8) (r + 8) false false in
+    let i4 : Insn = Arith Neg (r + 8) (r + 8) 0 false false in
+    let m1 : Core = record (execute p i1 s) { cia = next s } in
+    let m2 : Core = record (execute p i2 m1) { cia = next m1 } in
+    let m3 : Core = record (execute p i3 m2) { cia = next m2 } in
+    let m4 : Core = record (execute p i4 m3) { cia = next m3 } in
+    record {
+      last = m4;
+      straight =
+        go i1 (i2 ∷ i3 ∷ i4 ∷ []) s m1 m4 refl refl refl
+        (go i2 (i3 ∷ i4 ∷ []) m1 m2 m4 refl refl refl
+        (go i3 (i4 ∷ []) m2 m3 m4 refl refl refl
+        (go i4 [] m3 m4 m4 refl refl refl
+        (stop m4))));
+      regs = record {
+        at_nl = grind (at.at_nl);
+        at_nh = grind (at.at_nh);
+        at_dl = grind (at.at_dl);
+        at_dh = grind (at.at_dh);
+        at_rl = grind (at.at_nl, at.at_nh, at.at_dl, at.at_dh, at.at_rl, at.at_rh, at.at_n, at.at_t1, at.at_t2);
+        at_rh = grind (at.at_nl, at.at_nh, at.at_dl, at.at_dh, at.at_rl, at.at_rh, at.at_n, at.at_t1, at.at_t2);
+        at_n = grind (at.at_n);
+        at_t1 = grind (at.at_t1);
+        at_t2 = grind (at.at_nl, at.at_nh, at.at_dl, at.at_dh, at.at_rl, at.at_rh, at.at_n, at.at_t1, at.at_t2);
+      };
+      below = λ i low. grind low;
+      above = λ i high. grind high;
+      lr = refl;
+      ctr = refl;
+      bytes = refl;
+    }
+
+-- register r + 8 holds 1 if the divisor is to be added back; the quotient's digit is the other
+-- case; registers r + 7 and r + 8 then hold the divisor or zero
+unfoldable pub choose_digit : ℕ → List Insn
+choose_digit r =
+    Arith Subf r (r + 8) r false false
+      ∷ Addi r r 1
+      ∷ Arith Mulld (r + 7) (r + 2) (r + 8) false false
+      ∷ Arith Mulld (r + 8) (r + 3) (r + 8) false false
+      ∷ []
+
+pub choose_digit_runs : (p : Profile) (rights : Rights) (r : ℕ) (s : Core) (nl nh dl dh rl rh n t1 t2 : ℕ)
+    → Regs r s nl nh dl dh rl rh n t1 t2
+    → 0 < r
+    → Run p rights (choose_digit r) r s
+        (((complement t2 + nl + 1) % 2 ^ 64 + 1) % 2 ^ 64) nh dl dh rl rh n (dl * t2 % 2 ^ 64) (dh * t2 % 2 ^ 64)
+unfolding choose_digit step_insn perform call_level wraps allowed access_of destination next execute arith arith_sum is_sum carries addends add3 complement when set_carry set_gpr put test product advance gpr_or_zero sext
+choose_digit_runs p rights r s nl nh dl dh rl rh n t1 t2 at pos =
+    let i2 : Insn = Arith Subf r (r + 8) r false false in
+    let i3 : Insn = Addi r r 1 in
+    let i4 : Insn = Arith Mulld (r + 7) (r + 2) (r + 8) false false in
+    let i5 : Insn = Arith Mulld (r + 8) (r + 3) (r + 8) false false in
+    let m2 : Core = record (execute p i2 s) { cia = next s } in
+    let m3 : Core = record (execute p i3 m2) { cia = next m2 } in
+    let m4 : Core = record (execute p i4 m3) { cia = next m3 } in
+    let m5 : Core = record (execute p i5 m4) { cia = next m4 } in
+    record {
+      last = m5;
+      straight =
+        go i2 (i3 ∷ i4 ∷ i5 ∷ []) s m2 m5 refl refl refl
+        (go i3 (i4 ∷ i5 ∷ []) m2 m3 m5 refl refl refl
+        (go i4 (i5 ∷ []) m3 m4 m5 refl refl refl
+        (go i5 [] m4 m5 m5 refl refl refl
+        (stop m5))));
+      regs = record {
+        at_nl = grind (at.at_nl, at.at_nh, at.at_dl, at.at_dh, at.at_rl, at.at_rh, at.at_n, at.at_t1, at.at_t2, pos);
+        at_nh = grind (at.at_nh, pos);
+        at_dl = grind (at.at_dl, pos);
+        at_dh = grind (at.at_dh, pos);
+        at_rl = grind (at.at_rl, pos);
+        at_rh = grind (at.at_rh, pos);
+        at_n = grind (at.at_n, pos);
+        at_t1 = grind (at.at_nl, at.at_nh, at.at_dl, at.at_dh, at.at_rl, at.at_rh, at.at_n, at.at_t1, at.at_t2, pos);
+        at_t2 = grind (at.at_nl, at.at_nh, at.at_dl, at.at_dh, at.at_rl, at.at_rh, at.at_n, at.at_t1, at.at_t2, pos);
+      };
+      below = λ i low. grind low;
+      above = λ i high. grind high;
+      lr = refl;
+      ctr = refl;
+      bytes = refl;
+    }
+
+-- what registers r + 7 and r + 8 hold is added to the remainder
+unfoldable pub add_back : ℕ → List Insn
+add_back r =
+    Arith Addc (r + 4) (r + 4) (r + 7) false false
+      ∷ Arith Adde (r + 5) (r + 5) (r + 8) false false
+      ∷ []
+
+pub add_back_runs : (p : Profile) (rights : Rights) (r : ℕ) (s : Core) (nl nh dl dh rl rh n t1 t2 : ℕ)
+    → Regs r s nl nh dl dh rl rh n t1 t2
+    → Run p rights (add_back r) r s
+        nl nh dl dh ((rl + t1) % 2 ^ 64) ((rh + t2 + bit (leb (2 ^ 64) (rl + t1))) % 2 ^ 64) n t1 t2
+unfolding add_back step_insn perform call_level wraps allowed access_of destination next execute arith arith_sum is_sum carries addends add3 complement when set_carry set_gpr put test product advance gpr_or_zero sext
+add_back_runs p rights r s nl nh dl dh rl rh n t1 t2 at =
+    let i1 : Insn = Arith Addc (r + 4) (r + 4) (r + 7) false false in
+    let i2 : Insn = Arith Adde (r + 5) (r + 5) (r + 8) false false in
+    let m1 : Core = record (execute p i1 s) { cia = next s } in
+    let m2 : Core = record (execute p i2 m1) { cia = next m1 } in
+    record {
+      last = m2;
+      straight =
+        go i1 (i2 ∷ []) s m1 m2 refl refl refl
+        (go i2 [] m1 m2 m2 refl refl refl
+        (stop m2));
+      regs = record {
+        at_nl = grind (at.at_nl);
+        at_nh = grind (at.at_nh);
+        at_dl = grind (at.at_dl);
+        at_dh = grind (at.at_dh);
+        at_rl = grind (at.at_nl, at.at_nh, at.at_dl, at.at_dh, at.at_rl, at.at_rh, at.at_n, at.at_t1, at.at_t2);
+        at_rh = grind (at.at_nl, at.at_nh, at.at_dl, at.at_dh, at.at_rl, at.at_rh, at.at_n, at.at_t1, at.at_t2);
+        at_n = grind (at.at_n);
+        at_t1 = grind (at.at_t1);
+        at_t2 = grind (at.at_t2);
+      };
+      below = λ i low. grind low;
+      above = λ i high. grind high;
+      lr = refl;
+      ctr = refl;
+      bytes = refl;
+    }
+
+-- ---- a round
+
+-- what the pieces leave, from what the registers held
+abbrev c1_of : (nl nh : ℕ) → Bool
+c1_of nl nh = leb (2 ^ 64) (nh + nh + bit (leb (2 ^ 64) (nl + nl)))
+
+abbrev nl1_of : ℕ → ℕ
+nl1_of nl = (nl + nl) % 2 ^ 64
+
+abbrev nh1_of : (nl nh : ℕ) → ℕ
+nh1_of nl nh = (nh + nh + bit (leb (2 ^ 64) (nl + nl))) % 2 ^ 64
+
+abbrev rl1_of : (c : Bool) (rl : ℕ) → ℕ
+rl1_of c rl = (rl + rl + bit c) % 2 ^ 64
+
+abbrev rh1_of : (c : Bool) (rl rh : ℕ) → ℕ
+rh1_of c rl rh = (rh + rh + bit (leb (2 ^ 64) (rl + rl + bit c))) % 2 ^ 64
+
+abbrev c2_of : (c : Bool) (rl rh : ℕ) → Bool
+c2_of c rl rh = leb (2 ^ 64) (rh + rh + bit (leb (2 ^ 64) (rl + rl + bit c)))
+
+abbrev rl2_of : (dl rl1 : ℕ) → ℕ
+rl2_of dl rl1 = (complement dl + rl1 + 1) % 2 ^ 64
+
+abbrev rh2_of : (dl dh rl1 rh1 : ℕ) → ℕ
+rh2_of dl dh rl1 rh1 = (complement dh + rh1 + bit (leb (2 ^ 64) (complement dl + rl1 + 1))) % 2 ^ 64
+
+abbrev t2a_of : (dl dh rl1 rh1 : ℕ) → ℕ
+t2a_of dl dh rl1 rh1 =
+    cond (leb (2 ^ 64) (complement dh + rh1 + bit (leb (2 ^ 64) (complement dl + rl1 + 1)))) 0 1
+
+abbrev nl3_of : (m nl1 : ℕ) → ℕ
+nl3_of m nl1 = ((complement m + nl1 + 1) % 2 ^ 64 + 1) % 2 ^ 64
+
+abbrev rl3_of : (rl2 t1b : ℕ) → ℕ
+rl3_of rl2 t1b = (rl2 + t1b) % 2 ^ 64
+
+abbrev rh3_of : (rl2 rh2 t1b t2b : ℕ) → ℕ
+rh3_of rl2 rh2 t1b t2b = (rh2 + t2b + bit (leb (2 ^ 64) (rl2 + t1b))) % 2 ^ 64
+
+-- The halves that the pieces leave are the halves of the numbers of `divides_on`.
+pub record Limbs (nl nh dl dh rl rh nl' nh' rl' rh' : ℕ) : Type 0 where
+  pub number :
+    nl' + 2 ^ 64 * nh'
+      ≡ 2 * ((nl + 2 ^ 64 * nh) % 2 ^ 127)
+        + bit (leb (dl + 2 ^ 64 * dh) (2 * (rl + 2 ^ 64 * rh) + (nl + 2 ^ 64 * nh) / 2 ^ 127))
+  pub remainder :
+    rl' + 2 ^ 64 * rh'
+      ≡ 2 * (rl + 2 ^ 64 * rh) + (nl + 2 ^ 64 * nh) / 2 ^ 127
+        - bit (leb (dl + 2 ^ 64 * dh) (2 * (rl + 2 ^ 64 * rh) + (nl + 2 ^ 64 * nh) / 2 ^ 127))
+          * (dl + 2 ^ 64 * dh)
+
+pub limbs_turn : (nl nh dl dh rl rh : ℕ)
+    → nl < 2 ^ 64 → nh < 2 ^ 64 → dl < 2 ^ 64 → dh < 2 ^ 64 → rl < 2 ^ 64 → rh < 2 ^ 64
+    → rl + 2 ^ 64 * rh < dl + 2 ^ 64 * dh
+    → rl + 2 ^ 64 * rh < 2 ^ 127
+    → let c1 : Bool = c1_of nl nh in
+      let rl1 : ℕ = rl1_of c1 rl in
+      let rh1 : ℕ = rh1_of c1 rl rh in
+      let m : ℕ = t2a_of dl dh rl1 rh1 in
+      let rl2 : ℕ = rl2_of dl rl1 in
+      let rh2 : ℕ = rh2_of dl dh rl1 rh1 in
+      Limbs nl nh dl dh rl rh (nl3_of m (nl1_of nl)) (nh1_of nl nh)
+        (rl3_of rl2 (dl * m % 2 ^ 64)) (rh3_of rl2 rh2 (dl * m % 2 ^ 64) (dh * m % 2 ^ 64))
+unfolding complement
+limbs_turn nl nh dl dh rl rh a b c d e f less low =
+    let W : ℕ = nl + 2 ^ 64 * nh in
+    let R : ℕ = rl + 2 ^ 64 * rh in
+    let D : ℕ = dl + 2 ^ 64 * dh in
+    let t : ℕ = W / 2 ^ 127 in
+    let c1 : Bool = c1_of nl nh in
+    let rl1 : ℕ = rl1_of c1 rl in
+    let rh1 : ℕ = rh1_of c1 rl rh in
+    let c2 : Bool = c2_of c1 rl rh in
+    let t2a : ℕ = t2a_of dl dh rl1 rh1 in
+    let m : ℕ = t2a in
+    let rl2 : ℕ = rl2_of dl rl1 in
+    let rh2 : ℕ = rh2_of dl dh rl1 rh1 in
+    let f1 : nl1_of nl + 2 ^ 64 * nh1_of nl nh ≡ 2 * (W % 2 ^ 127) = grind (a, b) in
+    let f2 : t ≡ bit c1 = grind (a, b) in
+    let X : ℕ = rl1 + 2 ^ 64 * rh1 in
+    let f3 : X ≡ (2 * R + t) % 2 ^ 128 = grind (e, f, f2) in
+    let f3' : c2 ≡ leb (2 ^ 128) (2 * R + t) = grind (e, f, f2) in
+    let f4 : rl2 + 2 ^ 64 * rh2 ≡ (X + 2 ^ 128 - D) % 2 ^ 128 = grind (c, d) in
+    let f4' : t2a ≡ cond (leb D X) 0 1 = grind (c, d) in
+    let g : ℕ = bit (leb D (2 * R + t)) in
+    let f5 : m + g ≡ 1 = grind (f3, f3', f4', less, low, c, d, e, f, f2) in
+    let f6 : nl3_of m (nl1_of nl) ≡ nl1_of nl + g = grind (f5, a) in
+    let f7 : dl * m % 2 ^ 64 + 2 ^ 64 * (dh * m % 2 ^ 64) ≡ m * D = grind (f5, c, d) in
+    record {
+      number = grind (f1, f6);
+      remainder = grind (f3, f4, f5, f7, less, low, c, d, e, f, f2);
+    }
+
+unfoldable pub turn : ℕ → List Insn
+turn r =
+    shift_low r ++ (shift_high r ++ (take_divisor r ++ (choose_digit r ++ add_back r)))
+
+-- A round, from registers that hold halves below 2 ^ 64 and a remainder below the divisor.
+pub record Turned (p : Profile) (rights : Rights) (r : ℕ) (s : Core) (nl nh dl dh rl rh n : ℕ) : Type 0 where
+  pub nl' : ℕ
+  pub nh' : ℕ
+  pub rl' : ℕ
+  pub rh' : ℕ
+  pub t1' : ℕ
+  pub t2' : ℕ
+  pub run : Run p rights (turn r) r s nl' nh' dl dh rl' rh' n t1' t2'
+  pub limbs : Limbs nl nh dl dh rl rh nl' nh' rl' rh'
+  pub small_nl : nl' < 2 ^ 64
+  pub small_nh : nh' < 2 ^ 64
+  pub small_rl : rl' < 2 ^ 64
+  pub small_rh : rh' < 2 ^ 64
+
+pub turn_runs : (p : Profile) (rights : Rights) (r : ℕ) (s : Core) (nl nh dl dh rl rh n t1 t2 : ℕ)
+    → Regs r s nl nh dl dh rl rh n t1 t2
+    → 0 < r
+    → nl < 2 ^ 64 → nh < 2 ^ 64 → dl < 2 ^ 64 → dh < 2 ^ 64 → rl < 2 ^ 64 → rh < 2 ^ 64
+    → rl + 2 ^ 64 * rh < dl + 2 ^ 64 * dh
+    → rl + 2 ^ 64 * rh < 2 ^ 127
+    → Turned p rights r s nl nh dl dh rl rh n
+unfolding turn
+turn_runs p rights r s nl nh dl dh rl rh n t1 t2 at pos a b c d e f less low =
+    let c1 : Bool = c1_of nl nh in
+    let nl1 : ℕ = nl1_of nl in
+    let nh1 : ℕ = nh1_of nl nh in
+    let rl1 : ℕ = rl1_of c1 rl in
+    let rh1 : ℕ = rh1_of c1 rl rh in
+    let t2a : ℕ = t2a_of dl dh rl1 rh1 in
+    let rl2 : ℕ = rl2_of dl rl1 in
+    let rh2 : ℕ = rh2_of dl dh rl1 rh1 in
+    let nl3 : ℕ = nl3_of t2a nl1 in
+    let t1b : ℕ = dl * t2a % 2 ^ 64 in
+    let t2b : ℕ = dh * t2a % 2 ^ 64 in
+    let rl3 : ℕ = rl3_of rl2 t1b in
+    let rh3 : ℕ = rh3_of rl2 rh2 t1b t2b in
+    let x1 = shift_low_runs p rights r s nl nh dl dh rl rh n t1 t2 at in
+    let x2 = shift_high_runs p rights r x1.run.last nl1 nh1 dl dh rl rh n t1 t2 c1 x1.run.regs x1.carry in
+    let x4 = take_divisor_runs p rights r x2.run.last nl1 nh1 dl dh rl1 rh1 n t1 t2 x2.run.regs in
+    let x5 = choose_digit_runs p rights r x4.last nl1 nh1 dl dh rl2 rh2 n t1 t2a x4.regs pos in
+    let x6 = add_back_runs p rights r x5.last nl3 nh1 dl dh rl2 rh2 n t1b t2b x5.regs in
+    let y5 : Run p rights (choose_digit r ++ add_back r) r x4.last nl3 nh1 dl dh rl3 rh3 n t1b t2b =
+          run_then p rights (choose_digit r) (add_back r) r x4.last
+            nl3 nh1 dl dh rl2 rh2 n t1b t2b nl3 nh1 dl dh rl3 rh3 n t1b t2b x5 x6 in
+    let y4 : Run p rights (take_divisor r ++ (choose_digit r ++ add_back r)) r x2.run.last nl3 nh1 dl dh rl3 rh3 n t1b t2b =
+          run_then p rights (take_divisor r) (choose_digit r ++ add_back r) r x2.run.last
+            nl1 nh1 dl dh rl2 rh2 n t1 t2a nl3 nh1 dl dh rl3 rh3 n t1b t2b x4 y5 in
+    let y2 : Run p rights (shift_high r ++ (take_divisor r ++ (choose_digit r ++ add_back r))) r
+               x1.run.last nl3 nh1 dl dh rl3 rh3 n t1b t2b =
+          run_then p rights (shift_high r) (take_divisor r ++ (choose_digit r ++ add_back r)) r
+            x1.run.last nl1 nh1 dl dh rl1 rh1 n t1 t2 nl3 nh1 dl dh rl3 rh3 n t1b t2b x2.run y4 in
+    record {
+      nl' = nl3;
+      nh' = nh1;
+      rl' = rl3;
+      rh' = rh3;
+      t1' = t1b;
+      t2' = t2b;
+      run =
+        run_then p rights (shift_low r)
+          (shift_high r ++ (take_divisor r ++ (choose_digit r ++ add_back r))) r s
+          nl1 nh1 dl dh rl rh n t1 t2 nl3 nh1 dl dh rl3 rh3 n t1b t2b x1.run y2;
+      limbs = limbs_turn nl nh dl dh rl rh a b c d e f less low;
+      small_nl = omega;
+      small_nh = omega;
+      small_rl = omega;
+      small_rh = omega;
+    }
+
+-- ---- the loop
+
+unfoldable pub long_loop : ℕ → List Insn
+long_loop r = if_zero_jump (r + 6) 17 ++ (turn r ++ close_at (r + 6) 18)
+
+-- The state at the start of the loop when n rounds are left.
+pub record Looping (start r N D : ℕ) (first : Core) (n : ℕ) (s : Core) : Type 0 where
+  pub nl : ℕ
+  pub nh : ℕ
+  pub dl : ℕ
+  pub dh : ℕ
+  pub rl : ℕ
+  pub rh : ℕ
+  pub t1 : ℕ
+  pub t2 : ℕ
+  pub regs : Regs r s nl nh dl dh rl rh n t1 t2
+  pub small_nl : nl < 2 ^ 64
+  pub small_nh : nh < 2 ^ 64
+  pub small_dl : dl < 2 ^ 64
+  pub small_dh : dh < 2 ^ 64
+  pub small_rl : rl < 2 ^ 64
+  pub small_rh : rh < 2 ^ 64
+  pub divisor : dl + 2 ^ 64 * dh ≡ D
+  pub inv : Dividing N (dl + 2 ^ 64 * dh) n (nl + 2 ^ 64 * nh) (rl + 2 ^ 64 * rh)
+  pub few : n ≤ 128
+  pub whole : N < 2 ^ 128
+  pub cia : s.cia ≡ start
+  pub below : (i : ℕ) → i < r → s.gpr i ≡ first.gpr i
+  pub above : (i : ℕ) → r + 9 ≤ i → s.gpr i ≡ first.gpr i
+  pub bytes : s.bytes ≡ first.bytes
+  pub lr : s.lr ≡ first.lr
+  pub ctr : s.ctr ≡ first.ctr
+
+-- what the registers hold once N is divided by D
+pub record Quotients (r N D : ℕ) (s : Core) : Type 0 where
+  pub quotient_low : s.gpr r ≡ N / D % 2 ^ 64
+  pub quotient_high : s.gpr (r + 1) ≡ N / D / 2 ^ 64
+  pub remainder_low : s.gpr (r + 4) ≡ N % D % 2 ^ 64
+  pub remainder_high : s.gpr (r + 5) ≡ N % D / 2 ^ 64
+
+-- The state after the loop.
+pub record Divided (start r N D : ℕ) (first : Core) (s : Core) : Type 0 where
+  pub cia : s.cia ≡ start + 76
+  pub values : Quotients r N D s
+  pub below : (i : ℕ) → i < r → s.gpr i ≡ first.gpr i
+  pub above : (i : ℕ) → r + 9 ≤ i → s.gpr i ≡ first.gpr i
+  pub bytes : s.bytes ≡ first.bytes
+  pub lr : s.lr ≡ first.lr
+  pub ctr : s.ctr ≡ first.ctr
+
+long_round :
+    (p : Profile) (rights : Rights) (text : Text) (start r N D : ℕ) (first : Core)
+    → Lies text start (long_loop r)
+    → HasCode text rights first.bytes
+    → 0 < r
+    → (n : ℕ) (s : Core)
+    → Looping start r N D first (suc n) s
+    → Ends p rights (Looping start r N D first n) s
+unfolding long_loop turn shift_low shift_high take_divisor choose_digit add_back if_zero_jump close_at len
+long_round p rights text start r N D first lies has pos n s inv =
+    let rest : List Insn = turn r ++ close_at (r + 6) 18 in
+    let here : Lies text s.cia (if_zero_jump (r + 6) 17 ++ rest) =
+          lies_at text (long_loop r) start s.cia inv.cia lies in
+    let has_s : HasCode text rights s.bytes = rw inv.bytes has in
+    let j : Jumped p rights s (s.cia + 12) =
+          jump_nonzero p rights text (r + 6) 17 rest s here has_s (grind inv.regs.at_n) in
+    let u = j.last in
+    let after : Lies text u.cia rest =
+          lies_at text rest (s.cia + 4 * len (if_zero_jump (r + 6) 17)) u.cia (omega j.cia)
+            (lies_right text (if_zero_jump (r + 6) 17) rest s.cia here) in
+    let body : Lies text u.cia (turn r) = lies_left text (turn r) (close_at (r + 6) 18) u.cia after in
+    let has_u : HasCode text rights u.bytes = rw j.bytes has_s in
+    let at_u : Regs r u inv.nl inv.nh inv.dl inv.dh inv.rl inv.rh (suc n) inv.t1 inv.t2 = record {
+          at_nl = j.gpr r ∙ inv.regs.at_nl;
+          at_nh = j.gpr (r + 1) ∙ inv.regs.at_nh;
+          at_dl = j.gpr (r + 2) ∙ inv.regs.at_dl;
+          at_dh = j.gpr (r + 3) ∙ inv.regs.at_dh;
+          at_rl = j.gpr (r + 4) ∙ inv.regs.at_rl;
+          at_rh = j.gpr (r + 5) ∙ inv.regs.at_rh;
+          at_n = j.gpr (r + 6) ∙ inv.regs.at_n;
+          at_t1 = j.gpr (r + 7) ∙ inv.regs.at_t1;
+          at_t2 = j.gpr (r + 8) ∙ inv.regs.at_t2;
+        } in
+    let td =
+          turn_runs p rights r u inv.nl inv.nh inv.dl inv.dh inv.rl inv.rh (suc n) inv.t1 inv.t2 at_u pos
+            inv.small_nl inv.small_nh inv.small_dl inv.small_dh inv.small_rl inv.small_rh inv.inv.less
+            (remainder_low N (inv.dl + 2 ^ 64 * inv.dh) n (inv.nl + 2 ^ 64 * inv.nh) (inv.rl + 2 ^ 64 * inv.rh) inv.inv inv.whole) in
+    let m = td.run.last in
+    let m_cia : m.cia ≡ u.cia + 4 * len (turn r) =
+          straight_ends p rights text (turn r) u m u.cia td.run.straight body refl in
+    let c =
+          closes_at p rights text (r + 6) 18 n m
+            (lies_at text (close_at (r + 6) 18) (u.cia + 4 * len (turn r)) m.cia m_cia
+              (lies_right text (turn r) (close_at (r + 6) 18) u.cia after))
+            (rw td.run.bytes has_u) omega td.run.regs.at_n (omega inv.few) omega omega (omega (m_cia, j.cia)) in
+    let next_inv = divides_on N (inv.dl + 2 ^ 64 * inv.dh) n (inv.nl + 2 ^ 64 * inv.nh) (inv.rl + 2 ^ 64 * inv.rh) inv.inv in
+    record {
+      last = c.last;
+      reaches =
+        reaches_then p rights s u c.last j.reaches
+          (reaches_then p rights u m c.last
+            (straight_reaches p rights text (turn r) u m td.run.straight body has_u) c.reaches);
+      holds = record {
+        nl = td.nl';
+        nh = td.nh';
+        dl = inv.dl;
+        dh = inv.dh;
+        rl = td.rl';
+        rh = td.rh';
+        t1 = td.t1';
+        t2 = td.t2';
+        regs = record {
+          at_nl = c.gpr r grind ∙ td.run.regs.at_nl;
+          at_nh = c.gpr (r + 1) grind ∙ td.run.regs.at_nh;
+          at_dl = c.gpr (r + 2) grind ∙ td.run.regs.at_dl;
+          at_dh = c.gpr (r + 3) grind ∙ td.run.regs.at_dh;
+          at_rl = c.gpr (r + 4) grind ∙ td.run.regs.at_rl;
+          at_rh = c.gpr (r + 5) grind ∙ td.run.regs.at_rh;
+          at_n = c.count;
+          at_t1 = c.gpr (r + 7) grind ∙ td.run.regs.at_t1;
+          at_t2 = c.gpr (r + 8) grind ∙ td.run.regs.at_t2;
+        };
+        small_nl = td.small_nl;
+        small_nh = td.small_nh;
+        small_dl = inv.small_dl;
+        small_dh = inv.small_dh;
+        small_rl = td.small_rl;
+        small_rh = td.small_rh;
+        divisor = inv.divisor;
+        inv = rw (td.limbs.number, td.limbs.remainder) next_inv;
+        few = omega inv.few;
+        whole = inv.whole;
+        cia = omega (c.cia, m_cia, j.cia, inv.cia);
+        below = λ i low. c.gpr i (grind low) ∙ td.run.below i low ∙ j.gpr i ∙ inv.below i low;
+        above = λ i high. c.gpr i (grind high) ∙ td.run.above i high ∙ j.gpr i ∙ inv.above i high;
+        bytes = c.bytes ∙ td.run.bytes ∙ j.bytes ∙ inv.bytes;
+        lr = c.lr ∙ td.run.lr ∙ j.lr ∙ inv.lr;
+        ctr = c.ctr ∙ td.run.ctr ∙ j.ctr ∙ inv.ctr;
+      };
+    }
+
+long_exit :
+    (p : Profile) (rights : Rights) (text : Text) (start r N D : ℕ) (first : Core)
+    → Lies text start (long_loop r)
+    → HasCode text rights first.bytes
+    → (s : Core)
+    → Looping start r N D first 0 s
+    → Ends p rights (Divided start r N D first) s
+unfolding long_loop turn shift_low shift_high take_divisor choose_digit add_back if_zero_jump close_at len
+long_exit p rights text start r N D first lies has s inv =
+    let rest : List Insn = turn r ++ close_at (r + 6) 18 in
+    let here : Lies text s.cia (if_zero_jump (r + 6) 17 ++ rest) =
+          lies_at text (long_loop r) start s.cia inv.cia lies in
+    let low =
+          lies_low text (Cmpli 0 true (r + 6) 0)
+            (BranchCond 4 2 2 false false ∷ Branch 17 false false ∷ rest) s.cia here in
+    let j : Jumped p rights s (s.cia + 8 + 4 * 17) =
+          jump_zero p rights text (r + 6) 17 rest s here (rw inv.bytes has) (grind inv.regs.at_n) omega
+            (omega low) in
+    let done = divided N (inv.dl + 2 ^ 64 * inv.dh) (inv.nl + 2 ^ 64 * inv.nh) (inv.rl + 2 ^ 64 * inv.rh) inv.inv in
+    let q : inv.nl + 2 ^ 64 * inv.nh ≡ N / D = done.0 ∙ ap (λ d. N / d) inv.divisor in
+    let m : inv.rl + 2 ^ 64 * inv.rh ≡ N % D = done.1 ∙ ap (λ d. N % d) inv.divisor in
+    record {
+      last = j.last;
+      reaches = j.reaches;
+      holds = record {
+        cia = omega (j.cia, inv.cia);
+        values = record {
+          quotient_low = omega (j.gpr r, inv.regs.at_nl, q, inv.small_nl, inv.small_nh);
+          quotient_high = omega (j.gpr (r + 1), inv.regs.at_nh, q, inv.small_nl, inv.small_nh);
+          remainder_low = omega (j.gpr (r + 4), inv.regs.at_rl, m, inv.small_rl, inv.small_rh);
+          remainder_high = omega (j.gpr (r + 5), inv.regs.at_rh, m, inv.small_rl, inv.small_rh);
+        };
+        below = λ i low. j.gpr i ∙ inv.below i low;
+        above = λ i high. j.gpr i ∙ inv.above i high;
+        bytes = j.bytes ∙ inv.bytes;
+        lr = j.lr ∙ inv.lr;
+        ctr = j.ctr ∙ inv.ctr;
+      };
+    }
+
+-- ---- the whole piece
+
+unfoldable pub long_setup : ℕ → List Insn
+long_setup r = Addi (r + 4) 0 0 ∷ Addi (r + 5) 0 0 ∷ Addi (r + 6) 0 128 ∷ []
+
+-- Registers r to r + 3 hold the two halves of the number and the two of the divisor. Of the
+-- four halves that the loop leaves, the one in register r + src is moved to register r.
+unfoldable pub long_tail : (r src : ℕ) → List Insn
+long_tail r src = long_setup r ++ (long_loop r ++ (move r (r + src) ∷ []))
+
+pub long_went :
+    (p : Profile) (rights : Rights) (text : Text) (r src a b c d v : ℕ) (s : Core)
+    → 0 < r
+    → s.gpr r ≡ a
+    → s.gpr (r + 1) ≡ b
+    → s.gpr (r + 2) ≡ c
+    → s.gpr (r + 3) ≡ d
+    → a < 2 ^ 64
+    → b < 2 ^ 64
+    → c < 2 ^ 64
+    → d < 2 ^ 64
+    → 0 < c + 2 ^ 64 * d
+    → ((t : Core) → Quotients r (a + 2 ^ 64 * b) (c + 2 ^ 64 * d) t → t.gpr (r + src) ≡ v)
+    → Lies text s.cia (long_tail r src)
+    → HasCode text rights s.bytes
+    → Went p rights (long_tail r src) r 9 v s
+unfolding long_tail long_setup long_loop turn shift_low shift_high take_divisor choose_digit add_back if_zero_jump close_at len advance set_gpr gpr_or_zero sext
+long_went p rights text r src a b c d v s pos at_a at_b at_c at_d small_a small_b small_c small_d nonzero select lies has =
+    let i1 : Insn = Addi (r + 4) 0 0 in
+    let i2 : Insn = Addi (r + 5) 0 0 in
+    let i3 : Insn = Addi (r + 6) 0 128 in
+    let i4 : Insn = move r (r + src) in
+    let a1 : Core = advance (set_gpr (r + 4) ((gpr_or_zero s 0 + sext 16 0) % 2 ^ 64) s) in
+    let a2 : Core = advance (set_gpr (r + 5) ((gpr_or_zero a1 0 + sext 16 0) % 2 ^ 64) a1) in
+    let a3 : Core = advance (set_gpr (r + 6) ((gpr_or_zero a2 0 + sext 16 128) % 2 ^ 64) a2) in
+    let setup : Straight p rights (long_setup r) s a3 =
+          go i1 _ s a1 a3 (step_addi p rights (r + 4) 0 0 s) refl refl
+            (go i2 _ a1 a2 a3 (step_addi p rights (r + 5) 0 0 a1) refl refl
+              (go i3 [] a2 a3 a3 (step_addi p rights (r + 6) 0 128 a2) refl refl (stop a3))) in
+    let rest : List Insn = long_loop r ++ (i4 ∷ []) in
+    let first : Lies text s.cia (long_setup r) = lies_left text (long_setup r) rest s.cia lies in
+    let a3_cia : a3.cia ≡ s.cia + 4 * len (long_setup r) =
+          straight_ends p rights text (long_setup r) s a3 s.cia setup first refl in
+    let more : Lies text a3.cia rest =
+          lies_at text rest (s.cia + 4 * len (long_setup r)) a3.cia a3_cia
+            (lies_right text (long_setup r) rest s.cia lies) in
+    let loop : Lies text a3.cia (long_loop r) = lies_left text (long_loop r) (i4 ∷ []) a3.cia more in
+    let N : ℕ = a + 2 ^ 64 * b in
+    let D : ℕ = c + 2 ^ 64 * d in
+    let e =
+          loop_rule p rights (Looping a3.cia r N D a3) (Divided a3.cia r N D a3)
+            (long_exit p rights text a3.cia r N D a3 loop has)
+            (long_round p rights text a3.cia r N D a3 loop has pos)
+            128 a3
+            (record {
+              nl = a;
+              nh = b;
+              dl = c;
+              dh = d;
+              rl = 0;
+              rh = 0;
+              t1 = s.gpr (r + 7);
+              t2 = s.gpr (r + 8);
+              regs = record {
+                at_nl = grind at_a;
+                at_nh = grind at_b;
+                at_dl = grind at_c;
+                at_dh = grind at_d;
+                at_rl = grind;
+                at_rh = grind;
+                at_n = grind;
+                at_t1 = grind;
+                at_t2 = grind;
+              };
+              small_nl = small_a;
+              small_nh = small_b;
+              small_dl = small_c;
+              small_dh = small_d;
+              small_rl = omega;
+              small_rh = omega;
+              divisor = refl;
+              inv = divide_first N D (omega (small_a, small_b)) nonzero;
+              few = omega;
+              whole = omega (small_a, small_b);
+              cia = refl;
+              below = λ i low. grind low;
+              above = λ i high. grind high;
+              bytes = refl;
+              lr = refl;
+              ctr = refl;
+            }) in
+    let t = e.last in
+    let f : Core = advance (set_gpr r (t.gpr (r + src)) t) in
+    let last : Lies text t.cia (i4 ∷ []) =
+          lies_at text (i4 ∷ []) (a3.cia + 4 * len (long_loop r)) t.cia (omega e.holds.cia)
+            (lies_right text (long_loop r) (i4 ∷ []) a3.cia more) in
+    let is4 = lies_head text i4 [] t.cia last in
+    record {
+      last = f;
+      reaches =
+        reaches_then p rights s a3 f (straight_reaches p rights text (long_setup r) s a3 setup first has)
+          (reaches_then p rights a3 t f e.reaches
+            (one_reaches p rights text i4 t.cia t f (rw e.holds.bytes has) is4 refl
+              (step_move p rights r (r + src) t)));
+      value = grind (select t e.holds.values);
+      below = λ i low. grind (low, e.holds.below i low);
+      above = λ i high. grind (high, e.holds.above i high);
+      lr = e.holds.lr;
+      ctr = e.holds.ctr;
+      bytes = e.holds.bytes;
+      cia = omega (e.holds.cia, a3_cia, is4.is_low);
+    }

@@ -1,0 +1,1 @@
+commands: 600  stores: 1790  instruction words emitted by AnTT: 36774  commands whose meaning changes memory: 600

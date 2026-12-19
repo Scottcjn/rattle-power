@@ -1,0 +1,8 @@
+e1d35f80b074019e32119c7b65ca35fa696b9c54e971834e2b08f13e10bd1653  call-12345.elf
+a74ef7f5a7bc34389fbd4a68686c6e5f479e3bcdb38870afe54bb1e6d7ff6396  call-777.elf
+call-12345.elf exit status 115
+call-777.elf exit status 81
+ppc64le
+cpu		: POWER9 (raw), altivec supported
+revision	: 2.3 (pvr 004e 1203)
+page size 65536

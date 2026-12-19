@@ -1,0 +1,47 @@
+--- a/rattle/bootstrap/backend/src/Index.antt
++++ b/rattle/bootstrap/backend/src/Index.antt
+@@ -7,7 +7,7 @@
+ from RattleGuarantees.Crates use any_trait_id
+ from RattleLanguage.Limits use CompilationConfig
+ from RattleLanguage.Syntax use Function, FunctionId, Impl, Static, ThreadLocal, TypeDefinition
+-from RattleLanguage.Target use x86_64
++from RattleLanguage.Target use Target, x86_64
+ from RattleMini.Source use Source
+ from native.Bool use eqb, ltb
+ from std.Bool use false, true
+@@ -31,10 +31,10 @@
+   pub statics : Index Static
+   pub thread_locals : Index ThreadLocal
+ 
+-abbrev pub source_of : CompilationConfig → Indices → (main : FunctionId) → Source
+-source_of limits it main = record {
++abbrev pub source_for : Target → CompilationConfig → Indices → (main : FunctionId) → Source
++source_for target limits it main = record {
+   declarations = record {
+-    target = x86_64;
++    target = target;
+     limits = limits;
+     types = find it.types;
+     impls = find it.impls;
+@@ -45,3 +45,6 @@
+   statics = find it.statics;
+   main = main;
+ }
++
++abbrev pub source_of : CompilationConfig → Indices → (main : FunctionId) → Source
++source_of = source_for x86_64
+--- a/rattle/bootstrap/assemble.sh
++++ b/rattle/bootstrap/assemble.sh
+@@ -93,8 +93,10 @@
+ list $listed | define Statics 'List ℕ'
+ 
+ # The theorem's other premise.
+-printf '%s\n' 'from Build.Whole use value as Whole' 'from RattleLanguage.Target use x86_64' 'from std.Path use refl, ◌≡◌' \
+-  'pub value : Whole.declarations.target ≡ x86_64' 'value = refl' > src/Target.antt
++# RATTLE_TARGET names the value of `RattleLanguage.Target` that the program was compiled for.
++target=${RATTLE_TARGET:-x86_64}
++printf '%s\n' 'from Build.Whole use value as Whole' "from RattleLanguage.Target use $target" 'from std.Path use refl, ◌≡◌' \
++  "pub value : Whole.declarations.target ≡ $target" 'value = refl' > src/Target.antt
+ grep -qx 'pub mod Target' src/Lib.antt || echo 'pub mod Target' >> src/Lib.antt
+ "$ANTT" check --step-limit 400000000000 --memory-limit 256GiB src/Target.antt > target.log 2>&1 || { cat target.log >&2; exit 1; }
+ 

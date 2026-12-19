@@ -1,0 +1,162 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- The smallest function under upstream's own `Implements` (RattleFunction.Function, mounted unmodified) and
+-- the convention `aapcs` of A64.Proc.Aapcs: its code is one RET, and in the program every call of it
+-- returns at once a value of no bytes. Nothing of upstream is restated here: `Implements`, `Simulation`,
+-- `IsEntry`, `IsExit`, `IsReturn`, `MayBecome` and `Reaches` are upstream's.
+from A64.Exec use next, step, steps
+from A64.Proc.Aapcs use IsStart, aapcs
+from A64.Proc.Processor use a64, code_byte, fetch, fetched, join
+from A64.Proc.Reaches use model_of, steps_reach
+use A64.State
+from A64.State use set_pc, word_at
+from A64.Up.Calls use enc_ret, step_ret
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.x64_refinement.specs.Convention use Holds, type_of, type_size
+from RattleDenotation.Operations use call
+from RattleFunction.Cache use no_updates
+from RattleFunction.Function use BothMoved, CallSite, CallsThen, Implements, IsExit, routine_of
+from RattleFunction.Operations use resumed
+from RattleFunction.Processor use Encoding, Image, Processor, Setting, program_in
+from RattleFunction.Simulation use Reaches, State, arrives
+from RattleInstances.Program use enter
+from RattleLanguage.Syntax use FunctionId
+from RattleLanguage.Value use Value
+from RattleMachine.Thread use at_node
+from RattleMini.Item use Places
+from RattleTrees.Node use ret
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A value of no bytes is in any register.
+pub record IsEmpty (setting : Setting) (value : Value) : Type 1 where
+  pub small : type_size setting.program.declarations (type_of value) ≤ 8
+  pub held :
+      (Stands : Encoding) (actual : ℕ → ℕ) → Holds setting.program.declarations Stands value actual
+
+-- a byte of the image's code is a byte of the image
+in_image :
+    (inside : Bool) (byte : Option ℕ) (n : ℕ) → cond inside byte none ≡ some n → byte ≡ some n
+in_image true byte n e = e
+in_image false byte n e = absurd (grind e)
+
+-- four bytes that are the image's make the word that the image's code holds
+join_is : (o0 o1 o2 o3 : Option ℕ) (w m0 m1 m2 m3 : ℕ)
+    → join o0 o1 o2 o3 ≡ some w
+    → ((n : ℕ) → o0 ≡ some n → m0 ≡ n)
+    → ((n : ℕ) → o1 ≡ some n → m1 ≡ n)
+    → ((n : ℕ) → o2 ≡ some n → m2 ≡ n)
+    → ((n : ℕ) → o3 ≡ some n → m3 ≡ n)
+    → m0 < 256
+    → m1 < 256
+    → m2 < 256
+    → m3 < 256
+    → m0 + m1 * 256 + m2 * 65536 + m3 * 16777216 ≡ w
+join_is (some a) (some b) (some c) (some d) w m0 m1 m2 m3 e h0 h1 h2 h3 b0 b1 b2 b3 =
+    grind (e, h0 a refl, h1 b refl, h2 c refl, h3 d refl, b0, b1, b2, b3)
+join_is none o1 o2 o3 w m0 m1 m2 m3 e h0 h1 h2 h3 b0 b1 b2 b3 = absurd (grind e)
+join_is (some a) none o2 o3 w m0 m1 m2 m3 e h0 h1 h2 h3 b0 b1 b2 b3 = absurd (grind e)
+join_is (some a) (some b) none o3 w m0 m1 m2 m3 e h0 h1 h2 h3 b0 b1 b2 b3 = absurd (grind e)
+join_is (some a) (some b) (some c) none w m0 m1 m2 m3 e h0 h1 h2 h3 b0 b1 b2 b3 = absurd (grind e)
+
+-- memory that has the image's bytes holds the image's code words (not used below since the model fetches
+-- from its code table; kept for reads of the image's bytes as data)
+pub word_of_image : (image : Image) (m : ℕ → ℕ) (a w : ℕ)
+    → ((x n : ℕ) → image.bytes x ≡ some n → m x ≡ n)
+    → ((x : ℕ) → m x < 256)
+    → fetch image a ≡ some w
+    → word_at m a ≡ w
+unfolding word_at
+word_of_image image m a w has bytes e =
+    join_is (code_byte image a) (code_byte image (a + 1)) (code_byte image (a + 2))
+      (code_byte image (a + 3)) w (m a) (m (a + 1)) (m (a + 2)) (m (a + 3)) e
+      (λ n q. has a n (in_image _ _ n q)) (λ n q. has (a + 1) n (in_image _ _ n q))
+      (λ n q. has (a + 2) n (in_image _ _ n q)) (λ n q. has (a + 3) n (in_image _ _ n q)) (bytes a)
+      (bytes (a + 1)) (bytes (a + 2)) (bytes (a + 3))
+
+mod _ (image : ℕ) (places : Places) (setting : Setting) where
+  abbrev machine : Processor
+  machine = a64 (aapcs image places)
+
+  -- THEOREM. If, in the program, every call of the function returns at once a value of no bytes, and the
+  -- image's code holds RET at each of the function's entries, then the image's code implements the function
+  -- in upstream's sense, under the convention `aapcs`.
+  pub returns_at_once : (id : FunctionId) (result : Value)
+      → IsEmpty setting result
+      → ((site : CallSite)
+          → site.callee.id ≡ id
+          → resumed
+              (enter (program_in setting) (call site.callee site.arguments site.result_type))
+              site.callers
+            ≡ at_node (ret result) site.callers)
+      → ((site : CallSite) (address : ℕ)
+          → site.callee.id ≡ id
+          → setting.image.entry (routine_of site) ≡ some address
+          → fetch setting.image address ≡ some enc_ret)
+      → Implements machine setting id
+  unfolding steps set_pc
+  returns_at_once id result empty returns placed site start is_id entry = record {
+    Invariant = λ now. now ≡ start;
+    at_start = refl;
+    is_kept = λ now same.
+        subst
+          (λ (x : State machine).
+            Reaches machine setting
+              (λ after.
+                IsExit machine setting site start after
+                ⊎ (BothMoved machine setting x after
+                    × ((after ≡ start)
+                        ⊎ CallsThen machine setting (λ (it : State machine). it ≡ start) after)))
+              x)
+          (sym same) leaves;
+  }
+    where
+      s : State.State
+      s = model_of (aapcs image places) setting start
+
+      t : State.State
+      t = set_pc (s.regs 30) s
+
+      leaves :
+          Reaches machine setting
+            (λ after.
+              IsExit machine setting site start after
+              ⊎ (BothMoved machine setting start after
+                  × ((after ≡ start)
+                      ⊎ CallsThen machine setting (λ (it : State machine). it ≡ start) after)))
+            start
+      leaves =
+          let code : fetch setting.image s.pc ≡ some enc_ret =
+            placed site s.pc is_id entry.is_call.is_at in
+          let word : word_at s.code s.pc ≡ enc_ret = fetched setting.image s.pc enc_ret code in
+          let stepped : step s ≡ next t = step_ret s word in
+          let passes : IsStart setting _ site.arguments start.cpu = entry.is_call.passes in
+          steps_reach (aapcs image places) setting _ 1 start t
+            (λ k u h q.
+              let same : s ≡ u = grind (h, q) in
+              subst (λ z. fetch setting.image z.pc ≡ some (word_at z.code z.pc)) same
+                (code ∙ ap some (sym word)))
+            (rw stepped refl)
+            λ fit. arrives (inl (record {
+              result = result;
+              is_returning = entry.has_entered ∙ returns site is_id;
+              is_return = record {
+                in_sync = entry.is_call.in_sync;
+                returns = record {
+                  has_result = (empty.small, empty.held _ _);
+                  is_back = (refl, refl);
+                  keeps_registers = λ k least most. refl;
+                };
+                memory = record {
+                  same_addresses = λ id block is_there visible. (block, is_there, refl, refl);
+                  same_stack_blocks = λ id. refl;
+                  same_private_bytes = λ address kept private. refl;
+                };
+                tables = no_updates;
+              };
+              same_frames = refl;
+            }))

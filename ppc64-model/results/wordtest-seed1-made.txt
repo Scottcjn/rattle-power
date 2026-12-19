@@ -1,0 +1,2 @@
+400 programs, 0 to 507 words; 386 change memory; in all 599 stores done; branch tests 54 zero, 74 not zero; choose tests 178 zero, 163 not zero
+70183748d78a0ecf4b7211736a9a797b80e22c95e9061393fe248344fa469432  bundle.tgz

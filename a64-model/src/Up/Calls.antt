@@ -1,0 +1,265 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The instructions of calls and frames: BL, BLR, RET, the stack pointer moved by a constant, the frame
+-- pointer taken from and given back to the stack pointer, a register stored to and loaded from the stack,
+-- and ADR backward. For each: the word, and what one step of the model does when memory holds that word at
+-- the program counter. Then what a stored word reads back as.
+from A64.Decode use dec_adr, dec_branch_register, decode
+from A64.Exec use add_sub, base_ok, exec, exec_word, next, step, width
+from A64.Insn use AddSubImm, Adr, Branch, BranchRegister, Load, Store
+from A64.State use
+    State, allowed, bump, load, read_sp, read_zr, set_mem, set_pc, set_reg, stored, word_at,
+    write_sp, write_zr
+from A64.Up.Code use enc_addi, enc_store, enc_subi
+from A64.Up.Insns use decoders
+from A64.Up.Loops use Bytes, by_test
+from A64.Word use wadd3, wnot
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Instructions use Bits64
+from native.Bool use eqb
+from std.Bool use false, true
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+-- BL forward by `over` instructions
+unfoldable pub enc_bl : ℕ → ℕ
+enc_bl over = 0x94000000 + over
+
+-- BL backward by `back` instructions
+unfoldable pub enc_bl_back : ℕ → ℕ
+enc_bl_back back = 0x98000000 - back
+
+-- BLR Xrn
+unfoldable pub enc_blr : ℕ → ℕ
+enc_blr rn = 0xd63f0000 + rn * 32
+
+-- RET (through X30)
+unfoldable pub enc_ret : ℕ
+enc_ret = 0xd65f03c0
+
+-- LDR Xrt, [Xrn or SP, #index * 8]
+unfoldable pub enc_ldr : ℕ → ℕ → ℕ → ℕ
+enc_ldr rt rn index = 0xf9400000 + index * 1024 + rn * 32 + rt
+
+-- ADR Xrd, the address `quads` instructions before this one (1 ≤ quads ≤ 2^18)
+unfoldable pub enc_adr_back : ℕ → ℕ → ℕ
+enc_adr_back rd quads = 0x10000000 + (524288 - quads) * 32 + rd
+
+unfoldable pub set_sp : ℕ → State → State
+set_sp v s = record s { sp = v }
+
+dec_bl : (over : ℕ) → over < 2 ^ 25 → decode (enc_bl over) ≡ some (Branch true (over * 4))
+unfolding decoders enc_bl
+dec_bl over h = grind
+
+dec_bl_back : (back : ℕ)
+    → 1 ≤ back
+    → back < 2 ^ 25
+    → decode (enc_bl_back back) ≡ some (Branch true (2 ^ 64 - back * 4))
+unfolding decoders enc_bl_back
+dec_bl_back back h1 h2 = grind
+
+dec_blr : (rn : ℕ) → rn ≤ 30 → decode (enc_blr rn) ≡ some (BranchRegister true rn)
+unfolding decoders enc_blr dec_branch_register
+dec_blr rn h = grind
+
+dec_ret : decode enc_ret ≡ some (BranchRegister false 30)
+unfolding decoders enc_ret dec_branch_register
+dec_ret = grind
+
+dec_ldr : (rt rn index : ℕ)
+    → rt ≤ 30
+    → rn ≤ 31
+    → index < 4096
+    → decode (enc_ldr rt rn index) ≡ some (Load 8 index rn rt)
+unfolding decoders enc_ldr
+dec_ldr rt rn index h1 h2 h3 = grind
+
+dec_adr_back : (rd quads : ℕ)
+    → rd ≤ 30
+    → 1 ≤ quads
+    → quads ≤ 2 ^ 18
+    → decode (enc_adr_back rd quads) ≡ some (Adr (2 ^ 64 - 4 * quads) rd)
+unfolding decoders enc_adr_back dec_adr
+dec_adr_back rd quads h1 h2 h3 = grind
+
+dec_add : (rd rn imm : ℕ)
+    → rd ≤ 31
+    → rn ≤ 31
+    → imm < 4096
+    → decode (enc_addi rd rn imm) ≡ some (AddSubImm true false false false imm rn rd)
+unfolding decoders
+dec_add rd rn imm h1 h2 h3 = grind
+
+dec_sub : (rd rn imm : ℕ)
+    → rd ≤ 31
+    → rn ≤ 31
+    → imm < 4096
+    → decode (enc_subi rd rn imm) ≡ some (AddSubImm true true false false imm rn rd)
+unfolding decoders
+dec_sub rd rn imm h1 h2 h3 = grind
+
+dec_str : (rt index : ℕ)
+    → rt ≤ 30
+    → index < 4096
+    → decode (enc_store Bits64 rt 31 index) ≡ some (Store 8 index 31 rt)
+unfolding decoders
+dec_str rt index h1 h2 = grind
+
+-- BL forward: X30 takes the address after the BL
+pub step_bl : (over : ℕ) (s : State)
+    → over < 2 ^ 25
+    → word_at s.code s.pc ≡ enc_bl over
+    → s.pc + 4 * over < 2 ^ 64
+    → s.pc + 4 < 2 ^ 64
+    → step s ≡ next (set_pc (s.pc + 4 * over) (set_reg 30 (s.pc + 4) s))
+unfolding step exec_word exec
+step_bl over s h l p q = grind (dec_bl over h, q)
+
+-- BL backward
+pub step_bl_back : (back : ℕ) (s : State)
+    → 1 ≤ back
+    → back < 2 ^ 25
+    → word_at s.code s.pc ≡ enc_bl_back back
+    → 4 * back ≤ s.pc
+    → s.pc + 4 < 2 ^ 64
+    → step s ≡ next (set_pc (s.pc - 4 * back) (set_reg 30 (s.pc + 4) s))
+unfolding step exec_word exec
+step_bl_back back s h1 h2 l p q = grind (dec_bl_back back h1 h2, q)
+
+-- BLR: to the address in Xrn, X30 takes the address after the BLR
+pub step_blr : (rn : ℕ) (s : State)
+    → rn ≤ 30
+    → word_at s.code s.pc ≡ enc_blr rn
+    → s.pc + 4 < 2 ^ 64
+    → step s ≡ next (set_pc (s.regs rn) (set_reg 30 (s.pc + 4) s))
+unfolding step exec_word exec read_zr
+step_blr rn s h l q = grind (dec_blr rn h, q)
+
+-- RET: to the address in X30
+pub step_ret : (s : State) → word_at s.code s.pc ≡ enc_ret → step s ≡ next (set_pc (s.regs 30) s)
+unfolding step exec_word exec read_zr
+step_ret s l = grind dec_ret
+
+-- SUB SP, SP, #imm
+pub step_sub_sp : (imm : ℕ) (s : State)
+    → imm < 4096
+    → word_at s.code s.pc ≡ enc_subi 31 31 imm
+    → imm ≤ s.sp
+    → s.sp < 2 ^ 64
+    → step s ≡ next (bump (set_sp (s.sp - imm) s))
+unfolding step exec_word exec width add_sub wadd3 wnot read_sp write_sp set_sp
+step_sub_sp imm s h l p q = grind (dec_sub 31 31 imm omega omega h)
+
+-- ADD SP, SP, #imm
+pub step_add_sp : (imm : ℕ) (s : State)
+    → imm < 4096
+    → word_at s.code s.pc ≡ enc_addi 31 31 imm
+    → s.sp + imm < 2 ^ 64
+    → step s ≡ next (bump (set_sp (s.sp + imm) s))
+unfolding step exec_word exec width add_sub wadd3 wnot read_sp write_sp set_sp
+step_add_sp imm s h l p = grind (dec_add 31 31 imm omega omega h)
+
+-- ADD Xrd, SP, #0: Xrd takes the stack pointer
+pub step_from_sp : (rd : ℕ) (s : State)
+    → rd ≤ 30
+    → word_at s.code s.pc ≡ enc_addi rd 31 0
+    → s.sp < 2 ^ 64
+    → step s ≡ next (bump (set_reg rd s.sp s))
+unfolding step exec_word exec width add_sub wadd3 wnot read_sp write_sp
+step_from_sp rd s h l p = grind (dec_add rd 31 0 omega omega omega)
+
+-- ADD SP, Xrn, #0: the stack pointer takes Xrn
+pub step_to_sp : (rn : ℕ) (s : State)
+    → rn ≤ 30
+    → word_at s.code s.pc ≡ enc_addi 31 rn 0
+    → s.regs rn < 2 ^ 64
+    → step s ≡ next (bump (set_sp (s.regs rn) s))
+unfolding step exec_word exec width add_sub wadd3 wnot read_sp write_sp set_sp
+step_to_sp rn s h l p = grind (dec_add 31 rn 0 omega omega omega)
+
+-- STR Xrt, [SP, #index * 8]
+pub step_store_sp : (rt index : ℕ) (s : State)
+    → rt ≤ 30
+    → index < 4096
+    → word_at s.code s.pc ≡ enc_store Bits64 rt 31 index
+    → s.sp + index * 8 < 2 ^ 64
+    → s.sp % 16 ≡ 0
+    → allowed s.may_write (s.sp + index * 8) 8 ≡ true
+    → step s ≡ next (bump (set_mem (stored 8 (s.sp + index * 8) (s.regs rt) s.mem) s))
+unfolding step exec_word exec read_sp read_zr base_ok
+step_store_sp rt index s h1 h2 l b al ok = grind (dec_str rt index h1 h2)
+
+-- LDR Xrt, [SP, #index * 8]
+pub step_load_sp : (rt index : ℕ) (s : State)
+    → rt ≤ 30
+    → index < 4096
+    → word_at s.code s.pc ≡ enc_ldr rt 31 index
+    → s.sp + index * 8 < 2 ^ 64
+    → s.sp % 16 ≡ 0
+    → allowed s.may_read (s.sp + index * 8) 8 ≡ true
+    → step s ≡ next (bump (set_reg rt (load 8 (s.sp + index * 8) s.mem) s))
+unfolding step exec_word exec read_sp write_zr base_ok
+step_load_sp rt index s h1 h2 l b al ok = grind (dec_ldr rt 31 index h1 omega h2)
+
+-- ADR backward: Xrd takes the address `quads` instructions before this one
+pub step_adr_back : (rd quads : ℕ) (s : State)
+    → rd ≤ 30
+    → 1 ≤ quads
+    → quads ≤ 2 ^ 18
+    → word_at s.code s.pc ≡ enc_adr_back rd quads
+    → 4 * quads ≤ s.pc
+    → s.pc < 2 ^ 64
+    → step s ≡ next (bump (set_reg rd (s.pc - 4 * quads) s))
+unfolding step exec_word exec write_zr
+step_adr_back rd quads s h1 h2 h3 l p q = grind (dec_adr_back rd quads h1 h2 h3)
+
+-- Storing a word changes no byte outside its place.
+pub stored_off : (n a v : ℕ) (m : ℕ → ℕ) (x : ℕ) → (a ≤ x → x < a + n → ⊥) → stored n a v m x ≡ m x
+unfolding stored
+stored_off zero a v m x out = refl
+stored_off (suc n) a v m x out =
+    by_test (eqb x a) (λ e. let same : x ≡ a = grind e in absurd (out (omega same) (omega same)))
+      λ e. rw e (stored_off n (a + 1) (v / 256) m x λ h1 h2. out omega omega)
+
+-- Storing a word keeps every byte below 256.
+pub stored_bytes : (n a v : ℕ) (m : ℕ → ℕ) → Bytes m → Bytes (stored n a v m)
+unfolding stored
+stored_bytes zero a v m bytes x = bytes x
+stored_bytes (suc n) a v m bytes x =
+    by_test (eqb x a) (λ e. rw e omega) λ e. rw e (stored_bytes n (a + 1) (v / 256) m bytes x)
+
+-- what a load reads depends only on the bytes it covers
+pub load_same :
+    (n a : ℕ) (m m' : ℕ → ℕ) → ((x : ℕ) → a ≤ x → x < a + n → m' x ≡ m x) → load n a m' ≡ load n a m
+unfolding load
+load_same zero a m m' same = refl
+load_same (suc n) a m m' same =
+    let here : m' a ≡ m a = same a omega omega in
+    let rest : load n (a + 1) m' ≡ load n (a + 1) m =
+      load_same n (a + 1) m m' λ x h1 h2. same x omega omega in
+    rw here (rw rest refl)
+
+-- the low n bytes of a number
+unfoldable pub low_bytes : ℕ → ℕ → ℕ
+low_bytes zero v = 0
+low_bytes (suc n) v = v % 256 + 256 * low_bytes n (v / 256)
+
+-- A stored word reads back as its low bytes.
+pub load_stored : (n a v : ℕ) (m : ℕ → ℕ) → load n a (stored n a v m) ≡ low_bytes n v
+unfolding load low_bytes
+load_stored zero a v m = refl
+load_stored (suc n) a v m =
+    let first : stored (suc n) a v m a ≡ v % 256 = unfold stored in grind in
+    let rest : load n (a + 1) (stored (suc n) a v m)
+        ≡ load n (a + 1) (stored n (a + 1) (v / 256) m) =
+      load_same n (a + 1) (stored n (a + 1) (v / 256) m) (stored (suc n) a v m) λ x h1 h2.
+        by_test (eqb x a) (λ e. let same : x ≡ a = grind e in absurd (omega (h1, same)))
+          λ e. unfold stored in rw e refl in
+    rw first (rw rest (rw (load_stored n (a + 1) (v / 256) m) omega))
+
+-- eight low bytes of a number below 2^64 are the number
+pub low_eight : (v : ℕ) → v < 2 ^ 64 → low_bytes 8 v ≡ v
+unfolding low_bytes
+low_eight v h = omega

@@ -1,0 +1,18 @@
+c00  programs 40  failures 0  as it must be  (no change)
+c01  programs 40  failures 40  as it must be  (two argument registers spilled in each other's place)
+c02  programs 40  failures 40  as it must be  (the spills are 8 bytes too high)
+c03  programs 40  failures 40  as it must be  (the return address is taken from the saved frame pointer's place)
+c04  programs 40  failures 40  as it must be  (the return address is not popped)
+c05  programs 40  failures 40  as it must be  (the frame pointer is reloaded from the return address's place)
+c06  programs 40  failures 40  as it must be  (the return address is not loaded into X16)
+c07  programs 40  failures 40  as it must be  (the return address is one word too far)
+c08  programs 40  failures 40  as it must be  (the call lowers the stack pointer by 16)
+c09  programs 40  failures 38  as it must be  (the result's address is above the frame pointer)
+c10  programs 40  failures 40  as it must be  (the return address is stored 8 too high)
+c11  programs 40  failures 40  as it must be  (the argument is taken from the next spare word)
+c12  programs 40  failures 40  as it must be  (the argument is stored 8 above its home)
+mutants caught: 12 of 12; unchanged compiler failures: 0; machine: aarch64
+status 0
+CPU implementer	: 0x61
+left in VM folder: 0
+left in Mac folder: 0

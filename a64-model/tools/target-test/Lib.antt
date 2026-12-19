@@ -1,0 +1,14 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Is the native-backend sibling's `aarch64` the same target as upstream's `x86_64`?
+pub mod Power
+from RattleLanguage.Target use Target, aarch64, x86_64
+from std.Path use refl, ◌≡◌
+
+pub aarch64_is_x86_64 : aarch64 ≡ x86_64
+aarch64_is_x86_64 = refl
+
+-- With it, upstream's hypothesis `target ≡ x86_64` holds of a program whose target is `aarch64`.
+pub for_x86 : (target : Target) → target ≡ aarch64 → target ≡ x86_64
+for_x86 target same = same

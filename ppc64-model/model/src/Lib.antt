@@ -1,0 +1,14 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- 64-bit POWER (Power ISA 3.0, little-endian) integer model.
+-- Reading order: Bits, Memory, Core, Insn, Decode, Exec, Machine. `Replay` is for the corpus.
+
+pub mod Bits
+pub mod Core
+pub mod Insn
+pub mod Decode
+pub mod Exec
+pub mod Machine
+pub mod Memory
+pub mod Replay

@@ -1,0 +1,173 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- Instructions in memory, and the decoder's reading of them.
+from A64.Decode use
+    amount_ok, beqb, bit, dec_1a, dec_addsub_imm, dec_addsub_shift, dec_bitfield, dec_branch,
+    dec_branch_if, dec_branch_register, dec_compare_branch, dec_load_store, dec_logical,
+    dec_movwide, dec_muladd, dec_mulhigh, dec_svc, decode, dispatch, field, logop_of, mov_with,
+    movop_of, offset_of, shift_of
+use A64.Insn
+from A64.Insn use
+    AND, AddSubImm, AddSubShift, Bitfield, Branch, BranchIf, BranchRegister, CompareBranch, CondSel,
+    EOR, Insn, LSL, Logical, MOVK, MOVZ, MovWide, MulAdd, ORR, OneSource, TwoSource
+from A64.Small.Instructions use
+    Add, AddImm, Alu, AluOp, And, Bits16, Bits32, Bits64, Bits8, Call, Compare, Divide, Eor, Extend,
+    Half, Instruction, IsValid, Jump, JumpIf, JumpIfNonzero, JumpIfZero, LeadingZeros, Load, LowBit,
+    Movk, Movz, Mul, MulHigh, MulSub, Orr, Q0, Q1, Q2, Q3, Return, Reverse, Set, ShiftLeft,
+    ShiftRight, ShiftRightSigned, SignExtend, Store, Sub, SubImm, Svc, alu_word, byte_count, encode,
+    extend_word, index_of, load_word, sign_extend_word, store_word
+from A64.State use word_at
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from std.Bool use false, true
+from std.Option use Option, some
+from std.Path use ◌≡◌
+
+-- user space on Linux with 48-bit virtual addresses
+abbrev pub IsUserAddress : ℕ → Type 0
+IsUserAddress address = address < 2 ^ 48
+
+-- instruction i lies in memory from `from` to `to`
+pub record Is (bytes : ℕ → ℕ) (i : Instruction) (from to : ℕ) : Type 0 where
+  pub is_valid : IsValid i
+  pub word : word_at bytes from ≡ encode i
+  pub ends : to ≡ from + 4
+  pub is_user : IsUserAddress to
+
+-- the decoder's instruction for an emitted one
+abbrev pub insn_of : Instruction → Insn
+insn_of (Movz r imm q) = MovWide true MOVZ (index_of q) imm r
+insn_of (Movk r imm q) = MovWide true MOVK (index_of q) imm r
+insn_of (Alu Add rd rn rm) = AddSubShift true false false LSL 0 rm rn rd
+insn_of (Alu Sub rd rn rm) = AddSubShift true true false LSL 0 rm rn rd
+insn_of (Alu And rd rn rm) = Logical true AND false LSL 0 rm rn rd
+insn_of (Alu Orr rd rn rm) = Logical true ORR false LSL 0 rm rn rd
+insn_of (Alu Eor rd rn rm) = Logical true EOR false LSL 0 rm rn rd
+insn_of (Mul rd rn rm) = MulAdd true false rm 31 rn rd
+insn_of (AddImm rd rn imm) = AddSubImm true false false false imm rn rd
+insn_of (SubImm rd rn imm) = AddSubImm true true false false imm rn rd
+insn_of (Load w rt base index) = Insn.Load (byte_count w) index base rt
+insn_of (Store w rt base index) = Insn.Store (byte_count w) index base rt
+insn_of (Jump f) = Branch false (offset_of 26 f)
+insn_of (Call f) = Branch true (offset_of 26 f)
+insn_of (JumpIfZero rt f) = CompareBranch true false (offset_of 19 f) rt
+insn_of (JumpIfNonzero rt f) = CompareBranch true true (offset_of 19 f) rt
+insn_of (Compare rn rm) = AddSubShift true true true LSL 0 rm rn 31
+insn_of (JumpIf c f) = BranchIf c (offset_of 19 f)
+insn_of Return = BranchRegister false 30
+insn_of Svc = Insn.Svc 0
+insn_of (Divide rd rn rm) = TwoSource true 2 rm rn rd
+insn_of (ShiftLeft rd rn rm) = TwoSource true 8 rm rn rd
+insn_of (ShiftRight rd rn rm) = TwoSource true 9 rm rn rd
+insn_of (ShiftRightSigned rd rn rm) = TwoSource true 10 rm rn rd
+insn_of (Reverse rd rn) = OneSource true 0 rn rd
+insn_of (LeadingZeros rd rn) = OneSource true 4 rn rd
+insn_of (MulHigh rd rn rm) = Insn.MulHigh true rm rn rd
+insn_of (MulSub rd rn rm ra) = MulAdd true true rm ra rn rd
+insn_of (LowBit rd rn) = Bitfield true 2 0 0 rn rd
+insn_of (Half rd rn) = Bitfield true 2 1 63 rn rd
+insn_of (Extend w rd rn) = Bitfield true 2 0 (8 * byte_count w - 1) rn rd
+insn_of (SignExtend w rd rn) = Bitfield true 0 0 (8 * byte_count w - 1) rn rd
+insn_of (Set rd c) = CondSel true false true 31 c 31 rd
+
+pub unfolding decoding = (decode, dispatch, field, bit, dec_addsub_imm, dec_addsub_shift,
+    dec_logical, dec_movwide, dec_muladd, dec_svc, dec_load_store, dec_branch, dec_branch_if,
+    dec_compare_branch, dec_branch_register, amount_ok, shift_of, logop_of, movop_of, mov_with,
+    encode, alu_word, load_word, store_word)
+
+-- the arithmetic instructions of the second group, or else nothing to show
+abbrev Decoded : Instruction → Type 0
+Decoded (Divide rd rn rm) = decode (encode (Divide rd rn rm)) ≡ some (insn_of (Divide rd rn rm))
+Decoded (ShiftLeft rd rn rm) =
+    decode (encode (ShiftLeft rd rn rm)) ≡ some (insn_of (ShiftLeft rd rn rm))
+Decoded (ShiftRight rd rn rm) =
+    decode (encode (ShiftRight rd rn rm)) ≡ some (insn_of (ShiftRight rd rn rm))
+Decoded (ShiftRightSigned rd rn rm) =
+    decode (encode (ShiftRightSigned rd rn rm)) ≡ some (insn_of (ShiftRightSigned rd rn rm))
+Decoded (Reverse rd rn) = decode (encode (Reverse rd rn)) ≡ some (insn_of (Reverse rd rn))
+Decoded (LeadingZeros rd rn) =
+    decode (encode (LeadingZeros rd rn)) ≡ some (insn_of (LeadingZeros rd rn))
+Decoded (MulHigh rd rn rm) = decode (encode (MulHigh rd rn rm)) ≡ some (insn_of (MulHigh rd rn rm))
+Decoded (MulSub rd rn rm ra) =
+    decode (encode (MulSub rd rn rm ra)) ≡ some (insn_of (MulSub rd rn rm ra))
+Decoded (LowBit rd rn) = decode (encode (LowBit rd rn)) ≡ some (insn_of (LowBit rd rn))
+Decoded (Half rd rn) = decode (encode (Half rd rn)) ≡ some (insn_of (Half rd rn))
+Decoded (Extend w rd rn) = decode (encode (Extend w rd rn)) ≡ some (insn_of (Extend w rd rn))
+Decoded (SignExtend w rd rn) =
+    decode (encode (SignExtend w rd rn)) ≡ some (insn_of (SignExtend w rd rn))
+Decoded (Set rd c) = decode (encode (Set rd c)) ≡ some (insn_of (Set rd c))
+Decoded _ = Unit {0}
+
+more : (i : Instruction) → IsValid i → Decoded i
+unfolding decode dispatch field bit dec_1a dec_bitfield dec_mulhigh dec_muladd beqb encode
+    extend_word sign_extend_word
+more (Divide rd rn rm) v = grind
+more (ShiftLeft rd rn rm) v = grind
+more (ShiftRight rd rn rm) v = grind
+more (ShiftRightSigned rd rn rm) v = grind
+more (Reverse rd rn) v = grind
+more (LeadingZeros rd rn) v = grind
+more (MulHigh rd rn rm) v = grind
+more (MulSub rd rn rm ra) v = grind
+more (LowBit rd rn) v = grind
+more (Half rd rn) v = grind
+more (Extend Bits8 rd rn) v = grind
+more (Extend Bits16 rd rn) v = grind
+more (Extend Bits32 rd rn) v = grind
+more (Extend Bits64 rd rn) v = grind
+more (SignExtend Bits8 rd rn) v = grind
+more (SignExtend Bits16 rd rn) v = grind
+more (SignExtend Bits32 rd rn) v = grind
+more (SignExtend Bits64 rd rn) v = grind
+more (Set rd c) v = grind
+more _ v = tt
+
+-- every emitted instruction's word decodes to it
+pub decodes : (i : Instruction) → IsValid i → decode (encode i) ≡ some (insn_of i)
+unfolding decoding
+decodes (Movz r imm Q0) v = grind
+decodes (Movz r imm Q1) v = grind
+decodes (Movz r imm Q2) v = grind
+decodes (Movz r imm Q3) v = grind
+decodes (Movk r imm Q0) v = grind
+decodes (Movk r imm Q1) v = grind
+decodes (Movk r imm Q2) v = grind
+decodes (Movk r imm Q3) v = grind
+decodes (Alu Add rd rn rm) v = grind
+decodes (Alu Sub rd rn rm) v = grind
+decodes (Alu And rd rn rm) v = grind
+decodes (Alu Orr rd rn rm) v = grind
+decodes (Alu Eor rd rn rm) v = grind
+decodes (Mul rd rn rm) v = grind
+decodes (AddImm rd rn imm) v = grind
+decodes (SubImm rd rn imm) v = grind
+decodes (Load Bits8 rt base index) v = grind
+decodes (Load Bits16 rt base index) v = grind
+decodes (Load Bits32 rt base index) v = grind
+decodes (Load Bits64 rt base index) v = grind
+decodes (Store Bits8 rt base index) v = grind
+decodes (Store Bits16 rt base index) v = grind
+decodes (Store Bits32 rt base index) v = grind
+decodes (Store Bits64 rt base index) v = grind
+decodes (Jump f) v = grind
+decodes (Call f) v = grind
+decodes (JumpIfZero rt f) v = grind
+decodes (JumpIfNonzero rt f) v = grind
+decodes (Compare rn rm) v = grind
+decodes (JumpIf c f) v = grind
+decodes Return v = grind
+decodes Svc v = grind
+decodes (Divide rd rn rm) v = more (Divide rd rn rm) v
+decodes (ShiftLeft rd rn rm) v = more (ShiftLeft rd rn rm) v
+decodes (ShiftRight rd rn rm) v = more (ShiftRight rd rn rm) v
+decodes (ShiftRightSigned rd rn rm) v = more (ShiftRightSigned rd rn rm) v
+decodes (Reverse rd rn) v = more (Reverse rd rn) v
+decodes (LeadingZeros rd rn) v = more (LeadingZeros rd rn) v
+decodes (MulHigh rd rn rm) v = more (MulHigh rd rn rm) v
+decodes (MulSub rd rn rm ra) v = more (MulSub rd rn rm ra) v
+decodes (LowBit rd rn) v = more (LowBit rd rn) v
+decodes (Half rd rn) v = more (Half rd rn) v
+decodes (Extend w rd rn) v = more (Extend w rd rn) v
+decodes (SignExtend w rd rn) v = more (SignExtend w rd rn) v
+decodes (Set rd c) v = more (Set rd c) v

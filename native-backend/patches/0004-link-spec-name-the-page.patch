@@ -1,0 +1,82 @@
+--- a/rattle/compiler/backend/link/specs/Link.antt
++++ b/rattle/compiler/backend/link/specs/Link.antt
+@@ -38,13 +38,18 @@
+ abbrev pub footprint : Contents → ℕ
+ footprint contents = slot_size contents + 24 * length (pointers_of contents)
+ 
++-- What a segment of the image is aligned to: the size of a page of the target's Linux, or of the
++-- largest if it may have several.
++abbrev pub PAGE : ℕ
++PAGE = 4096
++
+ -- The items, a page of headers, and a page of padding for each section.
+ abbrev pub image_size : List Object → ℕ
+-image_size objects = sum_by (λ it. footprint it.contents) (definitions_of objects) + 8 * 4096
++image_size objects = sum_by (λ it. footprint it.contents) (definitions_of objects) + 8 * PAGE
+ 
+ -- What the largest image leaves for the items, beside the headers and padding.
+ abbrev pub max_footprint : ℕ
+-max_footprint = MAX_IMAGE_BYTES - 8 * 4096
++max_footprint = MAX_IMAGE_BYTES - 8 * PAGE
+ 
+ abbrev pub is_code : Contents → Bool
+ is_code (Kind.Code _) = true
+@@ -104,7 +109,7 @@
+   -- Linux also needs room to load the file at an aligned address. The limit allows for a page.
+   pub can_align :
+       let left = max_footprint - sum_by (λ it. footprint it.contents) definitions in
+-      All (λ it. align_of it.contents ≤ left + 4096) definitions
++      All (λ it. align_of it.contents ≤ left + PAGE) definitions
+ 
+ -- ## Names
+ 
+--- a/rattle/compiler/backend/link/specs/Internal/Sections.antt
++++ b/rattle/compiler/backend/link/specs/Internal/Sections.antt
+@@ -4,7 +4,7 @@
+ -- Where each section is, and how much of it an item takes.
+ 
+ from Prim.Native.Nat use max, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
+-from Rattle.link.specs.Link use footprint, slot_size
++from Rattle.link.specs.Link use PAGE, footprint, slot_size
+ from Rattle.link.specs.Types.SectionSizes use Sizes
+ from Rattle.link.specs.Types.SectionWidest use Widest
+ from Rattle.link.types use
+@@ -48,14 +48,14 @@
+ room_for_all section definitions = sum_by (λ it. room_in section it.contents) definitions
+ 
+ abbrev pub in_pages : (size : ℕ) → ℕ
+-in_pages size = (size / 4096 + 1) * 4096
++in_pages size = (size / PAGE + 1) * PAGE
+ 
+ unfoldable pub padding_at : (address align : ℕ) → ℕ
+ padding_at address align = (align - address % align) % align
+ 
+ unfoldable pub moved : Widest → (slot : ℕ) → ℕ
+ moved widest slot =
+-    let spare = widest.align - 4096 in
++    let spare = widest.align - PAGE in
+     cond (ltb slot widest.slot) (slot + (widest.room - spare))
+       (cond (eqb slot widest.slot) 0 (slot - spare))
+ 
+@@ -79,7 +79,7 @@
+ 
+   abbrev pub start_of : Section → ℕ
+   start_of section =
+-      let pointers : ℕ = 4096 in
++      let pointers : ℕ = PAGE in
+       let rodata = pointers + in_pages sizes.pointers in
+       let text = rodata + in_pages sizes.rodata in
+       let variables = text + in_pages sizes.text in
+@@ -121,10 +121,10 @@
+       + sizes.thread_locals
+ 
+   abbrev pub padded_total : ℕ
+-  padded_total = total + 8 * 4096
++  padded_total = total + 8 * PAGE
+ 
+   abbrev pub IsEmpty : Type 0
+-  IsEmpty = (total ≡ 0) × (sizes.align ≡ 4096)
++  IsEmpty = (total ≡ 0) × (sizes.align ≡ PAGE)
+ 
+ pub record Grows (old : Sizes) (added : Contents) (new : Sizes) : Type 0 where
+   pub each : (section : Section) → size_in new section ≡ size_in old section + room_in section added

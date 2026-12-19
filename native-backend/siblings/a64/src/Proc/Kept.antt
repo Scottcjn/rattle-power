@@ -1,0 +1,97 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- What every completed step of the model keeps: the rights, and each byte that may not be written.
+from A64.Decode use decode
+from A64.Exec use
+    Outcome, add_carry, exec, exec_word, fault, logical_imm, next, read_sp_or_zr, step, steps,
+    stuck, trap
+from A64.Insn use
+    AddSubCarry, AddSubExt, AddSubImm, AddSubShift, Adr, Bitfield, Branch, BranchIf, BranchRegister,
+    CompareBranch, CondCompare, CondSel, Extract, Insn, Load, Logical, LogicalImm, MovWide, Mrs,
+    Msr, MulAdd, MulHigh, OneSource, Store, Svc, TwoSource
+from A64.Small.Running use stored_keeps
+from A64.State use
+    State, allowed, bump, read_sp, read_zr, set_flags, set_mem, set_pc, set_reg, stored, word_at,
+    write_sp
+from A64.Steps use model
+from A64.Theorem use step_rights
+from A64.Up.Loops use by_test
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌^◌
+from std.Bool use Bool, false, true
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- an instruction that completes leaves each byte that may not be written
+exec_mem : (i : Insn) (s u : State)
+    → exec i s ≡ next u
+    → (x : ℕ) → s.may_write x ≡ false
+    → u.mem x ≡ s.mem x
+unfolding model bump set_reg set_flags write_sp add_carry logical_imm read_sp_or_zr set_mem set_pc
+exec_mem (AddSubImm sf sub flags sh imm rn rd) s u e x nw = grind_qf
+exec_mem (AddSubShift sf sub flags sh amount rm rn rd) s u e x nw = grind_qf
+exec_mem (Logical sf op invert sh amount rm rn rd) s u e x nw = grind_qf
+exec_mem (MovWide sf op hw imm rd) s u e x nw = grind_qf
+exec_mem (MulAdd sf sub rm ra rn rd) s u e x nw = grind_qf
+exec_mem (Load size imm rn rt) s u e x nw = grind_qf
+exec_mem (AddSubExt sf sub flags rm option imm3 rn rd) s u e x nw = grind_qf
+exec_mem (Adr off rd) s u e x nw = grind_qf
+exec_mem (Mrs rt) s u e x nw = grind_qf
+exec_mem (Msr rt) s u e x nw = grind_qf
+exec_mem (CondSel sf op o2 rm c rn rd) s u e x nw = grind_qf
+exec_mem (TwoSource sf opcode rm rn rd) s u e x nw = grind_qf
+exec_mem (OneSource sf opcode rn rd) s u e x nw = grind_qf
+exec_mem (MulHigh unsigned rm rn rd) s u e x nw = grind_qf
+exec_mem (Bitfield sf opc immr imms rn rd) s u e x nw = grind_qf
+exec_mem (Extract sf rm imms rn rd) s u e x nw = grind_qf
+exec_mem (AddSubCarry sf sub flags rm rn rd) s u e x nw = grind_qf
+exec_mem (CondCompare sf sub immediate m c rn nzcv) s u e x nw = grind_qf
+exec_mem (LogicalImm sf op mask rn rd) s u e x nw = grind_qf
+exec_mem (Svc imm) s u e x nw = absurd grind
+exec_mem (Store size imm rn rt) s u e x nw =
+    let a : ℕ = (read_sp s rn + imm * size) % 2 ^ 64 in
+    by_test (allowed s.may_write a size)
+      (λ ok.
+        let is : u.mem x ≡ stored size a (read_zr s rt) s.mem x = grind_qf (e, ok) in
+        is ∙ stored_keeps size a (read_zr s rt) s.mem s.may_write x ok nw)
+      λ no. absurd (grind_qf (e, no))
+exec_mem (Branch link off) s u e x nw = grind_qf
+exec_mem (BranchIf c off) s u e x nw = grind_qf
+exec_mem (CompareBranch sf nonzero off rt) s u e x nw = grind_qf
+exec_mem (BranchRegister link rn) s u e x nw = grind_qf
+
+pub step_mem : (s u : State) → step s ≡ next u → (x : ℕ) → s.may_write x ≡ false → u.mem x ≡ s.mem x
+step_mem s u e = go (decode (word_at s.mem s.pc)) refl
+  where
+    go : (o : Option Insn)
+        → decode (word_at s.mem s.pc) ≡ o
+        → (x : ℕ) → s.may_write x ≡ false
+        → u.mem x ≡ s.mem x
+    go none q = absurd unfold step in unfold exec_word in grind
+    go (some i) q =
+        let done : exec i s ≡ next u = unfold step in unfold exec_word in grind in
+        exec_mem i s u done
+
+-- any number of completed steps keep the right to write and each byte that may not be written
+pub steps_mem : (k : ℕ) (s u : State)
+    → steps k s ≡ next u
+    → (u.may_write ≡ s.may_write) × ((x : ℕ) → s.may_write x ≡ false → u.mem x ≡ s.mem x)
+unfolding steps
+steps_mem zero s u e = let same : s ≡ u = grind e in rw (← same) (refl, λ x nw. refl)
+steps_mem (suc k) s u e = go (step s) refl λ v. steps_mem k v u
+  where
+    go : (o : Outcome)
+        → step s ≡ o
+        → ((v : State)
+            → steps k v ≡ next u
+            → (u.may_write ≡ v.may_write) × ((x : ℕ) → v.may_write x ≡ false → u.mem x ≡ v.mem x))
+        → (u.may_write ≡ s.may_write) × ((x : ℕ) → s.may_write x ≡ false → u.mem x ≡ s.mem x)
+    go (next v) q ih =
+        let rest : (u.may_write ≡ v.may_write)
+            × ((x : ℕ) → v.may_write x ≡ false → u.mem x ≡ v.mem x) =
+          ih v (grind (q, e)) in
+        let w : v.may_write ≡ s.may_write = (step_rights s v q).1 in
+        (rest.0 ∙ w, λ x nw. rest.1 x (ap (λ f. f x) w ∙ nw) ∙ step_mem s v q x nw)
+    go (trap i v) q ih = absurd (grind (q, e))
+    go stuck q ih = absurd (grind (q, e))
+    go (fault a v) q ih = absurd (grind (q, e))

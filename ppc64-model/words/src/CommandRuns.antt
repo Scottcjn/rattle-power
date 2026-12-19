@@ -1,0 +1,322 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The code of a command changes memory as the command says.
+
+from PPC64.Core use Core, Profile, Rights, advance
+from PPC64.Exec use access_of, byte_count, destination, execute, next
+from PPC64.Insn use Branch, Insn, Store, Width
+from PPC64.Machine use allowed, call_level, done, perform, step_insn, wraps
+from PPC64.Memory use all_pass, stored
+from PPC64Proof.Loaded use HasCode, Lies, Text
+from PPC64Proof.Runs use len
+from PPC64Words.Jumps use
+    Jumped, Parts, either_parts, jump_nonzero, jump_over, jump_zero, one_reaches
+from PPC64Words.Meaning use AllIn, CanCompute, CanRun, Frame, after, value
+from PPC64Words.P64 use command_code, either, height, if_zero_jump, registers, word_code
+from PPC64Words.Pieces use Went, byte_count_fits, effective_plain, len_append, lies_head
+from PPC64Words.Reaches use
+    Reaches, lies_at, lies_left, lies_right, reaches_self, reaches_then
+from PPC64Words.WordRuns use IsAt, word_runs
+from PPC64Words.Words use Command, Word, branch, skip, store, then
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- No byte of the text may be written.
+abbrev pub Protected : Text → Rights → Type 0
+Protected text rights = (address n : ℕ) → text address ≡ some n → rights.writable address ≡ false
+
+-- a store leaves alone every byte that may not be written
+stored_other : (allows : ℕ → Bool) (count address word : ℕ) (bytes : ℕ → ℕ) (x : ℕ)
+    → all_pass allows count address ≡ true
+    → allows x ≡ false
+    → stored count address word bytes x ≡ bytes x
+unfolding stored all_pass
+stored_other allows zero address word bytes x pass deny = refl
+stored_other allows (suc count) address word bytes x pass deny =
+    grind (pass, deny, stored_other allows count (address + 1) (word / 256) bytes x grind deny)
+
+step_store : (p : Profile) (rights : Rights) (w : Width) (s : Core)
+    → all_pass rights.writable (byte_count w) (s.gpr 3) ≡ true
+    → s.gpr 3 + byte_count w ≤ 2 ^ 64
+    → step_insn p rights (Store w 4 3 0) s
+      ≡ done (advance (record s { bytes = stored (byte_count w) (s.gpr 3) (s.gpr 4) s.bytes }))
+unfolding step_insn perform call_level wraps allowed access_of destination next advance execute
+step_store p rights w s pass low =
+    rw (effective_plain 3 s omega (omega (low, byte_count_fits w))) (grind (pass, low))
+
+-- The code of c lies at `cia`, and the processor gets from s to a state `last` at its end,
+-- in which memory is what c makes of the memory of s. The text is still in memory. Of the
+-- registers, those below 3 and those from 3 + registers c on are as in s, and so are LR and
+-- CTR. CR and XER may have changed.
+pub record Performed (p : Profile) (rights : Rights) (text : Text) (frame : Frame) (c : Command) (s : Core) : Type 0 where
+  pub last : Core
+  pub reaches : Reaches p rights s last
+  pub bytes : last.bytes ≡ after frame c s.bytes
+  pub has : HasCode text rights last.bytes
+  pub low : (i : ℕ) → i < 3 → last.gpr i ≡ s.gpr i
+  pub high : (i : ℕ) → 3 + registers c ≤ i → last.gpr i ≡ s.gpr i
+  pub lr : last.lr ≡ s.lr
+  pub ctr : last.ctr ≡ s.ctr
+  pub cia : last.cia ≡ s.cia + 4 * len (command_code c)
+
+-- What the code of a command does from any state at its start.
+abbrev Run : Profile → Rights → Text → Frame → Command → Type 0
+Run p rights text frame c =
+    (s : Core)
+    → Lies text s.cia (command_code c)
+    → HasCode text rights s.bytes
+    → IsAt frame s
+    → CanRun frame rights s.bytes c
+    → Performed p rights text frame c s
+
+-- not zero: the test, the jump to the first command, the command, the jump to the end
+branched_first :
+    (p : Profile) (rights : Rights) (text : Text) (frame : Frame) (test : Word) (a b : Command)
+    (s : Core)
+    → (parts : Parts text s.cia 3 (word_code test 3) (command_code a) (command_code b))
+    → HasCode text rights s.bytes
+    → IsAt frame s
+    → max (height test) (max (registers a) (registers b)) ≤ 10
+    → len (command_code b) + 1 < 2 ^ 23
+    → (t : Went p rights (word_code test 3) 3 (height test) (value frame s.bytes test) s)
+    → eqb (value frame s.bytes test) 0 ≡ false
+    → CanRun frame rights s.bytes a
+    → Run p rights text frame a
+    → Performed p rights text frame (branch test a b) s
+unfolding command_code registers after
+branched_first p rights text frame test a b s parts has at fits short t nonzero can run =
+    let rest = command_code a ++ (Branch (len (command_code b) + 1) false false ∷ command_code b) in
+    let j : Jumped p rights t.last (t.last.cia + 12) =
+          jump_nonzero p rights text 3 (len (command_code a) + 2) rest t.last
+            (lies_at text (if_zero_jump 3 (len (command_code a) + 2) ++ rest)
+              (s.cia + 4 * len (word_code test 3)) t.last.cia t.cia parts.jump)
+            (rw t.bytes has) (rw t.value nonzero) in
+    let same : j.last.bytes ≡ s.bytes = j.bytes ∙ t.bytes in
+    let w : Performed p rights text frame a j.last =
+          run j.last
+            (lies_at text (command_code a) (s.cia + 4 * len (word_code test 3) + 12) j.last.cia
+              (omega (j.cia, t.cia)) parts.first)
+            (rw same has)
+            (record {
+              pointer = j.gpr 31 ∙ t.above 31 omega ∙ at.pointer;
+              thread = j.gpr 13 ∙ t.above 13 omega ∙ at.thread;
+              pointer_small = at.pointer_small;
+              thread_small = at.thread_small;
+            })
+            (rw same can) in
+    let o : Jumped p rights w.last (w.last.cia + 4 * (len (command_code b) + 1)) =
+          jump_over p rights text (len (command_code b) + 1) (command_code b) w.last
+            (lies_at text (Branch (len (command_code b) + 1) false false ∷ command_code b)
+              (s.cia + 4 * len (word_code test 3) + 12 + 4 * len (command_code a)) w.last.cia
+              (omega (w.cia, j.cia, t.cia)) parts.over)
+            w.has short (omega (w.cia, j.cia, t.cia, parts.is_low)) in
+    record {
+      last = o.last;
+      reaches =
+        reaches_then p rights s t.last o.last t.reaches
+          (reaches_then p rights t.last j.last o.last j.reaches
+            (reaches_then p rights j.last w.last o.last w.reaches o.reaches));
+      bytes = rw nonzero (o.bytes ∙ w.bytes ∙ ap (after frame a) same);
+      has = rw o.bytes w.has;
+      low = λ i h. o.gpr i ∙ w.low i h ∙ j.gpr i ∙ t.below i h;
+      high = λ i h. o.gpr i ∙ w.high i omega ∙ j.gpr i ∙ t.above i omega;
+      lr = o.lr ∙ w.lr ∙ j.lr ∙ t.lr;
+      ctr = o.ctr ∙ w.ctr ∙ j.ctr ∙ t.ctr;
+      cia = omega (o.cia, w.cia, j.cia, t.cia, parts.length);
+    }
+
+-- zero: the test, the jump to the second command, the command
+branched_second :
+    (p : Profile) (rights : Rights) (text : Text) (frame : Frame) (test : Word) (a b : Command)
+    (s : Core)
+    → (parts : Parts text s.cia 3 (word_code test 3) (command_code a) (command_code b))
+    → HasCode text rights s.bytes
+    → IsAt frame s
+    → max (height test) (max (registers a) (registers b)) ≤ 10
+    → len (command_code a) + 2 < 2 ^ 23
+    → (t : Went p rights (word_code test 3) 3 (height test) (value frame s.bytes test) s)
+    → eqb (value frame s.bytes test) 0 ≡ true
+    → CanRun frame rights s.bytes b
+    → Run p rights text frame b
+    → Performed p rights text frame (branch test a b) s
+unfolding command_code registers after
+branched_second p rights text frame test a b s parts has at fits short t is_zero can run =
+    let rest = command_code a ++ (Branch (len (command_code b) + 1) false false ∷ command_code b) in
+    let j : Jumped p rights t.last (t.last.cia + 8 + 4 * (len (command_code a) + 2)) =
+          jump_zero p rights text 3 (len (command_code a) + 2) rest t.last
+            (lies_at text (if_zero_jump 3 (len (command_code a) + 2) ++ rest)
+              (s.cia + 4 * len (word_code test 3)) t.last.cia t.cia parts.jump)
+            (rw t.bytes has) (rw t.value is_zero) short (omega (t.cia, parts.is_low)) in
+    let same : j.last.bytes ≡ s.bytes = j.bytes ∙ t.bytes in
+    let w : Performed p rights text frame b j.last =
+          run j.last
+            (lies_at text (command_code b)
+              (s.cia + 4 * len (word_code test 3) + 12 + 4 * len (command_code a) + 4) j.last.cia
+              (omega (j.cia, t.cia)) parts.second)
+            (rw same has)
+            (record {
+              pointer = j.gpr 31 ∙ t.above 31 omega ∙ at.pointer;
+              thread = j.gpr 13 ∙ t.above 13 omega ∙ at.thread;
+              pointer_small = at.pointer_small;
+              thread_small = at.thread_small;
+            })
+            (rw same can) in
+    record {
+      last = w.last;
+      reaches =
+        reaches_then p rights s t.last w.last t.reaches
+          (reaches_then p rights t.last j.last w.last j.reaches w.reaches);
+      bytes = rw is_zero (w.bytes ∙ ap (after frame b) same);
+      has = w.has;
+      low = λ i h. w.low i h ∙ j.gpr i ∙ t.below i h;
+      high = λ i h. w.high i omega ∙ j.gpr i ∙ t.above i omega;
+      lr = w.lr ∙ j.lr ∙ t.lr;
+      ctr = w.ctr ∙ j.ctr ∙ t.ctr;
+      cia = omega (w.cia, j.cia, t.cia, parts.length);
+    }
+
+branched :
+    (p : Profile) (rights : Rights) (text : Text) (frame : Frame) (test : Word) (a b : Command)
+    (s : Core) (zero : Bool)
+    → eqb (value frame s.bytes test) 0 ≡ zero
+    → (parts : Parts text s.cia 3 (word_code test 3) (command_code a) (command_code b))
+    → HasCode text rights s.bytes
+    → IsAt frame s
+    → max (height test) (max (registers a) (registers b)) ≤ 10
+    → len (command_code a) + 2 < 2 ^ 23
+    → len (command_code b) + 1 < 2 ^ 23
+    → Went p rights (word_code test 3) 3 (height test) (value frame s.bytes test) s
+    → (zero ≡ false → CanRun frame rights s.bytes a)
+    → (zero ≡ true → CanRun frame rights s.bytes b)
+    → Run p rights text frame a
+    → Run p rights text frame b
+    → Performed p rights text frame (branch test a b) s
+branched p rights text frame test a b s false e parts has at fits short_a short_b t can_a can_b run_a run_b =
+    branched_first p rights text frame test a b s parts has at fits short_b t e (can_a refl) run_a
+branched p rights text frame test a b s true e parts has at fits short_a short_b t can_a can_b run_a run_b =
+    branched_second p rights text frame test a b s parts has at fits short_a t e (can_b refl) run_b
+
+-- The theorem of this layer. The code of a command, where it lies at `cia` in a text that is
+-- in memory and may be run but not written, takes the processor to the end of the code, and
+-- memory is then what the command makes of it.
+pub command_runs :
+    (p : Profile) (rights : Rights) (text : Text) (frame : Frame)
+    → Protected text rights
+    → (c : Command)
+    → registers c ≤ 10
+    → len (command_code c) < 2 ^ 22
+    → (s : Core)
+    → Lies text s.cia (command_code c)
+    → HasCode text rights s.bytes
+    → IsAt frame s
+    → CanRun frame rights s.bytes c
+    → Performed p rights text frame c s
+unfolding command_code registers after CanRun len advance
+command_runs p rights text frame protected skip fits short s lies has at can = record {
+  last = s;
+  reaches = reaches_self p rights s;
+  bytes = refl;
+  has = has;
+  low = λ i h. refl;
+  high = λ i h. refl;
+  lr = refl;
+  ctr = refl;
+  cia = omega;
+}
+command_runs p rights text frame protected (then a b) fits short s lies has at can =
+    let lengths = len_append (command_code a) (command_code b) in
+    let x : Performed p rights text frame a s =
+          command_runs p rights text frame protected a omega (omega (short, lengths)) s
+            (lies_left text (command_code a) (command_code b) s.cia lies) has at can.0 in
+    let y : Performed p rights text frame b x.last =
+          command_runs p rights text frame protected b omega (omega (short, lengths)) x.last
+            (lies_at text (command_code b) (s.cia + 4 * len (command_code a)) x.last.cia x.cia
+              (lies_right text (command_code a) (command_code b) s.cia lies))
+            x.has
+            (record {
+              pointer = x.high 31 omega ∙ at.pointer;
+              thread = x.high 13 omega ∙ at.thread;
+              pointer_small = at.pointer_small;
+              thread_small = at.thread_small;
+            })
+            (rw x.bytes can.1) in
+    record {
+      last = y.last;
+      reaches = reaches_then p rights s x.last y.last x.reaches y.reaches;
+      bytes = y.bytes ∙ ap (after frame b) x.bytes;
+      has = y.has;
+      low = λ i h. y.low i h ∙ x.low i h;
+      high = λ i h. y.high i omega ∙ x.high i omega;
+      lr = y.lr ∙ x.lr;
+      ctr = y.ctr ∙ x.ctr;
+      cia = omega (y.cia, x.cia, lengths);
+    }
+command_runs p rights text frame protected (branch test a b) fits short s lies has at can =
+    let parts = either_parts text s.cia 3 (word_code test 3) (command_code a) (command_code b) lies in
+    branched p rights text frame test a b s (eqb (value frame s.bytes test) 0) refl parts has at fits
+      (omega (short, parts.length)) (omega (short, parts.length))
+      (word_runs p rights text frame test 3 omega omega (omega (short, parts.length)) s parts.before
+        has at can.0)
+      can.1 can.2
+      (command_runs p rights text frame protected a omega (omega (short, parts.length)))
+      (command_runs p rights text frame protected b omega (omega (short, parts.length)))
+command_runs p rights text frame protected (store w to v) fits short s lies has at can =
+    let i : Insn = Store w 4 3 0 in
+    let xs = word_code to 3 in
+    let ys = word_code v 4 in
+    let l1 = len_append xs (ys ++ (i ∷ [])) in
+    let l2 = len_append ys (i ∷ []) in
+    let a : Went p rights xs 3 (height to) (value frame s.bytes to) s =
+          word_runs p rights text frame to 3 omega omega (omega (short, l1, l2)) s
+            (lies_left text xs (ys ++ (i ∷ [])) s.cia lies) has at can.0 in
+    let rest : Lies text a.last.cia (ys ++ (i ∷ [])) =
+          lies_at text (ys ++ (i ∷ [])) (s.cia + 4 * len xs) a.last.cia a.cia
+            (lies_right text xs (ys ++ (i ∷ [])) s.cia lies) in
+    let b : Went p rights ys 4 (height v) (value frame a.last.bytes v) a.last =
+          word_runs p rights text frame v 4 omega omega (omega (short, l1, l2)) a.last
+            (lies_left text ys (i ∷ []) a.last.cia rest)
+            (rw a.bytes has)
+            (record {
+              pointer = a.above 31 omega ∙ at.pointer;
+              thread = a.above 13 omega ∙ at.thread;
+              pointer_small = at.pointer_small;
+              thread_small = at.thread_small;
+            })
+            (rw a.bytes can.1) in
+    let m = b.last in
+    let same : m.bytes ≡ s.bytes = b.bytes ∙ a.bytes in
+    let to_is : m.gpr 3 ≡ value frame s.bytes to = b.below 3 omega ∙ a.value in
+    let value_is : m.gpr 4 ≡ value frame s.bytes v = b.value ∙ ap (λ x. value frame x v) a.bytes in
+    let here : Lies text m.cia (i ∷ []) =
+          lies_at text (i ∷ []) (a.last.cia + 4 * len ys) m.cia b.cia
+            (lies_right text ys (i ∷ []) a.last.cia rest) in
+    let is = lies_head text i [] m.cia here in
+    let pass : all_pass rights.writable (byte_count w) (m.gpr 3) ≡ true = rw to_is can.2.pass in
+    let t = advance (record m { bytes = stored (byte_count w) (m.gpr 3) (m.gpr 4) m.bytes }) in
+    let has_m : HasCode text rights m.bytes = rw same has in
+    record {
+      last = t;
+      reaches =
+        reaches_then p rights s a.last t a.reaches
+          (reaches_then p rights a.last m t b.reaches
+            (one_reaches p rights text i m.cia m t has_m is refl
+              (step_store p rights w m pass (omega (to_is, can.2.is_low)))));
+      bytes = rw (to_is, value_is, same) refl;
+      has = record {
+        byte = λ address n e.
+          stored_other rights.writable (byte_count w) (m.gpr 3) (m.gpr 4) m.bytes address pass
+            (protected address n e)
+            ∙ has_m.byte address n e;
+        may_run = has.may_run;
+      };
+      low = λ j h. b.below j omega ∙ a.below j h;
+      high = λ j h. b.above j omega ∙ a.above j omega;
+      lr = b.lr ∙ a.lr;
+      ctr = b.ctr ∙ a.ctr;
+      cia = omega (b.cia, a.cia, l1, l2, is.is_low);
+    }

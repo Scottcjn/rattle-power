@@ -1,0 +1,29 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- Files that check only against the patched scratch copy of upstream (tools/rebase_slice.sh): what the
+-- A64 processor needs to stand where upstream's bootstrap proof has a `Chip`, and the first theorems
+-- that join upstream's invariant to A64 code.
+pub mod Bridge
+pub mod Chip
+pub mod Overflows
+pub mod Owed
+pub mod Prologue
+pub mod Returning
+pub mod Walk
+pub mod Simulates
+pub mod Runs
+pub mod Seat
+pub mod Simple
+pub mod Statement
+pub mod Steps
+pub mod Target
+pub mod Receive
+pub mod Spilled
+pub mod Plain
+pub mod Example
+pub mod ExampleConstant
+pub mod Function
+pub mod Opens
+pub mod Enters

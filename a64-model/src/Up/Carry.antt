@@ -1,0 +1,399 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- ADCS, SBCS and CSEL: what the instruction words do in the model, and the two-word arithmetic they give.
+-- The division of two-word numbers (A64.Up.Divide) is made of these.
+from A64.Decode use
+    amount_ok, beqb, bit, dec_1a, dec_addsub_imm, dec_addsub_shift, dec_bitfield, dec_branch,
+    dec_compare_branch, dec_load_store, dec_muladd, dec_mulhigh, decode, dispatch, field, shift_of
+from A64.Exec use add_carry, add_sub, exec, holds, next, other, plain, plain_word, shifted, width
+from A64.Insn use AddSubCarry, AddSubShift, CondSel, LSL
+from A64.State use State, bump, read_zr, set_flags, set_reg, write_zr
+from A64.Up.Code use enc_adcs, enc_cmp, enc_csel, enc_cset, enc_sbcs, enc_subi
+from A64.Up.Insns use step_subi
+from A64.Up.Loops use by_test
+from A64.Up.Run use Same
+from A64.Word use beq, carry3, lsl, msb, over3, trunc, wadd3, wnot
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, true
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+dec_adcs : (rd rn rm : ℕ)
+    → rd ≤ 31
+    → rn ≤ 31
+    → rm ≤ 31
+    → decode (enc_adcs rd rn rm) ≡ some (AddSubCarry true false true rm rn rd)
+unfolding decode dispatch field bit dec_1a dec_bitfield dec_branch dec_compare_branch dec_load_store
+    dec_mulhigh dec_muladd dec_addsub_shift beqb dec_addsub_imm enc_adcs
+dec_adcs rd rn rm h1 h2 h3 = grind
+
+dec_sbcs : (rd rn rm : ℕ)
+    → rd ≤ 31
+    → rn ≤ 31
+    → rm ≤ 31
+    → decode (enc_sbcs rd rn rm) ≡ some (AddSubCarry true true true rm rn rd)
+unfolding decode dispatch field bit dec_1a dec_bitfield dec_branch dec_compare_branch dec_load_store
+    dec_mulhigh dec_muladd dec_addsub_shift beqb dec_addsub_imm enc_sbcs
+dec_sbcs rd rn rm h1 h2 h3 = grind
+
+-- the carry flag as a number
+unfoldable pub carry_in : State → ℕ
+carry_in s = cond s.flag_c 1 0
+
+-- ADCS: the register gets the sum with the carry at 64 bits, and the carry flag is the carry out of it.
+pub step_adcs : (rd rn rm : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → rm ≤ 30
+    → s.regs rn < 2 ^ 64
+    → s.regs rm < 2 ^ 64
+    → plain_word (enc_adcs rd rn rm) s
+      ≡ next (bump (
+          set_flags
+            (msb 64 ((s.regs rn + s.regs rm + carry_in s) % 2 ^ 64))
+            (eqb ((s.regs rn + s.regs rm + carry_in s) % 2 ^ 64) 0)
+            (leb (2 ^ 64) (s.regs rn + s.regs rm + carry_in s))
+            (over3 64 (s.regs rn) (s.regs rm) (carry_in s))
+            (set_reg rd ((s.regs rn + s.regs rm + carry_in s) % 2 ^ 64) s)))
+unfolding plain_word plain exec width read_zr write_zr add_carry wadd3 carry3 carry_in
+step_adcs rd rn rm s h1 h2 h3 b1 b2 = grind (dec_adcs rd rn rm omega omega omega)
+
+-- SBCS: the register gets x + (2^64 - 1 - y) + carry at 64 bits, and the carry flag is the carry out of it
+-- (set when there is no borrow).
+pub step_sbcs : (rd rn rm : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → rm ≤ 30
+    → s.regs rn < 2 ^ 64
+    → s.regs rm < 2 ^ 64
+    → plain_word (enc_sbcs rd rn rm) s
+      ≡ next (bump (
+          set_flags
+            (msb 64 ((s.regs rn + (2 ^ 64 - 1 - s.regs rm) + carry_in s) % 2 ^ 64))
+            (eqb ((s.regs rn + (2 ^ 64 - 1 - s.regs rm) + carry_in s) % 2 ^ 64) 0)
+            (leb (2 ^ 64) (s.regs rn + (2 ^ 64 - 1 - s.regs rm) + carry_in s))
+            (over3 64 (s.regs rn) (2 ^ 64 - 1 - s.regs rm) (carry_in s))
+            (set_reg rd ((s.regs rn + (2 ^ 64 - 1 - s.regs rm) + carry_in s) % 2 ^ 64) s)))
+unfolding plain_word plain exec width read_zr write_zr add_carry wadd3 carry3 carry_in wnot
+step_sbcs rd rn rm s h1 h2 h3 b1 b2 = grind (dec_sbcs rd rn rm omega omega omega)
+
+-- Two ADCS in a row add two-word numbers: with c the carry out of the low words, the two results are the sum
+-- at 128 bits.
+pub long_sum : (xl xh yl yh c low high carry : ℕ)
+    → xl < 2 ^ 64
+    → xh < 2 ^ 64
+    → yl < 2 ^ 64
+    → yh < 2 ^ 64
+    → c ≤ 1
+    → low ≡ (xl + yl + c) % 2 ^ 64
+    → carry ≡ (xl + yl + c) / 2 ^ 64
+    → high ≡ (xh + yh + carry) % 2 ^ 64
+    → low + 2 ^ 64 * high ≡ (xl + 2 ^ 64 * xh + (yl + 2 ^ 64 * yh) + c) % 2 ^ 128
+long_sum xl xh yl yh c low high carry h1 h2 h3 h4 h5 e1 e2 e3 = omega (e1, e2, e3)
+
+-- Two SBCS in a row subtract two-word numbers when the carry flag is set before the first: the two results
+-- are the difference at 128 bits, and the last carry out is 1 exactly when nothing was borrowed.
+pub long_difference : (xl xh yl yh low high carry last : ℕ)
+    → xl < 2 ^ 64
+    → xh < 2 ^ 64
+    → yl < 2 ^ 64
+    → yh < 2 ^ 64
+    → low ≡ (xl + (2 ^ 64 - 1 - yl) + 1) % 2 ^ 64
+    → carry ≡ (xl + (2 ^ 64 - 1 - yl) + 1) / 2 ^ 64
+    → high ≡ (xh + (2 ^ 64 - 1 - yh) + carry) % 2 ^ 64
+    → last ≡ (xh + (2 ^ 64 - 1 - yh) + carry) / 2 ^ 64
+    → (yl + 2 ^ 64 * yh ≤ xl + 2 ^ 64 * xh
+        → (last ≡ 1) × (low + 2 ^ 64 * high ≡ xl + 2 ^ 64 * xh - (yl + 2 ^ 64 * yh)))
+      × (xl + 2 ^ 64 * xh < yl + 2 ^ 64 * yh
+          → (last ≡ 0) × (low + 2 ^ 64 * high ≡ xl + 2 ^ 64 * xh + 2 ^ 128 - (yl + 2 ^ 64 * yh)))
+long_difference xl xh yl yh low high carry last h1 h2 h3 h4 e1 e2 e3 e4 =
+    (λ le. (omega (e1, e2, e3, e4), omega (e1, e2, e3, e4)),
+      λ lt. (omega (e1, e2, e3, e4), omega (e1, e2, e3, e4)))
+
+dec_csel : (rd rn rm c : ℕ)
+    → rd ≤ 31
+    → rn ≤ 31
+    → rm ≤ 31
+    → c ≤ 15
+    → decode (enc_csel rd rn rm c) ≡ some (CondSel true false false rm c rn rd)
+unfolding decode dispatch field bit dec_1a dec_bitfield dec_branch dec_compare_branch dec_load_store
+    dec_mulhigh dec_muladd dec_addsub_shift beqb dec_addsub_imm enc_csel
+dec_csel rd rn rm c h1 h2 h3 h4 = grind
+
+dec_cset : (rd c : ℕ)
+    → rd ≤ 31
+    → c ≤ 15
+    → decode (enc_cset rd c) ≡ some (CondSel true false true 31 c 31 rd)
+unfolding decode dispatch field bit dec_1a dec_bitfield dec_branch dec_compare_branch dec_load_store
+    dec_mulhigh dec_muladd dec_addsub_shift beqb dec_addsub_imm enc_cset
+dec_cset rd c h1 h2 = grind
+
+dec_cmp : (rn rm : ℕ)
+    → rn ≤ 31
+    → rm ≤ 31
+    → decode (enc_cmp rn rm) ≡ some (AddSubShift true true true LSL 0 rm rn 31)
+unfolding decode dispatch field bit dec_1a dec_bitfield dec_branch dec_compare_branch dec_load_store
+    dec_mulhigh dec_muladd dec_addsub_shift beqb dec_addsub_imm enc_cmp amount_ok shift_of
+dec_cmp rn rm h1 h2 = grind
+
+-- CSEL on the carry flag: Xrn if it is set, else Xrm. The flags stay.
+pub step_csel_cs : (rd rn rm : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → rm ≤ 30
+    → s.regs rn < 2 ^ 64
+    → s.regs rm < 2 ^ 64
+    → plain_word (enc_csel rd rn rm 2) s
+      ≡ next (bump (set_reg rd (cond s.flag_c (s.regs rn) (s.regs rm)) s))
+unfolding plain_word plain exec width read_zr write_zr other trunc holds
+step_csel_cs rd rn rm s h1 h2 h3 b1 b2 = grind (dec_csel rd rn rm 2 omega omega omega omega)
+
+-- CSET Xrd, CS: the carry flag as a number. The flags stay.
+pub step_cset_cs : (rd : ℕ) (s : State)
+    → rd ≤ 30
+    → plain_word (enc_cset rd 3) s ≡ next (bump (set_reg rd (carry_in s) s))
+unfolding plain_word plain exec width read_zr write_zr other trunc holds carry_in
+step_cset_cs rd s h = grind (dec_cset rd 3 omega omega)
+
+-- CMP Xrn, Xrn sets the carry flag.
+pub step_cmp_self : (rn : ℕ) (s : State)
+    → rn ≤ 30
+    → s.regs rn < 2 ^ 64
+    → (t : State) × (plain_word (enc_cmp rn rn) s ≡ next (bump t))
+      × (t.flag_c ≡ true)
+      × (t.regs ≡ s.regs)
+      × (t.sp ≡ s.sp)
+      × (t.mem ≡ s.mem)
+      × (t.may_read ≡ s.may_read)
+      × (t.may_write ≡ s.may_write)
+unfolding plain_word plain exec width read_zr write_zr add_sub shifted msb wadd3 wnot lsl carry3
+    over3 beq trunc set_flags
+step_cmp_self rn s h b =
+    (set_flags (msb 64 (wadd3 64 (s.regs rn) (wnot 64 (s.regs rn)) 1))
+        (eqb (wadd3 64 (s.regs rn) (wnot 64 (s.regs rn)) 1) 0) true
+        (over3 64 (s.regs rn) (wnot 64 (s.regs rn)) 1) s,
+      grind (dec_cmp rn rn omega omega), refl, refl, refl, refl, refl, refl)
+
+-- SBCS Xrd, Xrn, XZR: subtracts 0 with borrow
+pub step_sbcs_zero : (rd rn : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → s.regs rn < 2 ^ 64
+    → plain_word (enc_sbcs rd rn 31) s
+      ≡ next (bump (
+          set_flags
+            (msb 64 ((s.regs rn + (2 ^ 64 - 1) + carry_in s) % 2 ^ 64))
+            (eqb ((s.regs rn + (2 ^ 64 - 1) + carry_in s) % 2 ^ 64) 0)
+            (leb (2 ^ 64) (s.regs rn + (2 ^ 64 - 1) + carry_in s))
+            (over3 64 (s.regs rn) (2 ^ 64 - 1) (carry_in s))
+            (set_reg rd ((s.regs rn + (2 ^ 64 - 1) + carry_in s) % 2 ^ 64) s)))
+unfolding plain_word plain exec width read_zr write_zr add_carry wadd3 carry3 carry_in wnot
+step_sbcs_zero rd rn s h1 h2 b = grind (dec_sbcs rd rn 31 omega omega omega)
+
+-- a carry out, as a number
+pub carry_div : (n : ℕ) → n < 2 ^ 65 → cond (leb (2 ^ 64) n) 1 0 ≡ n / 2 ^ 64
+carry_div n h =
+    by_test (leb (2 ^ 64) n) (λ yes'. let le : 2 ^ 64 ≤ n = grind yes' in rw yes' (omega (le, h)))
+      λ no'. let lt : n < 2 ^ 64 = grind no' in rw no' (omega lt)
+
+-- What an instruction that writes register rd leaves alone. (The flags and the program counter are not here.)
+pub record Kept (rd : ℕ) (s t : State) : Type 0 where
+  pub below : (k : ℕ) → k < rd → t.regs k ≡ s.regs k
+  pub above : (k : ℕ) → rd < k → t.regs k ≡ s.regs k
+  pub sp : t.sp ≡ s.sp
+  pub mem : t.mem ≡ s.mem
+  pub may_read : t.may_read ≡ s.may_read
+  pub may_write : t.may_write ≡ s.may_write
+
+kept_set : (rd v : ℕ) (s : State) → Kept rd s (bump (set_reg rd v s))
+unfolding bump set_reg
+kept_set rd v s = record {
+  below = λ k h. grind;
+  above = λ k h. grind;
+  sp = refl;
+  mem = refl;
+  may_read = refl;
+  may_write = refl;
+}
+
+kept_flags :
+    (rd v : ℕ) (n z c o : Bool) (s : State) → Kept rd s (bump (set_flags n z c o (set_reg rd v s)))
+unfolding bump set_reg set_flags
+kept_flags rd v n z c o s = record {
+  below = λ k h. grind;
+  above = λ k h. grind;
+  sp = refl;
+  mem = refl;
+  may_read = refl;
+  may_write = refl;
+}
+
+got_flags : (rd v : ℕ) (n z c o : Bool) (s : State)
+    → (bump (set_flags n z c o (set_reg rd v s))).regs rd ≡ v
+unfolding bump set_reg set_flags
+got_flags rd v n z c o s = grind
+
+got_set : (rd v : ℕ) (s : State) → (bump (set_reg rd v s)).regs rd ≡ v
+unfolding bump set_reg
+got_set rd v s = grind
+
+-- a write to one of X(d+1) .. X17 keeps what `Same d` names
+pub same_of : (d rd : ℕ) (s t : State) → d < rd → rd ≤ 17 → Kept rd s t → Same d s t
+same_of d rd s t h1 h2 k = record {
+  low = λ j h. k.below j omega;
+  high = λ j h. k.above j omega;
+  sp = k.sp;
+  mem = k.mem;
+  may_read = k.may_read;
+  may_write = k.may_write;
+}
+
+flag_small : (flag : Bool) → cond flag 1 0 ≤ 1
+flag_small true = omega
+flag_small false = omega
+
+pub carry_small : (s : State) → carry_in s ≤ 1
+unfolding carry_in
+carry_small s = flag_small s.flag_c
+
+-- ADCS: the sum's low 64 bits in Xrd, the carry out in the carry flag
+abbrev pub Adds : (rd rn rm : ℕ) → State → Type 0
+Adds rd rn rm s =
+    (t : State) × (plain_word (enc_adcs rd rn rm) s ≡ next t)
+    × Kept rd s t
+    × (t.regs rd ≡ (s.regs rn + s.regs rm + carry_in s) % 2 ^ 64)
+    × (carry_in t ≡ (s.regs rn + s.regs rm + carry_in s) / 2 ^ 64)
+
+pub adcs_does : (rd rn rm : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → rm ≤ 30
+    → s.regs rn < 2 ^ 64
+    → s.regs rm < 2 ^ 64
+    → Adds rd rn rm s
+unfolding carry_in bump set_flags
+adcs_does rd rn rm s h1 h2 h3 b1 b2 =
+    let y : ℕ = s.regs rm in
+    let sum : ℕ = s.regs rn + y + carry_in s in
+    let n : Bool = msb 64 (sum % 2 ^ 64) in
+    let z : Bool = eqb (sum % 2 ^ 64) 0 in
+    let c : Bool = leb (2 ^ 64) sum in
+    let o : Bool = over3 64 (s.regs rn) y (carry_in s) in
+    (bump (set_flags n z c o (set_reg rd (sum % 2 ^ 64) s)), step_adcs rd rn rm s h1 h2 h3 b1 b2,
+      kept_flags rd (sum % 2 ^ 64) n z c o s, got_flags rd (sum % 2 ^ 64) n z c o s,
+      carry_div sum (omega (b1, b2, carry_small s)))
+
+-- SBCS: Xrn + NOT Xrm + carry
+abbrev pub Subtracts : (rd rn rm : ℕ) → State → Type 0
+Subtracts rd rn rm s =
+    (t : State) × (plain_word (enc_sbcs rd rn rm) s ≡ next t)
+    × Kept rd s t
+    × (t.regs rd ≡ (s.regs rn + (2 ^ 64 - 1 - s.regs rm) + carry_in s) % 2 ^ 64)
+    × (carry_in t ≡ (s.regs rn + (2 ^ 64 - 1 - s.regs rm) + carry_in s) / 2 ^ 64)
+
+pub sbcs_does : (rd rn rm : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → rm ≤ 30
+    → s.regs rn < 2 ^ 64
+    → s.regs rm < 2 ^ 64
+    → Subtracts rd rn rm s
+unfolding carry_in bump set_flags
+sbcs_does rd rn rm s h1 h2 h3 b1 b2 =
+    let y : ℕ = 2 ^ 64 - 1 - s.regs rm in
+    let sum : ℕ = s.regs rn + y + carry_in s in
+    let n : Bool = msb 64 (sum % 2 ^ 64) in
+    let z : Bool = eqb (sum % 2 ^ 64) 0 in
+    let c : Bool = leb (2 ^ 64) sum in
+    let o : Bool = over3 64 (s.regs rn) y (carry_in s) in
+    (bump (set_flags n z c o (set_reg rd (sum % 2 ^ 64) s)), step_sbcs rd rn rm s h1 h2 h3 b1 b2,
+      kept_flags rd (sum % 2 ^ 64) n z c o s, got_flags rd (sum % 2 ^ 64) n z c o s,
+      carry_div sum (omega (b1, b2, carry_small s)))
+
+-- CMP Xrn, Xrn: the carry flag is set; the registers, the stack pointer, memory and the rights stay
+abbrev pub Compares : (rn : ℕ) → State → Type 0
+Compares rn s =
+    (t : State) × (plain_word (enc_cmp rn rn) s ≡ next t)
+    × ((k : ℕ) → t.regs k ≡ s.regs k)
+    × (t.sp ≡ s.sp)
+    × (t.mem ≡ s.mem)
+    × (t.may_read ≡ s.may_read)
+    × (t.may_write ≡ s.may_write)
+    × (carry_in t ≡ 1)
+
+pub cmp_does : (rn : ℕ) (s : State) → rn ≤ 30 → s.regs rn < 2 ^ 64 → Compares rn s
+unfolding bump set_flags carry_in
+cmp_does rn s h b =
+    let r : (t : State) × (plain_word (enc_cmp rn rn) s ≡ next (bump t))
+        × (t.flag_c ≡ true)
+        × (t.regs ≡ s.regs)
+        × (t.sp ≡ s.sp)
+        × (t.mem ≡ s.mem)
+        × (t.may_read ≡ s.may_read)
+        × (t.may_write ≡ s.may_write) =
+      step_cmp_self rn s h b in
+    (bump r.0, r.1, λ k. ap (λ f. f k) r.3, r.4, r.5, r.6, r.7, ap (λ flag. cond flag 1 0) r.2)
+
+bit_of : Bool → ℕ
+bit_of true = 1
+bit_of false = 0
+
+chosen : (flag : Bool) (x y : ℕ)
+    → (bit_of flag ≡ 1 → cond flag x y ≡ x) × (bit_of flag ≡ 0 → cond flag x y ≡ y)
+unfolding bit_of
+chosen true x y = (λ e. refl, λ e. absurd (omega e))
+chosen false x y = (λ e. absurd (omega e), λ e. refl)
+
+either : {x y : ℕ} (flag : Bool) → x < 2 ^ 64 → y < 2 ^ 64 → cond flag x y < 2 ^ 64
+either true h1 h2 = h1
+either false h1 h2 = h2
+
+bit_is : (flag : Bool) → cond flag 1 0 ≡ bit_of flag
+unfolding bit_of
+bit_is true = refl
+bit_is false = refl
+
+-- CSEL on the carry flag
+abbrev pub Selects : (rd rn rm : ℕ) → State → Type 0
+Selects rd rn rm s =
+    (t : State) × (plain_word (enc_csel rd rn rm 2) s ≡ next t)
+    × Kept rd s t
+    × (carry_in s ≡ 1 → t.regs rd ≡ s.regs rn)
+    × (carry_in s ≡ 0 → t.regs rd ≡ s.regs rm)
+    × (carry_in t ≡ carry_in s)
+    × (t.regs rd < 2 ^ 64)
+
+pub csel_does : (rd rn rm : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → rm ≤ 30
+    → s.regs rn < 2 ^ 64
+    → s.regs rm < 2 ^ 64
+    → Selects rd rn rm s
+unfolding carry_in
+csel_does rd rn rm s h1 h2 h3 b1 b2 =
+    let v : ℕ = cond s.flag_c (s.regs rn) (s.regs rm) in
+    let c : (bit_of s.flag_c ≡ 1 → v ≡ s.regs rn) × (bit_of s.flag_c ≡ 0 → v ≡ s.regs rm) =
+      chosen s.flag_c (s.regs rn) (s.regs rm) in
+    let is : cond s.flag_c 1 0 ≡ bit_of s.flag_c = bit_is s.flag_c in
+    (bump (set_reg rd v s), step_csel_cs rd rn rm s h1 h2 h3 b1 b2, kept_set rd v s,
+      λ e. got_set rd v s ∙ c.0 (sym is ∙ e), λ e. got_set rd v s ∙ c.1 (sym is ∙ e),
+      unfold bump in unfold set_reg in refl, rw (got_set rd v s) (either s.flag_c b1 b2))
+
+-- SUB Xrd, Xrn, #imm
+abbrev pub Counts : (rd rn imm : ℕ) → State → Type 0
+Counts rd rn imm s =
+    (t : State) × (plain_word (enc_subi rd rn imm) s ≡ next t)
+    × Kept rd s t
+    × (t.regs rd ≡ (s.regs rn + (2 ^ 64 - imm)) % 2 ^ 64)
+
+pub subi_does : (rd rn imm : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → imm < 4096
+    → s.regs rn < 2 ^ 64
+    → Counts rd rn imm s
+subi_does rd rn imm s h1 h2 h3 b =
+    (_, step_subi rd rn imm s h1 h2 h3 b, kept_set rd _ s, got_set rd _ s)

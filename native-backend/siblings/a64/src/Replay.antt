@@ -1,0 +1,63 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Running the model on one recorded test of a hardware trace (see replay/README in this folder).
+-- A state is given as 33 numbers: X0 .. X30, SP, and NZCV in bits 31..28.
+from A64.Exec use exec_word, fault, next, stuck, trap
+from A64.State use State
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+
+pub nth : List ℕ → ℕ → ℕ
+nth [] k = 0
+nth (x ∷ xs) k = cond (eqb k 0) x (nth xs (k - 1))
+
+pub flag_at : ℕ → ℕ → Bool
+flag_at v p = eqb (v / p % 2) 1
+
+pub state_of : List ℕ → State
+state_of l = record {
+  regs = nth l;
+  sp = nth l 31;
+  pc = 0;
+  flag_n = flag_at (nth l 32) 2147483648;
+  flag_z = flag_at (nth l 32) 1073741824;
+  flag_c = flag_at (nth l 32) 536870912;
+  flag_v = flag_at (nth l 32) 268435456;
+  mem = λ a. 0;
+  may_read = λ a. true;
+  may_write = λ a. true;
+}
+
+pub num : Bool → ℕ → ℕ
+num b p = cond b p 0
+
+pub nzcv_of : State → ℕ
+nzcv_of s =
+    num s.flag_n 2147483648
+    + num s.flag_z 1073741824
+    + num s.flag_c 536870912
+    + num s.flag_v 268435456
+
+-- the first n registers of s equal the list's first n entries, from register k on
+pub regs_match : State → List ℕ → ℕ → Bool
+regs_match s [] k = true
+regs_match s (x ∷ xs) k =
+    cond (eqb k 31) (eqb s.sp x && regs_match s xs 32)
+      (cond (eqb k 32) (eqb (nzcv_of s) x) (eqb (s.regs k) x && regs_match s xs (k + 1)))
+
+-- 0: the model's result equals the recorded one in X0 .. X30, SP and NZCV, and the program counter moved by 4
+-- 1: it differs. 2: the word is not in the model's subset. 3: the model traps.
+pub verdict : ℕ → List ℕ → List ℕ → ℕ
+verdict w before after = elim (exec_word w (state_of before)) [
+  | next t ↦ cond (regs_match t after 0 && eqb t.pc 4) 0 1
+  | trap i t ↦ 3
+  | stuck ↦ 2
+  | fault a t ↦ 4
+]
+
+pub verdicts : List (ℕ × List ℕ × List ℕ) → List ℕ
+verdicts [] = []
+verdicts (r ∷ rs) = verdict r.0 r.1 r.2 ∷ verdicts rs

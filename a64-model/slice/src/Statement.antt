@@ -1,0 +1,65 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- THEOREM `simple_runs_a64`: the first statements of upstream's MIR whose A64 code is proved to do what the
+-- statement means, in upstream's own terms. For an activation in a host on the A64 chip and a statement
+-- that upstream's bootstrap compiler turns into one command of the word language (`simple`), if the A64
+-- compiler covers that command and the image holds its framed code, then from a core that is `Ready` at the
+-- start of that code, with the statement next in MIR's tree, the goal is reached if it is reached from
+-- every `Ready` core at the end of the code with the statement done.
+--
+-- It joins two things: upstream's `simple_is_done` (bootstrap/proof/src/Simple.antt; it mentions no
+-- instruction and checks unchanged for a host on any chip), and `run_owed`. It is the shared library's
+-- `simple_runs` (RattleNeutral.Owed) at the framed A64 backend, with `asked_a64`.
+from A64.Proc.Backend use IsPlaced
+from A64.Proc.Framed use framed_code
+from A64.Theorem use len
+from A64.Up.Code use Compiles
+from A64Slice.Owed use asked_a64, backend_a64, joins_a64
+from A64Slice.Runs use a64_joins
+from A64Slice.Seat use Call, activation_of
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Machine use Core
+from Rattle.assembler.specs.Running use Goal
+from RattleDenotation.Denotation use Flow, normally, run_statement
+from RattleDenotation.Expressions use Locals
+from RattleLanguage.Syntax use Statement, local_types
+from RattleMachine.Thread use Computation
+from RattleMini.Simple use simple
+from RattleMini.Words use Command
+from RattleMiniProof.Host use runner_of
+from RattleMiniProof.Invariant use Activation, At, Heap, Ready, Scope
+from RattleNeutral.Owed use simple_runs
+from RattleNeutral.Seat use Seat
+from RattleTrees.Tree use ◌>>=◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+mod _ {linked : Linked} {seat : Seat linked} {call : Call seat} where
+  abbrev this : Activation linked
+  this = activation_of call
+
+  pub simple_runs_a64 :
+      (scope : Scope this) (statement : Statement) (command : Command)
+      (goal : Goal (runner_of this.host)) (locals : Locals) (h : Heap) (from : ℕ) (s : Core)
+      (rest : Flow → Computation)
+      → simple call.context call.plan seat.places statement ≡ some command
+      → Compiles command
+      → IsPlaced seat.setting.image (framed_code seat.places command) from
+      → Ready this scope locals h.memory s
+      → ((changed : Locals) (later : Heap) (t : Core)
+          → Ready this scope changed later.memory t
+          → At this goal scope.frames
+              (rest (normally changed))
+              later
+              (from + 4 * len (framed_code seat.places command))
+              t)
+      → At this goal scope.frames
+          (run_statement call.context (local_types call.f) statement locals >>= rest)
+          h from s
+  unfolding a64_joins
+  simple_runs_a64 scope statement command goal locals h from s rest found covers placed ready next =
+      simple_runs (backend_a64 {call = call}) (joins_a64 {call = call}) scope (asked_a64 scope)
+        statement command goal locals h from s rest found covers placed ready next

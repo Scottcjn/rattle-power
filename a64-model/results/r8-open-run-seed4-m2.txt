@@ -1,0 +1,13 @@
+o00  programs 60  failures 0  as it must be  (no change)
+o01  programs 60  failures 60  as it must be  (the stack check is inverted)
+o02  programs 60  failures 40  as it must be  (the image's address and the result's address in each other's place)
+o03  programs 60  failures 40  as it must be  (the ADR is one word off)
+o04  programs 60  failures 40  as it must be  (the stack pointer is not lowered by the frame's size)
+o05  programs 60  failures 47  as it must be  (the comparison is the other way round)
+o06  programs 60  failures 50  as it must be  (the new stack pointer is 8 too high)
+o07  programs 60  failures 40  as it must be  (the caller's frame pointer is saved 8 too high)
+mutants caught: 7 of 7; unchanged compiler failures: 0; machine: aarch64
+status 0
+CPU implementer	: 0x61
+left in VM folder: 0
+left in Mac folder: 0

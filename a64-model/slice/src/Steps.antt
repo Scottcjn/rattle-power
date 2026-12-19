@@ -1,0 +1,71 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- A body that is a list of simple statements and then a return, and the code of the list.
+from A64.Proc.Framed use framed_code
+from A64.Proc.Reaches use Placed
+from A64.Theorem use len
+from A64.Up.Code use Compiles
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from RattleDenotation.Context use Context
+from RattleDenotation.Tables use late_method
+from RattleFunction.Processor use Image
+from RattleLanguage.Syntax use Body, Operand, Statement, return, skip, ◌⨾◌
+from RattleMini.Frames use Plan
+from RattleMini.Item use Places
+from RattleMini.Simple use simple
+from RattleMini.Words use Command
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, ◌≡◌
+
+-- each statement with the command that upstream's `simple` gives for it
+abbrev pub Steps : Type 0
+Steps = List (Statement × Command)
+
+-- the statements, and then the return
+unfoldable pub body_of : Steps → (source : Operand) → Body
+body_of [] source = return source ⨾ skip
+body_of (it ∷ rest) source = it.0 ⨾ body_of rest source
+
+unfoldable pub steps_code : Places → Steps → List ℕ
+steps_code places [] = []
+steps_code places (it ∷ rest) = framed_code places it.1 ++ steps_code places rest
+
+-- Each statement is not late bound, is the command that upstream's `simple` computes, the compiler covers the
+-- command, and its code is under 2^18 words.
+unfoldable pub AreSimple : Context → Plan → Places → Steps → Type 0
+AreSimple context plan places [] = Unit {0}
+AreSimple context plan places (it ∷ rest) =
+    (late_method it.0 ≡ none)
+    × (simple context plan places it.0 ≡ some it.1)
+    × Compiles it.1
+    × (len (framed_code places it.1) < 2 ^ 18)
+    × AreSimple context plan places rest
+
+-- The two halves of code that is one list after another.
+pub placed_first : (image : Image) (address : ℕ) (xs ys : List ℕ)
+    → Placed image address (xs ++ ys)
+    → Placed image address xs
+unfolding Placed
+placed_first image address [] ys placed = tt
+placed_first image address (x ∷ xs) ys placed =
+    (placed.0, placed_first image (address + 4) xs ys placed.1)
+
+pub placed_rest : (image : Image) (address : ℕ) (xs ys : List ℕ)
+    → Placed image address (xs ++ ys)
+    → Placed image (address + 4 * len xs) ys
+unfolding Placed len
+placed_rest image address [] ys placed = subst (λ a. Placed image a ys) omega placed
+placed_rest image address (x ∷ xs) ys placed =
+    subst (λ a. Placed image a ys) omega (placed_rest image (address + 4) xs ys placed.1)
+
+pub len_after : (xs ys : List ℕ) → len (xs ++ ys) ≡ len xs + len ys
+unfolding len
+len_after [] ys = omega
+len_after (x ∷ xs) ys = omega (len_after xs ys)
+
+pub append-assoc : (xs ys zs : List ℕ) → (xs ++ ys) ++ zs ≡ xs ++ (ys ++ zs)
+append-assoc [] ys zs = refl
+append-assoc (x ∷ xs) ys zs = ap (λ l. x ∷ l) (append-assoc xs ys zs)

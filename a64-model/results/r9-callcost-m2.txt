@@ -1,0 +1,12 @@
+a0  best of 5: 0.116 s  0.87 ns per call
+a1  best of 5: 0.116 s  0.87 ns per call
+b  best of 5: 0.541 s  4.03 ns per call
+c  best of 5: 0.116 s  0.87 ns per call
+a2  best of 5: 0.097 s  0.72 ns per call
+d  best of 5: 0.155 s  1.16 ns per call
+e  best of 5: 0.522 s  3.89 ns per call
+machine: aarch64 7.0.0-44-generic
+status 0
+CPU implementer	: 0x61
+left in VM folder: 0
+left in Mac folder: 0

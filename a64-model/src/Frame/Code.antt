@@ -1,0 +1,40 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The code that enters and leaves a function, and a call.
+--
+-- On entry (AAPCS64): the stack pointer is a multiple of 16, X30 holds the return address, X28 holds the
+-- thread pointer (the lab's own rule, see A64.Proc.Aapcs). The prologue saves X29, X30 and X27 in 32 bytes
+-- below the stack pointer, makes X29 the address of that save area, lowers the stack pointer by `locals`
+-- more bytes, and puts the image's address in X27 (the function knows how many instruction words it lies
+-- after the start of the image). From then on X27, X28 and X29 are as the compiler of A64.Up wants them:
+-- upstream's `below n` is X29 - n, in the locals.
+--
+--      entry SP -> +------------------+
+--                  | (8 bytes unused) |
+--                  | X27 of the caller|   X29 + 16
+--                  | X30 (return)     |   X29 + 8
+--      X29 ------> | X29 of the caller|   X29
+--                  | locals           |
+--      SP -------> +------------------+   X29 - locals
+--
+-- The epilogue undoes this and returns.
+from A64.Up.Calls use enc_adr_back, enc_ldr, enc_ret
+from A64.Up.Code use enc_addi, enc_store, enc_subi
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.assembler.specs.Instructions use Bits64
+from std.List use List, [], ◌∷◌
+
+-- the bytes of the save area
+abbrev pub save_area : ℕ
+save_area = 32
+
+-- `locals`: bytes of locals (below 4096). `quads`: the instruction words from the image's start to the
+-- prologue's first word.
+unfoldable pub prologue : (locals quads : ℕ) → List ℕ
+prologue locals quads = [ enc_subi 31 31 32, enc_store Bits64 29 31 0, enc_store Bits64 30 31 1,
+    enc_store Bits64 27 31 2, enc_addi 29 31 0, enc_subi 31 31 locals, enc_adr_back 27 (quads + 6) ]
+
+unfoldable pub epilogue : List ℕ
+epilogue = [ enc_addi 31 29 0, enc_ldr 27 31 2, enc_ldr 30 31 1, enc_ldr 29 31 0, enc_addi 31 31 32,
+    enc_ret ]

@@ -1,0 +1,117 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- ADCS and SBCS: what the instruction words do in the model, and the two-word arithmetic they give. These are
+-- the instructions a division of two-word numbers needs; no compiled word uses them yet.
+from A64.Decode use
+    beqb, bit, dec_1a, dec_addsub_imm, dec_addsub_shift, dec_bitfield, dec_branch,
+    dec_compare_branch, dec_load_store, dec_muladd, dec_mulhigh, decode, dispatch, field
+from A64.Exec use add_carry, exec, next, plain, plain_word, width
+from A64.Insn use AddSubCarry
+from A64.State use State, bump, read_zr, set_flags, set_reg, write_zr
+from A64.Word use carry3, msb, over3, wadd3, wnot
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb, leb
+from std.Bool use cond, false, true
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- ADCS Xrd, Xrn, Xrm
+unfoldable pub enc_adcs : ℕ → ℕ → ℕ → ℕ
+enc_adcs rd rn rm = 0xba000000 + rm * 0x10000 + rn * 32 + rd
+
+-- SBCS Xrd, Xrn, Xrm
+unfoldable pub enc_sbcs : ℕ → ℕ → ℕ → ℕ
+enc_sbcs rd rn rm = 0xfa000000 + rm * 0x10000 + rn * 32 + rd
+
+dec_adcs : (rd rn rm : ℕ)
+    → rd ≤ 31
+    → rn ≤ 31
+    → rm ≤ 31
+    → decode (enc_adcs rd rn rm) ≡ some (AddSubCarry true false true rm rn rd)
+unfolding decode dispatch field bit dec_1a dec_bitfield dec_branch dec_compare_branch dec_load_store
+    dec_mulhigh dec_muladd dec_addsub_shift beqb dec_addsub_imm enc_adcs
+dec_adcs rd rn rm h1 h2 h3 = grind
+
+dec_sbcs : (rd rn rm : ℕ)
+    → rd ≤ 31
+    → rn ≤ 31
+    → rm ≤ 31
+    → decode (enc_sbcs rd rn rm) ≡ some (AddSubCarry true true true rm rn rd)
+unfolding decode dispatch field bit dec_1a dec_bitfield dec_branch dec_compare_branch dec_load_store
+    dec_mulhigh dec_muladd dec_addsub_shift beqb dec_addsub_imm enc_sbcs
+dec_sbcs rd rn rm h1 h2 h3 = grind
+
+-- the carry flag as a number
+unfoldable pub carry_in : State → ℕ
+carry_in s = cond s.flag_c 1 0
+
+-- ADCS: the register gets the sum with the carry at 64 bits, and the carry flag is the carry out of it.
+pub step_adcs : (rd rn rm : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → rm ≤ 30
+    → s.regs rn < 2 ^ 64
+    → s.regs rm < 2 ^ 64
+    → plain_word (enc_adcs rd rn rm) s
+      ≡ next (bump (
+          set_flags
+            (msb 64 ((s.regs rn + s.regs rm + carry_in s) % 2 ^ 64))
+            (eqb ((s.regs rn + s.regs rm + carry_in s) % 2 ^ 64) 0)
+            (leb (2 ^ 64) (s.regs rn + s.regs rm + carry_in s))
+            (over3 64 (s.regs rn) (s.regs rm) (carry_in s))
+            (set_reg rd ((s.regs rn + s.regs rm + carry_in s) % 2 ^ 64) s)))
+unfolding plain_word plain exec width read_zr write_zr add_carry wadd3 carry3 carry_in
+step_adcs rd rn rm s h1 h2 h3 b1 b2 = grind (dec_adcs rd rn rm omega omega omega)
+
+-- SBCS: the register gets x + (2^64 - 1 - y) + carry at 64 bits, and the carry flag is the carry out of it
+-- (set when there is no borrow).
+pub step_sbcs : (rd rn rm : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → rm ≤ 30
+    → s.regs rn < 2 ^ 64
+    → s.regs rm < 2 ^ 64
+    → plain_word (enc_sbcs rd rn rm) s
+      ≡ next (bump (
+          set_flags
+            (msb 64 ((s.regs rn + (2 ^ 64 - 1 - s.regs rm) + carry_in s) % 2 ^ 64))
+            (eqb ((s.regs rn + (2 ^ 64 - 1 - s.regs rm) + carry_in s) % 2 ^ 64) 0)
+            (leb (2 ^ 64) (s.regs rn + (2 ^ 64 - 1 - s.regs rm) + carry_in s))
+            (over3 64 (s.regs rn) (2 ^ 64 - 1 - s.regs rm) (carry_in s))
+            (set_reg rd ((s.regs rn + (2 ^ 64 - 1 - s.regs rm) + carry_in s) % 2 ^ 64) s)))
+unfolding plain_word plain exec width read_zr write_zr add_carry wadd3 carry3 carry_in wnot
+step_sbcs rd rn rm s h1 h2 h3 b1 b2 = grind (dec_sbcs rd rn rm omega omega omega)
+
+-- Two ADCS in a row add two-word numbers: with c the carry out of the low words, the two results are the sum
+-- at 128 bits.
+pub long_sum : (xl xh yl yh c low high carry : ℕ)
+    → xl < 2 ^ 64
+    → xh < 2 ^ 64
+    → yl < 2 ^ 64
+    → yh < 2 ^ 64
+    → c ≤ 1
+    → low ≡ (xl + yl + c) % 2 ^ 64
+    → carry ≡ (xl + yl + c) / 2 ^ 64
+    → high ≡ (xh + yh + carry) % 2 ^ 64
+    → low + 2 ^ 64 * high ≡ (xl + 2 ^ 64 * xh + (yl + 2 ^ 64 * yh) + c) % 2 ^ 128
+long_sum xl xh yl yh c low high carry h1 h2 h3 h4 h5 e1 e2 e3 = omega (e1, e2, e3)
+
+-- Two SBCS in a row subtract two-word numbers when the carry flag is set before the first: the two results
+-- are the difference at 128 bits, and the last carry out is 1 exactly when nothing was borrowed.
+pub long_difference : (xl xh yl yh low high carry last : ℕ)
+    → xl < 2 ^ 64
+    → xh < 2 ^ 64
+    → yl < 2 ^ 64
+    → yh < 2 ^ 64
+    → low ≡ (xl + (2 ^ 64 - 1 - yl) + 1) % 2 ^ 64
+    → carry ≡ (xl + (2 ^ 64 - 1 - yl) + 1) / 2 ^ 64
+    → high ≡ (xh + (2 ^ 64 - 1 - yh) + carry) % 2 ^ 64
+    → last ≡ (xh + (2 ^ 64 - 1 - yh) + carry) / 2 ^ 64
+    → (yl + 2 ^ 64 * yh ≤ xl + 2 ^ 64 * xh
+        → (last ≡ 1) × (low + 2 ^ 64 * high ≡ xl + 2 ^ 64 * xh - (yl + 2 ^ 64 * yh)))
+      × (xl + 2 ^ 64 * xh < yl + 2 ^ 64 * yh
+          → (last ≡ 0) × (low + 2 ^ 64 * high ≡ xl + 2 ^ 64 * xh + 2 ^ 128 - (yl + 2 ^ 64 * yh)))
+long_difference xl xh yl yh low high carry last h1 h2 h3 h4 e1 e2 e3 e4 =
+    (λ le. (omega (e1, e2, e3, e4), omega (e1, e2, e3, e4)),
+      λ lt. (omega (e1, e2, e3, e4), omega (e1, e2, e3, e4)))

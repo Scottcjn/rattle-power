@@ -1,0 +1,56 @@
+src/Word.antt: 29 declaration(s) admitted, 0 rejected, 0 with holes
+src/Expr.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+src/Compile.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+src/Insn.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+src/Decode.antt: 31 declaration(s) admitted, 0 rejected, 0 with holes
+src/State.antt: 14 declaration(s) admitted, 0 rejected, 0 with holes
+src/Exec.antt: 25 declaration(s) admitted, 0 rejected, 0 with holes
+src/Steps.antt: 7 declaration(s) admitted, 0 rejected, 0 with holes
+src/Correct.antt:2:31: warning: 7 names that this file's `use` lines bring in are used by nothing in it: `compile_top`, `enc_mov`, `enc_movz` and 4 more: take them off those lines (`antt check src/Correct.antt` says where)
+src/Correct.antt: 15 declaration(s) admitted, 0 rejected, 0 with holes
+src/Theorem.antt:4:57: warning: 6 names that this file's `use` lines bring in are used by nothing in it: `reg_same`, `dec_addsub_imm`, `dec_svc` and 3 more: take them off those lines (`antt check src/Theorem.antt` says where)
+src/Theorem.antt: 15 declaration(s) admitted, 0 rejected, 0 with holes
+src/Guard.antt: 14 declaration(s) admitted, 0 rejected, 0 with holes
+src/Replay.antt:5:34: warning: 2 names that this file's `use` lines bring in are used by nothing in it: `◌*◌`, `false`: take them off those lines (`antt check src/Replay.antt` says where)
+src/Replay.antt: 8 declaration(s) admitted, 0 rejected, 0 with holes
+src/Harness.antt: 11 declaration(s) admitted, 0 rejected, 0 with holes
+src/Small/Instructions.antt: 13 declaration(s) admitted, 0 rejected, 0 with holes
+src/Lang/Words.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+src/Lang/Code.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+src/Small/Loaded.antt:7:5: warning: 3 names that this file's `use` lines bring in are used by nothing in it: `A64.Insn`, `AluOp`, `Option`: take them off those lines (`antt check src/Small/Loaded.antt` says where)
+src/Small/Loaded.antt: 7 declaration(s) admitted, 0 rejected, 0 with holes
+src/Lang/Proof.antt:5:67: warning: 8 names that this file's `use` lines bring in are used by nothing in it: `reg_other`, `dec_load_store`, `load_word` and 5 more: take them off those lines (`antt check src/Lang/Proof.antt` says where)
+src/Lang/Proof.antt: 18 declaration(s) admitted, 0 rejected, 0 with holes
+src/Lang.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+src/Lib.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+src/Proc/Neutral.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes
+src/Proc/Processor.antt: 11 declaration(s) admitted, 0 rejected, 0 with holes
+src/Proc/Reaches.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+src/Proc.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+src/Small/Machine.antt:9:80: warning: `◌<◌` is brought in here and nothing in this file uses it: take it off the `use` line
+src/Small/Machine.antt: 20 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up/Arith.antt:12:52: warning: 4 names that this file's `use` lines bring in are used by nothing in it: `byte_count`, `ltb`, `mod-lt` and 1 more: take them off those lines (`antt check src/Up/Arith.antt` says where)
+src/Up/Arith.antt: 20 declaration(s) admitted, 0 rejected, 0 with holes
+src/Small/Follows.antt:8:23: warning: 12 names that this file's `use` lines bring in are used by nothing in it: `AluOp`, `apply`, `effective` and 9 more: take them off those lines (`antt check src/Small/Follows.antt` says where)
+src/Small/Follows.antt: 29 declaration(s) admitted, 0 rejected, 0 with holes
+src/Small/Running.antt:8:78: warning: 4 names that this file's `use` lines bring in are used by nothing in it: `Width`, `◌^◌`, `◌&&◌` and 1 more: take them off those lines (`antt check src/Small/Running.antt` says where)
+src/Small/Running.antt: 17 declaration(s) admitted, 0 rejected, 0 with holes
+src/Small.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up/Code.antt:18:26: warning: `Item` is brought in here and nothing in this file uses it: take it off the `use` line
+src/Up/Code.antt: 35 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up/Insns.antt:11:71: warning: 3 names that this file's `use` lines bring in are used by nothing in it: `Insn`, `Bool`, `refl`: take them off those lines (`antt check src/Up/Insns.antt` says where)
+src/Up/Insns.antt: 41 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up/Run.antt:2:53: warning: 4 names that this file's `use` lines bring in are used by nothing in it: `run`, `steps_of_run`, `some` and 1 more: take them off those lines (`antt check src/Up/Run.antt` says where)
+src/Up/Run.antt: 32 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up/Loops.antt:4:82: warning: 4 names that this file's `use` lines bring in are used by nothing in it: `word_at`, `enc_store`, `byte_count` and 1 more: take them off those lines (`antt check src/Up/Loops.antt` says where)
+src/Up/Loops.antt: 44 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up/Words.antt:16:72: warning: 5 names that this file's `use` lines bring in are used by nothing in it: `enc_sbfm`, `enc_umulh`, `step_b` and 2 more: take them off those lines (`antt check src/Up/Words.antt` says where)
+src/Up/Words.antt: 34 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up/Commands.antt:8:27: warning: 3 names that this file's `use` lines bring in are used by nothing in it: `allowed`, `Low`, `CanApply`: take them off those lines (`antt check src/Up/Commands.antt` says where)
+src/Up/Commands.antt: 18 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up/Emits.antt:22:26: warning: 3 names that this file's `use` lines bring in are used by nothing in it: `max`, `◌^◌`, `refl`: take them off those lines (`antt check src/Up/Emits.antt` says where)
+src/Up/Emits.antt: 33 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+antt-project.json: library `A64`: 37 module(s), 584 declaration(s) admitted, 0 not, with 139 module(s) of its dependencies (139 elaborated); native code enabled (nat, char, string: "native-extensions" in the project file): it answered in the checks of 3527 kernel item(s) of this library or of what it reaches
+antt-project.json: 1 library checked together: 37 module(s), 584 declaration(s) admitted, 0 not, in 15.99 s
+exit status: 0

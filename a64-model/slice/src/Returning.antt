@@ -1,0 +1,351 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- THEOREM `return_runs_a64`: upstream's `return_runs` (bootstrap/proof/src/Control/Returning.antt) for the A64
+-- code that returns one word: `result_code passed` (A64.Frame.Result), which puts the word in X0, and `leaving`
+-- (A64.Frame.Rest), which gives the caller its frame back and branches to the return address.
+--
+-- `ReturnsA64` is upstream's `Returns` (bootstrap/proof/src/Control/Position.antt) with the A64 code in
+-- place of upstream's x86 `return_code`: the result is a word, `as_word` gives the returned operand's place
+-- (a word in the frame, or a constant), and the image holds `result_code passed ++ leaving` at the program
+-- counter.
+--
+-- What is upstream's own here: what a function's code must have done when it is left (`IsLeaving`, `HasResult`,
+-- `HasGone`), that the goal is reached then (`is_out`), and that the operand's word stands for the value
+-- (`word_found`). None of them mentions an instruction; they are public since the POWER sibling's fourth
+-- patch (function-layer-public). What is proved here is that the A64 code does it.
+use A64.Frame.Leaves as Leaves
+use A64.Frame.Rest as Rest
+from A64.Frame.Result use IsBelow, IsNear, IsReadable, result_code, result_runs, word_of
+from A64.Proc.Last use last_reaches
+use A64.Proc.Processor as Model
+from A64.Proc.Processor use code_byte, fetch, join
+from A64.Proc.Ranged use agrees_of
+from A64.Proc.Reaches use Placed, model_of, placed_loaded
+use A64.State as State
+from A64.Theorem use len
+use A64.Up.Run as Run
+from A64.Width use Narrow
+from A64Slice.Bridge use load_agrees
+from A64Slice.Chip use a64_chip, a64_follows, role, view
+from A64Slice.Plain use plain_runs_a64
+from A64Slice.Runs use abi_of
+from A64Slice.Seat use Call, activation_of
+from A64Slice.Steps use placed_first, placed_rest
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Follows use core_of
+from Rattle.assembler.specs.Instructions use R12, R13, R14, R15, Rax, Rbp, Rbx, Register, Rsp
+from Rattle.assembler.specs.Lemmas.Running use Goal, assume_valid, state_of
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Machine use Core, load
+from Rattle.assembler.specs.Running use the_processor
+from Rattle.x64_refinement.specs.Convention use Holds, word_bytes
+from RattleDenotation.Context use has_type
+use RattleDenotation.Expressions as Mir
+from RattleDenotation.Expressions use Locals
+from RattleFunction.Function use IsExit
+from RattleFunction.Processor use Image
+from RattleFunction.Proofs.Frame use InFrame
+from RattleFunction.Simulation use State as Both
+from RattleLanguage.Options use is_some
+from RattleLanguage.Syntax use Operand
+from RattleLanguage.Value use BlockId, Value
+from RattleMemory.Memory use Memory
+from RattleMini.Statements.Calls use Passed, a_number, address_at, as_word, is_word, word_at
+from RattleMiniProof.Activation.Changes use is_ordered, is_unreachable
+use RattleMiniProof.Control.Passing as Passing
+from RattleMiniProof.Control.Passing use word_found
+from RattleMiniProof.Control.Returning use
+    HasResult, IsLeaving, Reaching, has_passing, is_out, limits, passes_word
+from RattleMiniProof.Host use mini_abi, runner_of
+from RattleMiniProof.Invariant use
+    Activation, At, Described, Heap, Ready, Scope, encoding_in, frame_pointer, the_start, world_at
+from RattleMiniProof.Machine.Meaning use AllIn
+from RattleNeutral.Seat use Seat
+from RattleTrees.Tree use pure
+from std.Bool use Bool, true
+from std.List use ◌++◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- the image has a byte wherever its code has a word
+in_image : (image : Image) (a w : ℕ) → fetch image a ≡ some w → is_some (image.bytes a) ≡ true
+in_image image a w e =
+    go (code_byte image a) refl (code_byte image (a + 1)) (code_byte image (a + 2))
+      (code_byte image (a + 3)) e
+  where
+    go : (b : Option ℕ)
+        → code_byte image a ≡ b
+        → (c d f : Option ℕ) → join b c d f ≡ some w
+        → is_some (image.bytes a) ≡ true
+    go (some x) q c d f e = grind q
+    go none q c d f e = absurd (grind e)
+
+mod _ {linked : Linked} {seat : Seat linked} {call : Call seat} where
+  abbrev this : Activation linked
+  this = activation_of call
+
+  -- The A64 code is about to return a value (upstream's `Returns`, for a word in the frame).
+  pub record ReturnsA64 (scope : Scope this) (value : Value) (memory : Memory) (pc : ℕ) (s : Core)
+      : Type 0 where
+    pub source : Operand
+    pub locals : Locals
+    pub passed : Passed
+    pub is_a_word : is_word call.site.result_type ≡ true
+    pub is_code : as_word call.context call.plan source ≡ some passed
+    pub is_near : IsNear passed
+    pub is_at : Placed seat.setting.image pc (result_code passed ++ Rest.leaving)
+    pub is_aligned : pc % 4 ≡ 0
+    pub reads : Mir.read call.context locals source ≡ some value
+    pub ready : Ready this scope locals memory s
+
+mod _ {linked : Linked} {seat : Seat linked} {call : Call seat}
+    (goal : Goal (runner_of (activation_of call).host)) (scope : Scope (activation_of call))
+    (value : Value) (h : Heap) (has_no_blocks : (id : BlockId) → scope.blocks id ≡ none)
+    (exits : (now : Both (the_processor (runner_of (activation_of call).host)))
+      → IsExit
+          (the_processor (runner_of (activation_of call).host))
+          seat.setting call.site call.start now
+      → goal.Holds now) where
+  abbrev me : Activation linked
+  me = activation_of call
+
+  abbrev Leaving : Core → Type 0
+  Leaving = IsLeaving me goal scope value h has_no_blocks exits
+
+  abbrev Goes : (pc : ℕ) → Core → Type 0
+  Goes = Reaching me goal scope value h has_no_blocks exits
+
+  -- the value's word is in X0 (upstream's `HasResult` for a result that is a word)
+  abbrev Given : Core → Type 0
+  Given t =
+      Holds seat.setting.program.declarations (encoding_in me h.memory) value
+        (word_bytes (t.register Rax))
+
+  -- what the processor holds after `leaving` is what upstream asks of a function that has returned
+  gone : (t : Core) (m u : State.State) (fit : Narrow u)
+      → Leaving t
+      → is_word call.site.result_type ≡ true
+      → Given t
+      → ((r : Register) → m.regs (role r) ≡ t.register r)
+      → m.mem ≡ t.bytes
+      → Rest.Left m u
+      → Goes u.pc (core_of a64_chip (Model.cpu_of u fit))
+  unfolding view role
+  gone t m u fit leaving is given shown bytes left =
+      let bounds = limits me goal scope value h has_no_blocks exits in
+      let fp = frame_pointer me in
+      let pointer : m.regs 29 ≡ fp = shown Rbp ∙ leaving.registers.rbp in
+      let same : u.mem ≡ t.bytes = left.mem ∙ bytes in
+      let reads : (a : ℕ) → State.load 8 a m.mem ≡ load 8 a t.bytes =
+        λ a. sym (load_agrees 8 a m.mem) ∙ ap (load 8 a) bytes in
+      let x0 : u.regs 0 ≡ t.register Rax =
+        left.others 0 (λ e. omega e) (λ e. omega e) (λ e. omega e) ∙ shown Rax in
+      let passing = has_passing me goal scope value h has_no_blocks exits ∙ passes_word _ is in
+      is_out me goal scope value h has_no_blocks exits u.pc (core_of a64_chip (Model.cpu_of u fit))
+        (subst⁻¹ (InFrame (the_start me) (Described me) scope.blocks h.memory) same
+          leaving.in_frame)
+        (record {
+          has_result =
+              subst⁻¹
+                (λ p.
+                  HasResult me goal scope value h has_no_blocks exits p
+                    (core_of a64_chip (Model.cpu_of u fit)))
+                passing
+                (subst⁻¹
+                  (λ word.
+                    Holds seat.setting.program.declarations (encoding_in me h.memory) value
+                      (word_bytes word))
+                  x0 given);
+          is_back =
+              (left.pc
+                  ∙ reads (m.regs 29 + 8)
+                  ∙ ap (λ a. load 8 (a + 8) t.bytes) pointer
+                  ∙ leaving.has_return_address
+                  ∙ ap (λ a. load 8 a call.start.cpu.bytes) (omega bounds),
+                left.stack ∙ omega (pointer, bounds));
+          keeps_registers =
+              let saved =
+                left.frame
+                ∙ reads (m.regs 29)
+                ∙ ap (λ a. load 8 a t.bytes) pointer
+                ∙ leaving.saves_rbp in
+              grind (saved, leaving.registers.others,
+                left.others 19 (λ e. omega e) (λ e. omega e) λ e. omega e,
+                left.others 20 (λ e. omega e) (λ e. omega e) λ e. omega e,
+                left.others 21 (λ e. omega e) (λ e. omega e) λ e. omega e,
+                left.others 28 (λ e. omega e) (λ e. omega e) λ e. omega e,
+                left.others 26 (λ e. omega e) (λ e. omega e) λ e. omega e, shown Rbx, shown R12,
+                shown R13, shown R14, shown R15);
+        })
+
+  -- THEOREM (upstream's `leaves`, for the A64 code). The goal is reached from a core at `leaving` in which the
+  -- frame is as upstream's `IsLeaving` says and X0 holds the value's word. Nothing is asked of the return
+  -- address but what the convention says of it.
+  pub leaves_a64 : (from : ℕ) (t : Core)
+      → Placed seat.setting.image from Rest.leaving
+      → from % 4 ≡ 0
+      → from + 20 < 2 ^ 64
+      → Leaving t
+      → is_word call.site.result_type ≡ true
+      → Given t
+      → Goes from t
+  unfolding view role len Rest.leaving
+  leaves_a64 from t placed aligned ends leaving is given = record {
+    reaches = λ registers steps count shows counts.
+        let abi = mini_abi a64_chip linked.start seat.places in
+        let bounds = limits me goal scope value h has_no_blocks exits in
+        let w = world_at me call.start.frames (pure value) h in
+        let m : State.State =
+          model_of (abi_of abi) seat.setting (state_of w registers t.bytes steps count) in
+        let shown : (r : Register) → view registers r ≡ t.register r =
+          λ r. ap (λ f. f r) shows.register in
+        let pointer : m.regs 29 ≡ frame_pointer me = shown Rbp ∙ leaving.registers.rbp in
+        let at : m.pc ≡ from = shows.is_at in
+        let (b, u, run, b_at, last, left) =
+          Leaves.leaving_ends m
+            (placed_loaded seat.setting.image m.pc Rest.leaving
+              (subst⁻¹ (λ x. Placed seat.setting.image x Rest.leaving) at placed))
+            (λ a low high.
+              let is_hidden = leaving.is_hidden a (inr (omega (low, high, pointer, bounds))) in
+              grind_qf only is_hidden)
+            (omega (pointer, bounds)) (omega (at, ends)) in
+        last_reaches (abi_of abi) seat.setting goal.Holds from 5
+          (state_of w registers t.bytes steps count) b u
+          (subst (λ x. Run.Reaches x (x + 20) m b) at run) (omega (b_at, at), omega (b_at, at)) last
+          (omega (at, aligned)) aligned (agrees_of Rest.leaving seat.setting.image from placed)
+          λ fit count' more.
+            (gone t m u fit leaving is given shown refl left).reaches (Model.cpu_of u fit).registers
+              steps count'
+              (record {
+                is_at = refl;
+                register = refl;
+                xmm = refl;
+                wide = refl;
+                flags = a64_follows.has_unknown_flags (Model.cpu_of u fit).registers;
+              })
+              (omega (counts, more));
+  }
+
+  -- THEOREM (upstream's `return_runs`, for the A64 code). At the A64 code that returns a word of the frame,
+  -- what `word_found` says of the place is what the code asks of it
+  below_of : (passed : Passed)
+      → Passing.IsInside me passed
+      → me.plan.homes_end ≤ frame_pointer me
+      → me.plan.limit ≤ frame_pointer me
+      → IsBelow (frame_pointer me) passed
+  unfolding IsBelow
+  below_of (word_at depth) inside homes limit = omega (inside, homes)
+  below_of (address_at depth) inside homes limit = omega (inside, limit)
+  below_of (a_number _) _ _ _ = tt
+
+  readable_of : (passed : Passed) (may_read : ℕ → Bool)
+      → Passing.IsInside me passed
+      → ((depth : ℕ)
+          → Passing.IsInside me (word_at depth)
+          → AllIn may_read (frame_pointer me - depth) 8)
+      → IsReadable may_read (frame_pointer me) passed
+  unfolding IsReadable
+  readable_of (word_at depth) _ inside all = all depth inside
+  readable_of (address_at _) _ _ _ = tt
+  readable_of (a_number _) _ _ _ = tt
+
+  word_is : (passed : Passed) (bytes : ℕ → ℕ)
+      → word_of passed (frame_pointer me) bytes ≡ Passing.word_for me bytes passed
+  unfolding word_of
+  word_is (word_at depth) bytes = sym (load_agrees 8 (frame_pointer me - depth) bytes)
+  word_is (address_at _) _ = refl
+  word_is (a_number _) _ = refl
+
+  -- with MIR about to return the value that the operand reads, the goal is reached if it is reached from
+  -- every state that is upstream's `IsExit` of this call.
+  pub return_runs_a64 : (pc : ℕ) (s : Core)
+      → ReturnsA64 {call = call} scope value h.memory pc s
+      → has_type call.context value call.f.result ≡ true
+      → At me goal call.start.frames (pure value) h pc s
+  unfolding view role Placed Rest.leaving len
+  return_runs_a64 pc s it typed = record {
+    from = assume_valid λ valid.
+        let abi = mini_abi a64_chip linked.start seat.places in
+        let bounds = limits me goal scope value h has_no_blocks exits in
+        let w = world_at me call.start.frames (pure value) h in
+        let order = is_ordered me in
+        let frame = it.ready.frame.is_laid_out in
+        let (inside, holds, _) =
+          word_found me it.source it.passed value it.is_code it.reads it.ready.frame
+            valid.well_formed.has_bytes in
+        let code = result_code it.passed in
+        let after = pc + 4 * len code in
+        let image = seat.setting.image in
+        let first : Placed image pc code = placed_first image pc code Rest.leaving it.is_at in
+        let last : Placed image after Rest.leaving =
+          placed_rest image pc code Rest.leaving it.is_at in
+        let ends : after + 16 + 4096 < 2 ^ 47 = omega (
+          valid.well_formed.is_mapped (after + 4 + 4 + 4 + 4)
+            (grind (in_image image _ _ last.1.1.1.1.0))) in
+        plain_runs_a64 abi seat.setting seat.has_code goal w code pc s first it.is_aligned
+          λ registers steps count shows.
+            let m : State.State =
+              model_of (abi_of abi) seat.setting (state_of w registers s.bytes steps count) in
+            let shown : (r : Register) → view registers r ≡ s.register r =
+              λ r. ap (λ f. f r) shows.register in
+            let pointer : m.regs 29 ≡ frame_pointer me = shown Rbp ∙ it.ready.registers.rbp in
+            let at : m.pc ≡ pc = shows.is_at in
+            let run =
+              result_runs it.passed m
+                (placed_loaded image m.pc code (subst⁻¹ (λ x. Placed image x code) at first))
+                it.is_near
+                (subst⁻¹ (λ x. IsBelow x it.passed) pointer
+                  (below_of it.passed inside (omega (bounds, order.has_plan)) (omega bounds)))
+                (subst⁻¹ (λ x. IsReadable m.may_read x it.passed) pointer
+                  (readable_of it.passed m.may_read inside λ depth within a low high.
+                    let is_hidden =
+                      is_unreachable frame valid.well_formed a
+                        (inl (inl (omega (low, high, within, bounds, order.has_plan)))) in
+                    grind_qf only is_hidden))
+                (omega (pointer, bounds)) (omega (at, ends)) in
+            let same : run.0.mem ≡ s.bytes = run.5 in
+            let kept : (k : ℕ) → (k ≡ 0 → ⊥) → (k ≡ 17 → ⊥) → run.0.regs k ≡ registers.regs k =
+              run.4 in
+            let word : run.0.regs 0 ≡ Passing.word_for me s.bytes it.passed =
+              run.3 ∙ ap (λ a. word_of it.passed a s.bytes) pointer ∙ word_is it.passed s.bytes in
+            (run.0, subst (λ x. Run.Reaches x (x + 4 * len code) m run.0) at run.1,
+              run.2 ∙ omega at,
+              λ fit.
+                leaves_a64 after (core_of a64_chip (Model.cpu_of run.0 fit)) last
+                  (omega it.is_aligned) (omega ends)
+                  (record {
+                    registers = record {
+                      rsp =
+                          kept 25 (λ e. omega e) (λ e. omega e)
+                          ∙ shown Rsp
+                          ∙ it.ready.registers.rsp;
+                      rbp = kept 29 (λ e. omega e) (λ e. omega e) ∙ pointer;
+                      others = grind (it.ready.registers.others,
+                          kept 19 (λ e. omega e) λ e. omega e, kept 20 (λ e. omega e) λ e. omega e,
+                          kept 21 (λ e. omega e) λ e. omega e, kept 28 (λ e. omega e) λ e. omega e,
+                          kept 26 (λ e. omega e) λ e. omega e, shown Rbx, shown R12, shown R13,
+                          shown R14, shown R15);
+                    };
+                    in_frame =
+                        subst⁻¹ (InFrame (the_start me) (Described me) scope.blocks h.memory) same
+                          frame.in_frame;
+                    has_return_address =
+                        ap (load 8 (frame_pointer me + 8)) same ∙ frame.has_return_address;
+                    saves_rbp = ap (load 8 (frame_pointer me)) same ∙ frame.saves_rbp;
+                    is_hidden = λ a own. is_unreachable frame valid.well_formed a (inl own);
+                  })
+                  it.is_a_word
+                  (subst⁻¹
+                    (λ x.
+                      Holds seat.setting.program.declarations (encoding_in me h.memory) value
+                        (word_bytes x))
+                    word
+                    (subst
+                      (λ own.
+                        Holds own (encoding_in me h.memory) value
+                          (word_bytes (Passing.word_for me s.bytes it.passed)))
+                      call.same_declarations holds)));
+  }

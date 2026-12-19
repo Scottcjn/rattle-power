@@ -1,0 +1,303 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- What one instruction does to the state.
+from A64.Decode use decode
+from A64.Insn use
+    AND, ANDS, ASR, AddSubCarry, AddSubExt, AddSubImm, AddSubShift, Adr, Bitfield, Branch, BranchIf,
+    BranchRegister, CompareBranch, CondCompare, CondSel, EOR, Extract, Insn, LSL, LSR, Load, LogOp,
+    Logical, LogicalImm, MOVK, MOVN, MOVZ, MovOp, MovWide, Mrs, Msr, MulAdd, MulHigh, ORR,
+    OneSource, ROR, Shift, Store, Svc, TwoSource
+from A64.State use
+    State, allowed, bump, load, read_sp, read_zr, set_flags, set_mem, set_pc, set_reg, stored,
+    word_at, write_sp, write_zr
+from A64.Word use
+    asr, carry3, cls, clz, lsl, lsr, msb, over3, rbit, rev, rev_groups, ror, sdiv, smulh, trunc,
+    udiv, umulh, wadd3, wnot
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+-- next: the instruction completed and the program counter moved on.
+-- trap: a supervisor call with this immediate, taken from this state (the program counter still at the SVC).
+--       What the kernel then does is outside the model.
+-- fault: see below.
+-- stuck: the word is no instruction of the subset, so the model says nothing of what follows.
+--        Every theorem is about runs that do not reach it.
+pub data Outcome : Type 0 where
+  next : State → Outcome
+  trap : ℕ → State → Outcome
+  stuck : Outcome
+  -- a load or store at this address touched a byte it may not; taken from this state
+  fault : ℕ → State → Outcome
+  -- a load or store with the stack pointer as its base register, while the stack pointer is not a multiple
+  -- of 16; taken from this state. (Linux user mode: the program dies of SIGBUS. It is checked on the
+  -- stack pointer, not on the address, and before whether the bytes may be touched.)
+  misaligned : State → Outcome
+
+unfoldable pub beq2 : Bool → Bool → Bool
+beq2 a b = cond a b (not b)
+
+-- operand width in bits
+unfoldable pub width : Bool → ℕ
+width sf = cond sf 64 32
+
+unfoldable pub shifted : ℕ → Shift → ℕ → ℕ → ℕ
+shifted w LSL x n = lsl w x n
+shifted w LSR x n = lsr w x n
+shifted w ASR x n = asr w x n
+shifted w ROR x n = ror w x n
+
+-- x + y or x - y at width w, to register rd; with flags, rd = 31 is the zero register, else the stack pointer
+-- (to_sp says which the instruction class uses when no flags are written)
+unfoldable pub add_sub : ℕ → Bool → Bool → Bool → ℕ → ℕ → ℕ → State → State
+add_sub w sub flags to_sp x y rd s =
+    let y' : ℕ = cond sub (wnot w y) y in
+    let cin : ℕ = cond sub 1 0 in
+    let r : ℕ = wadd3 w x y' cin in
+    cond flags
+      (set_flags (msb w r) (eqb r 0) (carry3 w x y' cin) (over3 w x y' cin) (write_zr rd r s))
+      (cond to_sp (write_sp rd r s) (write_zr rd r s))
+
+unfoldable pub logical : ℕ → LogOp → ℕ → ℕ → ℕ → State → State
+logical w AND x y rd s = write_zr rd (bit_and x y % 2 ^ w) s
+logical w ORR x y rd s = write_zr rd (bit_or x y % 2 ^ w) s
+logical w EOR x y rd s = write_zr rd (bit_xor x y % 2 ^ w) s
+logical w ANDS x y rd s =
+    set_flags (msb w (bit_and x y)) (eqb (bit_and x y % 2 ^ w) 0) false false
+      (write_zr rd (bit_and x y % 2 ^ w) s)
+
+-- MOVK: the 16 bits at place p of old become imm, the rest stay
+unfoldable pub insert16 : ℕ → ℕ → ℕ → ℕ → ℕ
+insert16 w old p imm = (old % 2 ^ p + imm * 2 ^ p + old / 2 ^ (p + 16) * 2 ^ (p + 16)) % 2 ^ w
+
+unfoldable pub mov_wide : ℕ → MovOp → ℕ → ℕ → ℕ → State → State
+mov_wide w MOVN hw imm rd s = write_zr rd (wnot w (imm * 2 ^ (16 * hw))) s
+mov_wide w MOVZ hw imm rd s = write_zr rd (imm * 2 ^ (16 * hw) % 2 ^ w) s
+mov_wide w MOVK hw imm rd s = write_zr rd (insert16 w (read_zr s rd) (16 * hw) imm) s
+
+unfoldable pub mul_add : ℕ → Bool → ℕ → ℕ → ℕ → ℕ
+mul_add w sub a n m = cond sub ((a + (2 ^ w - n * m % 2 ^ w)) % 2 ^ w) ((a + n * m) % 2 ^ w)
+
+-- condition code c against the flags: the low bit inverts, except in 14 and 15, which both always hold
+unfoldable pub holds : ℕ → State → Bool
+holds c s =
+    let h : ℕ = c / 2 in
+    let base : Bool = cond (eqb h 0) s.flag_z (
+      cond (eqb h 1) s.flag_c (
+        cond (eqb h 2) s.flag_n (
+          cond (eqb h 3) s.flag_v (
+            cond (eqb h 4) (s.flag_c && not s.flag_z) (
+              cond (eqb h 5) (beq2 s.flag_n s.flag_v)
+                (cond (eqb h 6) (beq2 s.flag_n s.flag_v && not s.flag_z) true)))))) in
+    cond (eqb (c % 2) 1 && not (eqb c 15)) (not base) base
+
+-- what a conditional select gives when the condition fails: Rm, Rm + 1, NOT Rm or -Rm
+unfoldable pub other : ℕ → Bool → Bool → ℕ → ℕ
+other w op o2 m =
+    cond op (cond o2 ((2 ^ w - m % 2 ^ w) % 2 ^ w) (wnot w m))
+      (cond o2 ((m + 1) % 2 ^ w) (m % 2 ^ w))
+
+-- a shift takes its amount modulo the width
+unfoldable pub two_source : ℕ → ℕ → ℕ → ℕ → ℕ
+two_source w opcode n m = cond (eqb opcode 2) (udiv w n m) (
+    cond (eqb opcode 3) (sdiv w n m) (
+      cond (eqb opcode 8) (lsl w n (m % w)) (
+        cond (eqb opcode 9) (lsr w n (m % w))
+          (cond (eqb opcode 10) (asr w n (m % w)) (ror w n (m % w))))))
+
+unfoldable pub one_source : Bool → ℕ → ℕ → ℕ
+one_source sf opcode n = cond (eqb opcode 0) (rbit (width sf) n) (
+    cond (eqb opcode 1) (rev_groups (cond sf 4 2) 2 n) (
+      cond (eqb opcode 2) (cond sf (rev_groups 2 4 n) (rev 4 n)) (
+        cond (eqb opcode 3) (rev 8 n) (cond (eqb opcode 4) (clz (width sf) n) (cls (width sf) n)))))
+
+-- Bit field move. With S ≥ R the field is bits S..R of the source, put at bit 0; otherwise it is bits S..0,
+-- put at bit w - R. UBFM clears the rest, SBFM fills above the field with its top bit, BFM keeps the rest.
+unfoldable pub bitfield : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+bitfield w opc r s src dst =
+    let lo : ℕ = cond (ltb s r) 0 r in
+    let len : ℕ = cond (ltb s r) (s + 1) (s - r + 1) in
+    let pos : ℕ = cond (ltb s r) (w - r) 0 in
+    let f : ℕ = src / 2 ^ lo % 2 ^ len in
+    cond (eqb opc 2) (f * 2 ^ pos) (
+      cond (eqb opc 0) (f * 2 ^ pos + cond (eqb (f / 2 ^ (len - 1)) 1) (2 ^ w - 2 ^ (pos + len)) 0)
+        ((dst % 2 ^ pos + f * 2 ^ pos + dst % 2 ^ w / 2 ^ (pos + len) * 2 ^ (pos + len)) % 2 ^ w))
+
+-- x + y + carry or x + NOT y + carry
+unfoldable pub add_carry : ℕ → Bool → Bool → ℕ → ℕ → ℕ → ℕ → State → State
+add_carry w sub flags x y cin rd s =
+    let y' : ℕ = cond sub (wnot w y) y in
+    let r : ℕ = wadd3 w x y' cin in
+    cond flags
+      (set_flags (msb w r) (eqb r 0) (carry3 w x y' cin) (over3 w x y' cin) (write_zr rd r s))
+      (write_zr rd r s)
+
+-- logical with a mask: the destination 31 is the stack pointer, except for ANDS
+unfoldable pub logical_imm : ℕ → LogOp → ℕ → ℕ → ℕ → State → State
+logical_imm w AND x y rd s = write_sp rd (bit_and x y % 2 ^ w) s
+logical_imm w ORR x y rd s = write_sp rd (bit_or x y % 2 ^ w) s
+logical_imm w EOR x y rd s = write_sp rd (bit_xor x y % 2 ^ w) s
+logical_imm w ANDS x y rd s =
+    set_flags (msb w (bit_and x y)) (eqb (bit_and x y % 2 ^ w) 0) false false
+      (write_zr rd (bit_and x y % 2 ^ w) s)
+
+-- the source register of a logical immediate is never the stack pointer
+unfoldable pub read_sp_or_zr : LogOp → State → ℕ → ℕ
+read_sp_or_zr op s r = read_zr s r
+
+-- The low 8, 16, 32 or 64 bits of x (option % 4 picks which), zero-extended for options 0..3 and
+-- sign-extended for options 4..7, as a 64-bit value.
+unfoldable pub extended : ℕ → ℕ → ℕ
+extended option x =
+    let bits : ℕ = 8 * 2 ^ (option % 4) in
+    let low : ℕ = x % 2 ^ bits in
+    cond (ltb option 4) low (cond (ltb low (2 ^ (bits - 1))) low (low + (2 ^ 64 - 2 ^ bits)))
+
+-- A load or store whose base register is the stack pointer needs it to be a multiple of 16.
+unfoldable pub base_ok : State → ℕ → Bool
+base_ok s rn = cond (eqb rn 31) (eqb (s.sp % 16) 0) true
+
+unfoldable pub exec : Insn → State → Outcome
+exec (AddSubImm sf sub flags sh imm rn rd) s =
+    next (bump (add_sub (width sf) sub flags true (read_sp s rn) (cond sh (imm * 4096) imm) rd s))
+exec (AddSubShift sf sub flags sh amount rm rn rd) s = next (bump (
+      add_sub (width sf) sub flags false (read_zr s rn)
+        (shifted (width sf) sh (read_zr s rm) amount) rd s))
+exec (Logical sf op invert sh amount rm rn rd) s = next (bump (
+      logical (width sf) op (trunc (width sf) (read_zr s rn))
+        (cond invert (wnot (width sf) (shifted (width sf) sh (read_zr s rm) amount))
+          (shifted (width sf) sh (read_zr s rm) amount))
+        rd s))
+exec (MovWide sf op hw imm rd) s = next (bump (mov_wide (width sf) op hw imm rd s))
+exec (MulAdd sf sub rm ra rn rd) s = next (bump
+      (write_zr rd (mul_add (width sf) sub (read_zr s ra) (read_zr s rn) (read_zr s rm)) s))
+exec (CondSel sf op o2 rm c rn rd) s = next (bump (
+      write_zr rd
+        (cond (holds c s) (trunc (width sf) (read_zr s rn)) (other (width sf) op o2 (read_zr s rm)))
+        s))
+exec (TwoSource sf opcode rm rn rd) s =
+    next (bump (write_zr rd (two_source (width sf) opcode (read_zr s rn) (read_zr s rm)) s))
+exec (OneSource sf opcode rn rd) s =
+    next (bump (write_zr rd (one_source sf opcode (read_zr s rn)) s))
+exec (MulHigh unsigned rm rn rd) s = next (bump (
+      write_zr rd
+        (cond unsigned (umulh (read_zr s rn) (read_zr s rm)) (smulh (read_zr s rn) (read_zr s rm)))
+        s))
+exec (Bitfield sf opc immr imms rn rd) s =
+    next (bump (write_zr rd (bitfield (width sf) opc immr imms (read_zr s rn) (read_zr s rd)) s))
+exec (Extract sf rm imms rn rd) s = next (bump (
+      write_zr rd
+        ((read_zr s rm % 2 ^ width sf / 2 ^ imms + read_zr s rn * 2 ^ (width sf - imms))
+          % 2 ^ width sf)
+        s))
+exec (AddSubCarry sf sub flags rm rn rd) s = next (bump
+      (add_carry (width sf) sub flags (read_zr s rn) (read_zr s rm) (cond s.flag_c 1 0) rd s))
+exec (CondCompare sf sub immediate m c rn nzcv) s = next (bump (
+      cond (holds c s)
+        (add_sub (width sf) sub true false (read_zr s rn) (cond immediate m (read_zr s m)) 31 s)
+        (set_flags (eqb (nzcv / 8 % 2) 1) (eqb (nzcv / 4 % 2) 1) (eqb (nzcv / 2 % 2) 1)
+          (eqb (nzcv % 2) 1) s)))
+exec (LogicalImm sf op mask rn rd) s =
+    next (bump (logical_imm (width sf) op (trunc (width sf) (read_sp_or_zr op s rn)) mask rd s))
+exec (AddSubExt sf sub flags rm option imm3 rn rd) s = next (bump (
+      add_sub (width sf) sub flags true (read_sp s rn)
+        (trunc (width sf) (extended option (read_zr s rm) * 2 ^ imm3)) rd s))
+exec (Adr off rd) s = next (bump (write_zr rd ((s.pc + off) % 2 ^ 64) s))
+exec (Mrs rt) s = next (bump (
+      write_zr rt
+        (cond s.flag_n 2147483648 0
+          + cond s.flag_z 1073741824 0
+          + cond s.flag_c 536870912 0
+          + cond s.flag_v 268435456 0)
+        s))
+exec (Msr rt) s = next (bump (
+      set_flags (eqb (read_zr s rt / 2147483648 % 2) 1) (eqb (read_zr s rt / 1073741824 % 2) 1)
+        (eqb (read_zr s rt / 536870912 % 2) 1) (eqb (read_zr s rt / 268435456 % 2) 1) s))
+exec (Svc imm) s = trap imm s
+exec (Load size imm rn rt) s =
+    cond (base_ok s rn)
+      (cond (allowed s.may_read ((read_sp s rn + imm * size) % 2 ^ 64) size)
+        (next (bump (write_zr rt (load size ((read_sp s rn + imm * size) % 2 ^ 64) s.mem) s)))
+        (fault ((read_sp s rn + imm * size) % 2 ^ 64) s))
+      (misaligned s)
+exec (Store size imm rn rt) s =
+    cond (base_ok s rn)
+      (cond (allowed s.may_write ((read_sp s rn + imm * size) % 2 ^ 64) size)
+        (next (bump
+            (set_mem (stored size ((read_sp s rn + imm * size) % 2 ^ 64) (read_zr s rt) s.mem) s)))
+        (fault ((read_sp s rn + imm * size) % 2 ^ 64) s))
+      (misaligned s)
+exec (Branch link off) s =
+    next (set_pc ((s.pc + off) % 2 ^ 64) (cond link (set_reg 30 ((s.pc + 4) % 2 ^ 64) s) s))
+exec (BranchIf c off) s = next (cond (holds c s) (set_pc ((s.pc + off) % 2 ^ 64) s) (bump s))
+exec (CompareBranch sf nonzero off rt) s = next (
+    cond (beq2 nonzero (not (eqb (read_zr s rt % 2 ^ width sf) 0)))
+      (set_pc ((s.pc + off) % 2 ^ 64) s) (bump s))
+exec (BranchRegister link rn) s =
+    next (set_pc (read_zr s rn) (cond link (set_reg 30 ((s.pc + 4) % 2 ^ 64) s) s))
+
+-- one instruction word
+unfoldable pub exec_word : ℕ → State → Outcome
+exec_word w s = elim (decode w) [ none ↦ stuck | some i ↦ exec i s ]
+
+-- fetch at the program counter, decode, execute
+unfoldable pub step : State → Outcome
+step s = exec_word (word_at s.code s.pc) s
+
+-- n steps; a trap or an undefined word ends the run there
+unfoldable pub steps : ℕ → State → Outcome
+steps zero s = next s
+steps (suc n) s = elim (step s) [
+  | next t ↦ steps n t
+  | trap i t ↦ trap i t
+  | stuck ↦ stuck
+  | fault a t ↦ fault a t
+  | misaligned t ↦ misaligned t
+]
+
+-- instructions that fall through to the next word and write no memory
+unfoldable pub plain : Insn → Bool
+plain (AddSubImm sf sub flags sh imm rn rd) = true
+plain (AddSubShift sf sub flags sh amount rm rn rd) = true
+plain (Logical sf op invert sh amount rm rn rd) = true
+plain (MovWide sf op hw imm rd) = true
+plain (MulAdd sf sub rm ra rn rd) = true
+plain (CondSel sf op o2 rm c rn rd) = true
+plain (TwoSource sf opcode rm rn rd) = true
+plain (OneSource sf opcode rn rd) = true
+plain (MulHigh unsigned rm rn rd) = true
+plain (Bitfield sf opc immr imms rn rd) = true
+plain (Extract sf rm imms rn rd) = true
+plain (AddSubCarry sf sub flags rm rn rd) = true
+plain (CondCompare sf sub immediate m c rn nzcv) = true
+plain (LogicalImm sf op mask rn rd) = true
+plain (AddSubExt sf sub flags rm option imm3 rn rd) = true
+plain (Adr off rd) = true
+plain (Mrs rt) = true
+plain (Msr rt) = true
+plain (Svc imm) = false
+plain (Load size imm rn rt) = true
+plain (Store size imm rn rt) = false
+plain (Branch link off) = false
+plain (BranchIf c off) = false
+plain (CompareBranch sf nonzero off rt) = false
+plain (BranchRegister link rn) = false
+
+-- one word of straight-line code: as exec_word, but stuck at anything that is not plain
+unfoldable pub plain_word : ℕ → State → Outcome
+plain_word w s = elim (decode w) [ none ↦ stuck | some i ↦ cond (plain i) (exec i s) stuck ]
+
+-- straight-line execution of a list of plain words, each completing normally.
+-- This is a derived notion: `step` and `steps` fetch from memory, and Theorem.steps_of_run joins the two.
+unfoldable pub run : List ℕ → State → Option State
+run [] s = some s
+run (w ∷ ws) s = elim (plain_word w s) [
+  | next t ↦ run ws t
+  | trap i t ↦ none
+  | stuck ↦ none
+  | fault a t ↦ none
+  | misaligned t ↦ none
+]

@@ -1,0 +1,17 @@
+-- Derived by Elyan Labs, 2026-12-18, by derive/derive.py from rattle/bootstrap/imports of Rattle
+-- (commit 3237c1496bb7566637d2bacf51c67d8c984d4e56; upstream's file has no notice of its own, and the repository is
+-- Apache-2.0). Changes: the linker, the program and the survey come from RattleNative.
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from Rattle.object.types use symbol-Runtime as R
+from RattleIeee.Float use binary32, binary64
+use RattleLanguage.Syntax as M
+use RattleLanguage.Types as C
+from RattleMini.Item use
+    descriptor_item, function_item, local_item, routine_item, static_item, table_item
+from RattleNative.Linker use piece_count
+from RattleNative.Linker.Directory use Entries, Hints, batch, entry, no_entries, split
+from RattleNative.Program use piece
+from RattleNative.Survey use at, callee, first_need, survey, survey_runtime
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some

@@ -1,0 +1,17 @@
+insn class                       ok  SIGSEGV  SIGBUS   (what the model says)
+ldr  sp-aligned                 199        0       0
+ldr  sp-misaligned                0        0      98
+ldr  sp-unmapped-aligned          0      100       0
+ldr  sp-unmapped-misaligned       0        0      97
+ldr  x-area                     183        0       0
+ldr  x-text                      95        0       0
+ldr  x-unmapped                   3      103       0
+str  sp-aligned                 201        0       0
+str  sp-misaligned                0        0     102
+str  sp-unmapped-aligned          0      100       0
+str  sp-unmapped-misaligned       0        0     103
+str  x-area                     217        0       0
+str  x-text                       0      105       0
+str  x-unmapped                   3       91       0
+by size (0..3): [486, 463, 457, 394]  with the zero register as Rt: 163
+programs: 1800  words: 76000  by kind: {'load': 878, 'other': 67000, 'store': 8122}  programs the model ends in a fault: 499; in a misaligned stack pointer: 400

@@ -1,0 +1,7 @@
+mutant 1 (register 30 saved in register 31's slot): check exit 1, 4 message lines; expected: call-12345.elf 115 call-777.elf 81 ; machine: call-12345.elf 163 call-777.elf 129 : detected
+mutant 2 (register 31 saved in register 30's slot): check exit 1, 4 message lines; expected: call-12345.elf 115 call-777.elf 81 ; machine: call-12345.elf 163 call-777.elf 129 : detected
+mutant 3 (register 30 restored from register 31's slot): check exit 1, 4 message lines; expected: call-12345.elf 115 call-777.elf 81 ; machine: call-12345.elf 91 call-777.elf 57 : detected
+mutant 4 (register 31 restored from register 30's slot): check exit 1, 4 message lines; expected: call-12345.elf 115 call-777.elf 81 ; machine: call-12345.elf 139 call-777.elf 105 : detected
+mutant 5 (the argument stored 8 bytes above the frame's first doubleword): check exit 1, 4 message lines; expected: call-12345.elf 115 call-777.elf 81 ; machine: call-12345.elf 7 call-777.elf 7 : detected
+mutant 6 (LR saved at 24 above the stack pointer, restored from 16): check exit 1, 4 message lines; expected: call-12345.elf 115 call-777.elf 81 ; machine: call-12345.elf 139 call-777.elf 139 : detected
+mutant 7 (frame pointer 16 below the stack pointer: the command's stores go over the saved registers): check exit 1, 4 message lines; expected: call-12345.elf 115 call-777.elf 81 ; machine: call-12345.elf 196 call-777.elf 114 : detected

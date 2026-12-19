@@ -1,0 +1,15 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Rattle's word language as upstream defines it (mounted, unmodified: RattleMini.Words for the syntax and
+-- RattleMiniProof.Machine.Meaning for `value`, `after`, `CanCompute`, `CanRun`), compiled to A64, with theorems
+-- that the code, fetched from memory by the model, computes what upstream's meaning says.
+pub mod Code
+pub mod Insns
+pub mod Carry
+pub mod Run
+pub mod Loops
+pub mod Arith
+pub mod Words
+pub mod Commands
+pub mod Emits

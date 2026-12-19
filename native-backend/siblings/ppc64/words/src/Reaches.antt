@@ -1,0 +1,93 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Some number of steps of the processor take one state to another.
+
+from PPC64.Core use Core, Profile, Rights
+from PPC64.Insn use Insn
+from PPC64.Machine use Outcome, and_then, done, fault, steps, stuck, system_call
+from PPC64Proof.Loaded use HasCode, Is, Lies, Text, none_left, one_more
+from PPC64Proof.Runs use Straight, go, len, stop, straight_steps
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+unfoldable pub plus : ℕ → ℕ → ℕ
+plus zero n = n
+plus (suc m) n = suc (plus m n)
+
+-- The processor gets from s to t, and neither stops nor is stuck on the way.
+pub record Reaches (p : Profile) (rights : Rights) (s t : Core) : Type 0 where
+  pub count : ℕ
+  pub runs : steps p rights count s ≡ done t
+
+then_steps : (p : Profile) (rights : Rights) (a b : ℕ) (o : Outcome)
+    → ((s : Core)
+        → steps p rights (plus a b) s ≡ and_then (steps p rights a s) (steps p rights b))
+    → and_then o (steps p rights (plus a b))
+      ≡ and_then (and_then o (steps p rights a)) (steps p rights b)
+unfolding and_then
+then_steps p rights a b (done s) ih = ih s
+then_steps p rights a b (system_call lev s) ih = refl
+then_steps p rights a b (fault s) ih = refl
+then_steps p rights a b (stuck s) ih = refl
+
+steps_plus : (p : Profile) (rights : Rights) (a b : ℕ) (s : Core)
+    → steps p rights (plus a b) s ≡ and_then (steps p rights a s) (steps p rights b)
+unfolding steps plus and_then
+steps_plus p rights zero b s = refl
+steps_plus p rights (suc a) b s = then_steps p rights a b _ (steps_plus p rights a b)
+
+pub reaches_self : (p : Profile) (rights : Rights) (s : Core) → Reaches p rights s s
+unfolding steps
+reaches_self p rights s = record { count = 0; runs = refl }
+
+pub reaches_then : (p : Profile) (rights : Rights) (s m t : Core)
+    → Reaches p rights s m → Reaches p rights m t → Reaches p rights s t
+unfolding and_then
+reaches_then p rights s m t a b = record {
+  count = plus a.count b.count;
+  runs = rw (steps_plus p rights a.count b.count s, a.runs) b.runs;
+}
+
+-- ---- where code lies
+
+pub lies_at : (text : Text) (is : List Insn) (a b : ℕ) → b ≡ a → Lies text a is → Lies text b is
+lies_at text is a b e l = rw e l
+
+pub lies_left : (text : Text) (xs ys : List Insn) (from : ℕ)
+    → Lies text from (xs ++ ys) → Lies text from xs
+lies_left text [] ys from l = none_left from
+lies_left text (x ∷ xs) ys from (one_more _ _ _ is rest) =
+    one_more x xs from is (lies_left text xs ys (from + 4) rest)
+
+pub lies_right : (text : Text) (xs ys : List Insn) (from : ℕ)
+    → Lies text from (xs ++ ys) → Lies text (from + 4 * len xs) ys
+unfolding len
+lies_right text [] ys from l = lies_at text ys from (from + 4 * 0) omega l
+lies_right text (x ∷ xs) ys from (one_more _ _ _ is rest) =
+    lies_at text ys (from + 4 + 4 * len xs) (from + 4 * suc (len xs)) omega
+      (lies_right text xs ys (from + 4) rest)
+
+-- ---- straight runs
+
+pub straight_reaches :
+    (p : Profile) (rights : Rights) (text : Text) (is : List Insn) (s t : Core)
+    → Straight p rights is s t
+    → Lies text s.cia is
+    → HasCode text rights s.bytes
+    → Reaches p rights s t
+straight_reaches p rights text is s t straight lies has = record {
+  count = len is;
+  runs = straight_steps p rights text is s t s.cia straight lies refl has;
+}
+
+pub straight_ends : (p : Profile) (rights : Rights) (text : Text) (is : List Insn) (s t : Core) (from : ℕ)
+    → Straight p rights is s t
+    → Lies text from is
+    → s.cia ≡ from
+    → t.cia ≡ from + 4 * len is
+unfolding len
+straight_ends p rights text [] s t from (stop _) lies at = omega at
+straight_ends p rights text (i ∷ is) s t from (go _ _ _ m _ step bytes cia rest) (one_more _ _ _ is_at more) at =
+    omega (straight_ends p rights text is m t (from + 4) rest more (omega (cia, at, is_at.is_low)))

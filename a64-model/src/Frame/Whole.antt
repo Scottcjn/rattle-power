@@ -1,0 +1,270 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- What a callee's frame holds when its body starts, under the slice's convention: the memory after
+-- `calling`, `opening`, `spills` and one `receiving` (A64.Frame.Open, A64.Frame.Rest), and what reads back
+-- from it: the caller's frame pointer, the return address and the image's address. Then the code that
+-- puts a result word in X0 (upstream: `put Rax (word_at depth)` before `leave`), and the code with which
+-- the caller keeps it (upstream's `keep_result`).
+from A64.Exec use next
+from A64.Frame.Open use opened
+from A64.Frame.Rest use Called, spilled
+from A64.State use State, bump, load, set_mem, set_reg, stored
+from A64.Theorem use Loaded
+from A64.Up.Arith use allowed_of
+from A64.Up.Calls use load_same, load_stored, low_eight, stored_bytes, stored_off
+from A64.Up.Code use enc_load, enc_store, enc_subi
+from A64.Up.Insns use step_load, step_store, step_subi
+from A64.Up.Loops use Bytes
+from A64.Up.Run use Reaches, plain_step, reach_step, reach_trans
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Instructions use Bits64
+from RattleMiniProof.Machine.Meaning use AllIn
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- a word read from where no byte of a stored word went
+pub load_past : (a b v : ℕ) (m : ℕ → ℕ)
+    → ((a + 8 ≤ b → ⊥) → (b + 8 ≤ a → ⊥) → ⊥)
+    → load 8 a (stored 8 b v m) ≡ load 8 a m
+load_past a b v m apart = load_same 8 a m (stored 8 b v m) λ x h1 h2.
+    stored_off 8 b v m x
+      λ c1 c2. apart (λ p. omega (p, h1, h2, c1, c2)) λ p. omega (p, h1, h2, c1, c2)
+
+-- Memory when the callee's body starts. r: the caller's X25 at the call; ret: the return address; x29: the
+-- caller's frame pointer; image: the image's address; x8: the result's address; a0 .. a5: the argument
+-- registers; the argument of this index is received into the home d below the callee's frame pointer,
+-- which is r - 16.
+unfoldable pub spilled_mem : (r ret x29 image x8 a0 a1 a2 a3 a4 a5 : ℕ) (m : ℕ → ℕ) → ℕ → ℕ
+spilled_mem r ret x29 image x8 a0 a1 a2 a3 a4 a5 m =
+    spilled (r - 16) a0 a1 a2 a3 a4 a5 (opened (r - 8) x29 image x8 (stored 8 (r - 8) ret m))
+
+unfoldable pub body_mem : (r ret x29 image x8 a0 a1 a2 a3 a4 a5 index d : ℕ) (m : ℕ → ℕ) → ℕ → ℕ
+body_mem r ret x29 image x8 a0 a1 a2 a3 a4 a5 index d m =
+    let m3 : ℕ → ℕ = spilled_mem r ret x29 image x8 a0 a1 a2 a3 a4 a5 m in
+    stored 8 (r - 16 - d) (load 8 (r - 16 - (24 + 8 * index)) m3) m3
+
+mod _ (r ret x29 image x8 a0 a1 a2 a3 a4 a5 index d : ℕ) (m : ℕ → ℕ) (home : 72 ≤ d)
+    (room : d + 16 ≤ r) where
+  abbrev m4 : ℕ → ℕ
+  m4 = body_mem r ret x29 image x8 a0 a1 a2 a3 a4 a5 index d m
+
+  -- the top 32 bytes of the frame are as the call and the opening left them
+  top_part : (a : ℕ)
+      → r - 32 ≤ a
+      → load 8 a m4 ≡ load 8 a (opened (r - 8) x29 image x8 (stored 8 (r - 8) ret m))
+  unfolding body_mem spilled_mem spilled
+  top_part a high =
+      load_past a (r - 16 - d) _ _ (λ n1 n2. omega (n1, n2, high, home, room))
+      ∙ load_past a (r - 16 - 24) _ _ (λ n1 n2. omega (n1, n2, high, home, room))
+      ∙ load_past a (r - 16 - 32) _ _ (λ n1 n2. omega (n1, n2, high, home, room))
+      ∙ load_past a (r - 16 - 40) _ _ (λ n1 n2. omega (n1, n2, high, home, room))
+      ∙ load_past a (r - 16 - 48) _ _ (λ n1 n2. omega (n1, n2, high, home, room))
+      ∙ load_past a (r - 16 - 56) _ _ (λ n1 n2. omega (n1, n2, high, home, room))
+      ∙ load_past a (r - 16 - 64) _ _ λ n1 n2. omega (n1, n2, high, home, room)
+
+  -- the word at the frame pointer is the caller's frame pointer
+  pub body_saves_frame : x29 < 2 ^ 64 → load 8 (r - 16) m4 ≡ x29
+  unfolding opened
+  body_saves_frame small =
+      top_part (r - 16) omega
+      ∙ load_past (r - 16) (r - 8 - 24) _ _ (λ n1 n2. omega (n1, n2, home, room))
+      ∙ load_past (r - 16) (r - 8 - 16) _ _ (λ n1 n2. omega (n1, n2, home, room))
+      ∙ ap (λ a. load 8 (r - 16) (stored 8 a x29 (stored 8 (r - 8) ret m))) (omega (home, room))
+      ∙ load_stored 8 (r - 16) x29 _
+      ∙ low_eight x29 small
+
+  -- the word 8 above the frame pointer is the return address
+  pub body_keeps_return : ret < 2 ^ 64 → load 8 (r - 8) m4 ≡ ret
+  unfolding opened
+  body_keeps_return small =
+      top_part (r - 8) omega
+      ∙ load_past (r - 8) (r - 8 - 24) _ _ (λ n1 n2. omega (n1, n2, home, room))
+      ∙ load_past (r - 8) (r - 8 - 16) _ _ (λ n1 n2. omega (n1, n2, home, room))
+      ∙ load_past (r - 8) (r - 8 - 8) _ _ (λ n1 n2. omega (n1, n2, home, room))
+      ∙ load_stored 8 (r - 8) ret m
+      ∙ low_eight ret small
+
+  -- the word 8 below the frame pointer is the image's address
+  pub body_has_image : image < 2 ^ 64 → load 8 (r - 24) m4 ≡ image
+  unfolding opened
+  body_has_image small =
+      top_part (r - 24) omega
+      ∙ load_past (r - 24) (r - 8 - 24) _ _ (λ n1 n2. omega (n1, n2, home, room))
+      ∙ ap
+          (λ a.
+            load 8 (r - 24) (stored 8 a image (stored 8 (r - 8 - 8) x29 (stored 8 (r - 8) ret m))))
+          (omega (home, room))
+      ∙ load_stored 8 (r - 24) image _
+      ∙ low_eight image small
+
+  pub body_bytes : Bytes m → Bytes m4
+  unfolding body_mem spilled_mem spilled opened
+  body_bytes bytes = stored_bytes 8 _ _ _ (
+      stored_bytes 8 _ _ _ (
+        stored_bytes 8 _ _ _ (
+          stored_bytes 8 _ _ _ (
+            stored_bytes 8 _ _ _ (
+              stored_bytes 8 _ _ _ (
+                stored_bytes 8 _ _ _ (
+                  stored_bytes 8 _ _ _ (
+                    stored_bytes 8 _ _ _ (stored_bytes 8 _ _ _ (stored_bytes 8 _ _ _ bytes))))))))))
+
+-- ---- The result word
+
+-- upstream: mov rax, [rbp - depth]
+unfoldable pub returning : (depth : ℕ) → List ℕ
+returning depth = [ enc_subi 17 29 depth, enc_load Bits64 0 17 ]
+
+-- THEOREM (returning). The two instructions leave in X0 the word `depth` below the frame pointer; memory
+-- and every register but X0 and X17 are unchanged.
+pub returning_runs : (depth : ℕ) (s : State)
+    → Loaded s.code s.pc (returning depth)
+    → AllIn s.may_read (s.regs 29 - depth) 8
+    → depth < 4096
+    → depth ≤ s.regs 29
+    → s.regs 29 < 2 ^ 64
+    → s.pc + 8 < 2 ^ 64
+    → (t : State) × Reaches s.pc (s.pc + 8) s t
+      × (t.pc ≡ s.pc + 8)
+      × (t.regs 0 ≡ load 8 (s.regs 29 - depth) s.mem)
+      × ((k : ℕ) → (k ≡ 0 → ⊥) → (k ≡ 17 → ⊥) → t.regs k ≡ s.regs k)
+      × (t.mem ≡ s.mem)
+      × (t.sp ≡ s.sp)
+unfolding returning bump set_reg
+returning_runs depth s l readable h1 h2 h3 h4 =
+    let lo : ℕ = s.pc in
+    let hi : ℕ = s.pc + 8 in
+    let from : ℕ = s.regs 29 - depth in
+    let s1 : State = bump (set_reg 17 from s) in
+    let t : State = bump (set_reg 0 (load 8 from s.mem) s1) in
+    let r1 : Reaches lo hi s s1 =
+      reach_step lo hi s s1
+        (plain_step (enc_subi 17 29 depth) s s1 l.0 (
+          step_subi 17 29 depth s omega omega h1 h3
+          ∙ ap (λ x. next (bump (set_reg 17 x s))) (omega (h2, h3))))
+        omega omega λ al. omega al in
+    let r2 : Reaches lo hi s1 t =
+      reach_step lo hi s1 t
+        (plain_step (enc_load Bits64 0 17) s1 t l.1.0 (
+          step_load Bits64 0 17 s1 omega omega omega
+            (allowed_of s.may_read from 8 λ x c1 c2. readable x omega omega)))
+        omega omega λ al. omega al in
+    (t, reach_trans lo hi s s1 t r1 r2, omega, refl, λ k n0 n17. grind (n0, n17), refl, refl)
+
+-- upstream's `keep_result`: mov [rbp - depth], rax
+unfoldable pub keeping : (depth : ℕ) → List ℕ
+keeping depth = [ enc_subi 17 29 depth, enc_store Bits64 0 17 0 ]
+
+-- THEOREM (keeping). The two instructions store X0 at `depth` below the frame pointer; every register but
+-- X17 is unchanged.
+pub keeping_runs : (depth : ℕ) (s : State)
+    → Loaded s.code s.pc (keeping depth)
+    → AllIn s.may_write (s.regs 29 - depth) 8
+    → depth < 4096
+    → depth ≤ s.regs 29
+    → s.regs 29 < 2 ^ 64
+    → s.pc + 8 < 2 ^ 64
+    → (t : State) × Reaches s.pc (s.pc + 8) s t
+      × (t.pc ≡ s.pc + 8)
+      × (t.mem ≡ stored 8 (s.regs 29 - depth) (s.regs 0) s.mem)
+      × ((k : ℕ) → (k ≡ 17 → ⊥) → t.regs k ≡ s.regs k)
+      × (t.sp ≡ s.sp)
+unfolding keeping bump set_reg set_mem
+keeping_runs depth s l writable h1 h2 h3 h4 =
+    let lo : ℕ = s.pc in
+    let hi : ℕ = s.pc + 8 in
+    let to : ℕ = s.regs 29 - depth in
+    let s1 : State = bump (set_reg 17 to s) in
+    let t : State = bump (set_mem (stored 8 to (s.regs 0) s.mem) s1) in
+    let r1 : Reaches lo hi s s1 =
+      reach_step lo hi s s1
+        (plain_step (enc_subi 17 29 depth) s s1 l.0 (
+          step_subi 17 29 depth s omega omega h1 h3
+          ∙ ap (λ x. next (bump (set_reg 17 x s))) (omega (h2, h3))))
+        omega omega λ al. omega al in
+    let r2 : Reaches lo hi s1 t =
+      reach_step lo hi s1 t
+        (step_store Bits64 0 17 0 s1 omega omega omega l.1.0 omega
+            (allowed_of s.may_write (to + 0 * 8) 8 λ x c1 c2. writable x omega omega)
+          ∙ ap (λ x. next (bump (set_mem (stored 8 x (s.regs 0) s.mem) s1))) omega)
+        omega omega λ al. omega al in
+    (t, reach_trans lo hi s s1 t r1 r2, omega, refl, λ k n17. grind n17, refl)
+
+-- ---- What the spills leave
+
+-- the spills write only the 48 bytes from fp - 64
+pub spilled_keeps : (fp a0 a1 a2 a3 a4 a5 : ℕ) (m : ℕ → ℕ) (x : ℕ)
+    → 64 ≤ fp
+    → (fp ≤ x + 64 → x + 16 < fp → ⊥)
+    → spilled fp a0 a1 a2 a3 a4 a5 m x ≡ m x
+unfolding spilled
+spilled_keeps fp a0 a1 a2 a3 a4 a5 m x big out =
+    stored_off 8 (fp - 24) _ _ x (λ c1 c2. out (omega (c1, big)) (omega (c2, big)))
+    ∙ stored_off 8 (fp - 32) _ _ x (λ c1 c2. out (omega (c1, big)) (omega (c2, big)))
+    ∙ stored_off 8 (fp - 40) _ _ x (λ c1 c2. out (omega (c1, big)) (omega (c2, big)))
+    ∙ stored_off 8 (fp - 48) _ _ x (λ c1 c2. out (omega (c1, big)) (omega (c2, big)))
+    ∙ stored_off 8 (fp - 56) _ _ x (λ c1 c2. out (omega (c1, big)) (omega (c2, big)))
+    ∙ stored_off 8 (fp - 64) _ _ x λ c1 c2. out (omega (c1, big)) (omega (c2, big))
+
+-- the argument of index i, by the register that held it
+unfoldable pub pick : (index a0 a1 a2 a3 a4 a5 : ℕ) → ℕ
+pick zero a0 a1 a2 a3 a4 a5 = a0
+pick (suc zero) a0 a1 a2 a3 a4 a5 = a1
+pick (suc (suc zero)) a0 a1 a2 a3 a4 a5 = a2
+pick (suc (suc (suc zero))) a0 a1 a2 a3 a4 a5 = a3
+pick (suc (suc (suc (suc zero)))) a0 a1 a2 a3 a4 a5 = a4
+pick (suc (suc (suc (suc (suc _))))) a0 a1 a2 a3 a4 a5 = a5
+
+-- THEOREM. After the spills, the spare word of index i (at fp - (24 + 8 * i)) holds the argument of index i.
+pub spilled_reads : (fp a0 a1 a2 a3 a4 a5 : ℕ) (m : ℕ → ℕ) (index : ℕ)
+    → 64 ≤ fp
+    → index < 6
+    → pick index a0 a1 a2 a3 a4 a5 < 2 ^ 64
+    → load 8 (fp - (24 + 8 * index)) (spilled fp a0 a1 a2 a3 a4 a5 m) ≡ pick index a0 a1 a2 a3 a4 a5
+unfolding spilled pick
+spilled_reads fp a0 a1 a2 a3 a4 a5 m zero big _ small =
+    load_stored 8 (fp - 24) a0 _ ∙ low_eight a0 small
+spilled_reads fp a0 a1 a2 a3 a4 a5 m (suc zero) big _ small =
+    load_past (fp - 32) (fp - 24) _ _ (λ n1 n2. omega (n1, n2, big))
+    ∙ load_stored 8 (fp - 32) a1 _
+    ∙ low_eight a1 small
+spilled_reads fp a0 a1 a2 a3 a4 a5 m (suc (suc zero)) big _ small =
+    load_past (fp - 40) (fp - 24) _ _ (λ n1 n2. omega (n1, n2, big))
+    ∙ load_past (fp - 40) (fp - 32) _ _ (λ n1 n2. omega (n1, n2, big))
+    ∙ load_stored 8 (fp - 40) a2 _
+    ∙ low_eight a2 small
+spilled_reads fp a0 a1 a2 a3 a4 a5 m (suc (suc (suc zero))) big _ small =
+    load_past (fp - 48) (fp - 24) _ _ (λ n1 n2. omega (n1, n2, big))
+    ∙ load_past (fp - 48) (fp - 32) _ _ (λ n1 n2. omega (n1, n2, big))
+    ∙ load_past (fp - 48) (fp - 40) _ _ (λ n1 n2. omega (n1, n2, big))
+    ∙ load_stored 8 (fp - 48) a3 _
+    ∙ low_eight a3 small
+spilled_reads fp a0 a1 a2 a3 a4 a5 m (suc (suc (suc (suc zero)))) big _ small =
+    load_past (fp - 56) (fp - 24) _ _ (λ n1 n2. omega (n1, n2, big))
+    ∙ load_past (fp - 56) (fp - 32) _ _ (λ n1 n2. omega (n1, n2, big))
+    ∙ load_past (fp - 56) (fp - 40) _ _ (λ n1 n2. omega (n1, n2, big))
+    ∙ load_past (fp - 56) (fp - 48) _ _ (λ n1 n2. omega (n1, n2, big))
+    ∙ load_stored 8 (fp - 56) a4 _
+    ∙ low_eight a4 small
+spilled_reads fp a0 a1 a2 a3 a4 a5 m (suc (suc (suc (suc (suc zero))))) big _ small =
+    load_past (fp - 64) (fp - 24) _ _ (λ n1 n2. omega (n1, n2, big))
+    ∙ load_past (fp - 64) (fp - 32) _ _ (λ n1 n2. omega (n1, n2, big))
+    ∙ load_past (fp - 64) (fp - 40) _ _ (λ n1 n2. omega (n1, n2, big))
+    ∙ load_past (fp - 64) (fp - 48) _ _ (λ n1 n2. omega (n1, n2, big))
+    ∙ load_past (fp - 64) (fp - 56) _ _ (λ n1 n2. omega (n1, n2, big))
+    ∙ load_stored 8 (fp - 64) a5 _
+    ∙ low_eight a5 small
+spilled_reads fp a0 a1 a2 a3 a4 a5 m (suc (suc (suc (suc (suc (suc n)))))) big less small =
+    absurd (omega less)
+
+-- after `calling` from a state whose frame pointer is a word, the callee's frame pointer and result
+-- address are words
+pub called_words : (depth : ℕ) (s t : State)
+    → Called depth s t
+    → s.regs 29 < 2 ^ 64
+    → (t.regs 29 < 2 ^ 64) × (t.regs 8 < 2 ^ 64)
+called_words depth s t called small =
+    (omega (called.others 29 (λ e. omega e) (λ e. omega e) λ e. omega e, small),
+      omega (called.result, small))

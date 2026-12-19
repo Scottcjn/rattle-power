@@ -1,0 +1,56 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The compiler. The input is in register 3 and stays there until the last instruction.
+-- `code e r` leaves the value of e in register r and uses the registers from r to
+-- r + height e - 1, so the whole code uses registers 4 to 3 + height. The result ends in
+-- register 3.
+
+from PPC64.Insn use Add, Addis, And, Arith, Imm, Insn, Logic, Mulld, Or, Ori, Oris, Rldicr, Rotate, Subf, Xor
+from PPC64Compiler.Encode use encode
+from PPC64Compiler.Expr use Bin, BinOp, BitAnd, BitOr, BitXor, Const, Expr, Minus, Plus, Times, Var
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌^◌
+from std.Bool use false
+from std.List use List, [], map, ◌++◌, ◌∷◌
+
+-- register r takes the value of register `from`
+abbrev pub move : ℕ → ℕ → Insn
+move r from = Logic Or from r from false
+
+-- Five instructions put any constant below 2 ^ 64 into register r: the high half by its
+-- two 16-digit parts, a shift by 32, and the two parts of the low half.
+unfoldable pub load_constant : ℕ → ℕ → List Insn
+load_constant r c =
+    Addis r 0 (c / 2 ^ 48 % 2 ^ 16)
+      ∷ Imm Ori r r (c / 2 ^ 32 % 2 ^ 16)
+      ∷ Rotate Rldicr r r 32 31 false
+      ∷ Imm Oris r r (c / 2 ^ 16 % 2 ^ 16)
+      ∷ Imm Ori r r (c % 2 ^ 16)
+      ∷ []
+
+-- register r takes `r op s`
+unfoldable pub operate : BinOp → ℕ → ℕ → Insn
+operate Plus r s = Arith Add r r s false false
+operate Minus r s = Arith Subf r s r false false
+operate Times r s = Arith Mulld r r s false false
+operate BitAnd r s = Logic And r r s false
+operate BitOr r s = Logic Or r r s false
+operate BitXor r s = Logic Xor r r s false
+
+unfoldable pub code : Expr → ℕ → List Insn
+code Var r = move r 3 ∷ []
+code (Const c) r = load_constant r c
+code (Bin op a b) r = code a r ++ (code b (suc r) ++ (operate op r (suc r) ∷ []))
+
+unfoldable pub instructions : Expr → List Insn
+instructions e = code e 4 ++ (move 3 4 ∷ [])
+
+-- how many instructions that is
+unfoldable pub count : Expr → ℕ
+count Var = 1
+count (Const c) = 5
+count (Bin op a b) = count a + count b + 1
+
+-- the words of the code, in the order in which they run
+unfoldable pub compile : Expr → List ℕ
+compile e = map encode (instructions e)

@@ -1,0 +1,1 @@
+commands: 600  the model's run of the compiled code ends in a fault: 121; reaches the end: 479 (memory changed in 328); left out, over 400 steps: 0

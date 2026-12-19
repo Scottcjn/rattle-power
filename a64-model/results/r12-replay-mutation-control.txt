@@ -1,0 +1,26 @@
+corpus: /path/to/build/rattle-a64-model/replay/seed1.jsonl
+records: 12000  batches: 60 x 200
+mnemonic       records   agree disagree not-in-subset  trap fault misal
+add_ext_w          771       0      771             0     0     0     0
+add_ext_x          771       0      771             0     0     0     0
+add_imm_w          516       0      516             0     0     0     0
+add_imm_x          516       0      516             0     0     0     0
+add_sh_w           675       0      675             0     0     0     0
+add_sh_x           699       0      699             0     0     0     0
+adds_ext_x         594       0      594             0     0     0     0
+adds_imm_w         516       0      516             0     0     0     0
+adds_imm_x         516       0      516             0     0     0     0
+adds_sh_w          715       0      715             0     0     0     0
+adds_sh_x          739       0      739             0     0     0     0
+sub_imm_w          476       0      476             0     0     0     0
+sub_imm_x          476       0      476             0     0     0     0
+sub_sh_w           715       0      715             0     0     0     0
+sub_sh_x           739       0      739             0     0     0     0
+subs_imm_w         516       0      516             0     0     0     0
+subs_imm_x         516       0      516             0     0     0     0
+subs_sh_w          755       0      755             0     0     0     0
+subs_sh_x          779       0      779             0     0     0     0
+TOTAL            12000       0    12000             0     0     0     0
+pcrel/undef-tagged records inside the subset: 0 (a pcrel result is recorded relative to the instruction; the replay state has pc = 0, so the model result is compared with it directly)
+disagreeing ids: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49]
+exit status 1

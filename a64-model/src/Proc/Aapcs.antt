@@ -1,0 +1,75 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- A minimal calling convention for A64 in the terms of upstream's `Processor`: the integer part of the Arm
+-- procedure call standard (AAPCS64), for calls whose arguments and result each fit one register.
+-- Arguments are in X0 .. X7 in order and the result is in X0; X30 holds the return address; the stack pointer
+-- is a multiple of 16 at the call and is the same after it; X19 .. X29 are kept by the callee. Not covered:
+-- more than eight arguments, anything passed on the stack or by address, floating point and vectors (the
+-- model has no such registers), and X8. Two things are the lab's own and not the standard's: X28 holds the
+-- thread pointer (the compiler of A64.Up keeps the frame's thread there), and the callee may use 4096 bytes
+-- of stack below the stack pointer without a check.
+-- Definitions only: nothing is proved about them here.
+from A64.Proc.Processor use Abi, Registers
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.x64_refinement.specs.Convention use Holds, type_of, type_size, word_bytes
+from RattleFunction.Processor use Cpu, Encoding, Setting
+from RattleLanguage.Bytes use end_of
+from RattleLanguage.Value use Value
+from RattleMini.Item use Places
+from RattleMiniProof.Host use no_cache
+from native.List use length
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- the stack that a callee may use without a check
+abbrev pub reserved_stack : ℕ
+reserved_stack = 4096
+
+-- The value takes at most one register, and this register's bytes are the value's.
+abbrev pub InRegister : Setting → Encoding → Value → (register : ℕ) → Type 0
+InRegister setting Stands value register =
+    (type_size setting.program.declarations (type_of value) ≤ 8)
+    × Holds setting.program.declarations Stands value (word_bytes register)
+
+-- the arguments are in X(index), X(index + 1), ...
+abbrev pub HasArguments : Setting → Encoding → List Value → (index : ℕ) → Registers → Type 0
+HasArguments setting Stands [] index registers = Unit {0}
+HasArguments setting Stands (value ∷ rest) index registers =
+    InRegister setting Stands value (registers.regs index)
+    × HasArguments setting Stands rest (index + 1) registers
+
+-- What holds as a callee starts.
+pub record IsStart (setting : Setting) (Stands : Encoding) (arguments : List Value)
+    (start : Cpu Registers) : Type 0 where
+  pub few : length arguments ≤ 8
+  pub has_arguments : HasArguments setting Stands arguments 0 start.registers
+  pub can_return : (start.registers.regs 30 % 4 ≡ 0) × (start.registers.regs 30 < 2 ^ 47)
+  pub is_aligned : start.registers.sp % 16 ≡ 0
+  pub has_thread_pointer : start.registers.regs 28 ≡ setting.thread_pointer % 2 ^ 64
+  pub is_above_limit : setting.stack.start + reserved_stack ≤ start.registers.sp
+  pub is_in_stack : start.registers.sp ≤ end_of setting.stack
+
+-- What holds once it has returned.
+pub record HasReturned (setting : Setting) (Stands : Encoding) (start : Cpu Registers)
+    (result : Value) (now : Cpu Registers) : Type 0 where
+  pub has_result : InRegister setting Stands result (now.registers.regs 0)
+  pub is_back :
+      (now.registers.pc ≡ start.registers.regs 30) × (now.registers.sp ≡ start.registers.sp)
+  pub keeps_registers : (k : ℕ) → 19 ≤ k → k ≤ 29 → now.registers.regs k ≡ start.registers.regs k
+
+-- The convention as the rest of a `Processor`. The callee may overwrite the stack below the stack pointer it
+-- starts with, nothing above it is lent, and all tables are constants (upstream's `no_cache`).
+abbrev pub aapcs : (image : ℕ) → Places → Abi
+aapcs image places = record {
+  Tables = Unit;
+  Passes = λ setting tables Stands is_private routine arguments start.
+      IsStart setting Stands arguments start;
+  Returns = λ setting Stands routine arguments start result now.
+      HasReturned setting Stands start result now;
+  frame_top = λ setting routine arguments start. start.registers.sp;
+  is_lent = λ setting routine arguments start address. false;
+  cache = λ program the_image. no_cache image places;
+}

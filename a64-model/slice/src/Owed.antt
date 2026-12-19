@@ -1,0 +1,128 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- THEOREM `asked_a64`, and `run_command_a64` and `run_owed_a64`: upstream's `run_command` and `run_owed`
+-- (bootstrap/proof/src/Control/Running.antt) for an activation in a host on the A64 chip. They join
+-- upstream's invariant between statements (`IsLaidOut`, `HasRegisters`, `IsOwed`, `Ready`, all unchanged) to
+-- the A64 code of a command: where upstream's proofs call the x86 `command_runs`, these call
+-- `command_runs_a64`.
+--
+-- They are the shared library's `run_command` and `run_owed` (RattleNeutral.Owed, for any backend with
+-- `Joins`) at the framed A64 backend; what is proved here is `asked_a64`: what that backend asks of a
+-- station holds at every station of an activation (a plain instruction's rights reach no address from
+-- 2^64 - 1 on, because what is mapped is below 2^47).
+from A64.Proc.Backend use IsPlaced
+from A64.Proc.Framed use framed_backend, framed_code
+from A64.Theorem use len
+from A64.Up.Code use Compiles
+from A64.Up.Loops use Low, by_test
+from A64Slice.Chip use a64_chip
+from A64Slice.Runs use a64_joins, abi_of
+from A64Slice.Seat use Call, activation_of
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from Rattle.assembler.specs.Lemmas.Running use From, Goal, may_read
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Machine use Core, load
+from Rattle.assembler.specs.Running use the_processor
+from RattleDenotation.Expressions use Locals
+from RattleFunction.Agreement use IsWellFormed, has_byte, is_outside_mir
+use RattleFunction.Frames as Stack
+from RattleFunction.Operations use is_writable
+from RattleLanguage.Bytes use in_range
+from RattleLanguage.Options use any
+from RattleLists.Tests use any_found, any_holds
+from RattleMachine.Thread use Thread
+from RattleMemory.Memory use Block
+from RattleMini.Frames use image_depth
+from RattleMini.Words use Command
+from RattleMiniProof.Activation.Trees use world_on
+from RattleMiniProof.Host use mini_abi, runner_of
+from RattleMiniProof.Invariant use
+    Activation, AgreeOutside, HasRegisters, Heap, IsLaidOut, IsOwed, Ready, Scope, frame_pointer,
+    rights_in, the_frame
+from RattleMiniProof.Machine.Meaning use CanRun, after
+from RattleNeutral.Joins use Joins
+from RattleNeutral.Neutral use Backend
+from RattleNeutral.Owed use Asked, run_command, run_owed
+from RattleNeutral.Seat use Seat
+from std.Bool use not, true, ◌&&◌, ◌||◌
+from std.List use List
+from std.Path use ◌≡◌
+
+mod _ {linked : Linked} {seat : Seat linked} {call : Call seat} where
+  abbrev this : Activation linked
+  this = activation_of call
+
+  -- In a well-formed world, what a plain instruction may read or write is mapped, so below 2^47.
+  plain_low : (frames : List Stack.Frame) (thread : Thread) (h : Heap) {other : ℕ → ℕ}
+      → IsWellFormed seat.setting h.memory other
+      → Low (record {
+        may_read = may_read (world_on this frames thread h);
+        may_write = is_writable seat.setting h.memory h.touched;
+      })
+  plain_low frames thread h valid =
+      let mapped : (a : ℕ)
+          → any (has_byte a) h.memory
+              || in_range seat.setting.stack a
+              || is_outside_mir seat.setting a
+            ≡ true
+          → a + 1 < 2 ^ 64 =
+        λ a is. omega (valid.is_mapped a is) in
+      (λ a may.
+          by_test (any (λ (block : Block). has_byte a block && not block.writable) h.memory)
+            (λ yes.
+              let (b, listed, holds) = any_found _ h.memory yes in
+              let has : any (has_byte a) h.memory ≡ true =
+                any_holds (has_byte a) h.memory b listed (grind_qf only holds) in
+              mapped a (grind_qf only has))
+            λ no. mapped a (grind_qf only (may, no)),
+        λ a may. mapped a (grind_qf only may))
+
+  abbrev pub backend_a64 : Backend (the_processor (runner_of this.host))
+  backend_a64 = framed_backend (abi_of (mini_abi a64_chip linked.start seat.places))
+
+  abbrev pub joins_a64 : Joins (runner_of this.host) backend_a64
+  joins_a64 = a64_joins (mini_abi a64_chip linked.start seat.places) seat.setting seat.has_code
+
+  -- THEOREM. What the A64 backend asks of a station (`Asks`) holds at every station of this activation.
+  pub asked_a64 : (scope : Scope this) → Asked backend_a64 joins_a64 scope
+  unfolding a64_joins
+  asked_a64 scope frames thread h bytes other frame well_formed =
+      plain_low frames thread h well_formed
+
+  mod _ {goal : Goal (runner_of this.host)} {frames : List Stack.Frame} {thread : Thread} {h : Heap}
+      {scope : Scope this} {from : ℕ} {s : Core} where
+    abbrev Reaching : (pc : ℕ) → Core → Type 0
+    Reaching = From goal (world_on this frames thread h)
+
+    -- the shared library's `run_command` at the framed A64 backend
+    pub run_command_a64 : (command : Command) {bytes : ℕ → ℕ}
+        → IsLaidOut this scope h.memory bytes
+        → Compiles command
+        → IsPlaced seat.setting.image (framed_code seat.places command) from
+        → HasRegisters this s
+        → load 8 (frame_pointer this - image_depth) s.bytes ≡ linked.start
+        → CanRun (the_frame this) (rights_in this h) s.bytes command
+        → ((t : Core)
+            → HasRegisters this t
+            → AgreeOutside this t.bytes (after (the_frame this) command s.bytes)
+            → Reaching (from + 4 * len (framed_code seat.places command)) t)
+        → Reaching from s
+    unfolding a64_joins
+    run_command_a64 command frame cov placed has image can rest =
+        run_command backend_a64 joins_a64 (asked_a64 scope) command frame cov placed has image can
+          rest
+
+    -- the shared library's `run_owed` at the framed A64 backend
+    pub run_owed_a64 : (command : Command) {changed : Locals}
+        → Compiles command
+        → IsPlaced seat.setting.image (framed_code seat.places command) from
+        → IsOwed this scope command changed h s
+        → ((t : Core)
+            → Ready this scope changed h.memory t
+            → Reaching (from + 4 * len (framed_code seat.places command)) t)
+        → Reaching from s
+    unfolding a64_joins
+    run_owed_a64 command cov placed owed rest =
+        run_owed backend_a64 joins_a64 (asked_a64 scope) command cov placed owed rest

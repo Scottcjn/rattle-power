@@ -1,0 +1,182 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- The instructions that a backend emits, and their words.
+-- A register is its number: 0 .. 30 are X0 .. X30, and 31 is the stack pointer where `IsValid` allows it.
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+
+pub data Width : Type 0 where
+  Bits8 Bits16 Bits32 Bits64 : Width
+
+-- which 16 bits of a register a move-wide instruction sets
+pub data Quarter : Type 0 where
+  Q0 Q1 Q2 Q3 : Quarter
+
+pub data AluOp : Type 0 where
+  Add Sub And Orr Eor : AluOp
+
+pub data Instruction : Type 0 where
+  -- MOVZ Xr, #imm, LSL #(16 q)   and   MOVK
+  Movz : (r imm : ℕ) → Quarter → Instruction
+  Movk : (r imm : ℕ) → Quarter → Instruction
+  -- op Xrd, Xrn, Xrm
+  Alu : AluOp → (rd rn rm : ℕ) → Instruction
+  -- MUL Xrd, Xrn, Xrm
+  Mul : (rd rn rm : ℕ) → Instruction
+  -- ADD / SUB rd, rn, #imm, where 31 is the stack pointer
+  AddImm : (rd rn imm : ℕ) → Instruction
+  SubImm : (rd rn imm : ℕ) → Instruction
+  -- LDRB/LDRH/LDR Wt/LDR Xt  rt, [base, #(index * size)], zero-extending; base 31 is the stack pointer
+  Load : Width → (rt base index : ℕ) → Instruction
+  Store : Width → (rt base index : ℕ) → Instruction
+  -- B, BL: the 26-bit field, a signed count of instructions from this one
+  Jump : (field : ℕ) → Instruction
+  Call : (field : ℕ) → Instruction
+  -- CBZ Xrt, CBNZ Xrt: the 19-bit field
+  JumpIfZero : (rt field : ℕ) → Instruction
+  JumpIfNonzero : (rt field : ℕ) → Instruction
+  -- CMP Xrn, Xrm (sets the flags), and B.cond with a 19-bit field
+  Compare : (rn rm : ℕ) → Instruction
+  JumpIf : (condition field : ℕ) → Instruction
+  -- RET (to X30)
+  Return : Instruction
+  -- SVC #0
+  Svc : Instruction
+  -- UDIV Xrd, Xrn, Xrm (0 if Xrm is 0); LSLV, LSRV, ASRV Xrd, Xrn, Xrm (the amount is Xrm modulo 64)
+  Divide : (rd rn rm : ℕ) → Instruction
+  ShiftLeft : (rd rn rm : ℕ) → Instruction
+  ShiftRight : (rd rn rm : ℕ) → Instruction
+  ShiftRightSigned : (rd rn rm : ℕ) → Instruction
+  -- RBIT Xrd, Xrn; CLZ Xrd, Xrn
+  Reverse : (rd rn : ℕ) → Instruction
+  LeadingZeros : (rd rn : ℕ) → Instruction
+  -- UMULH Xrd, Xrn, Xrm; MSUB Xrd, Xrn, Xrm, Xra (Xra - Xrn * Xrm)
+  MulHigh : (rd rn rm : ℕ) → Instruction
+  MulSub : (rd rn rm ra : ℕ) → Instruction
+  -- UBFM Xrd, Xrn, #0, #0 (the low bit); UBFM Xrd, Xrn, #1, #63 (a shift right by one)
+  LowBit : (rd rn : ℕ) → Instruction
+  Half : (rd rn : ℕ) → Instruction
+  -- UBFM and SBFM Xrd, Xrn, #0, #(bits - 1): the low bits, zero- or sign-extended
+  Extend : Width → (rd rn : ℕ) → Instruction
+  SignExtend : Width → (rd rn : ℕ) → Instruction
+  -- CSINC Xrd, XZR, XZR, c: 0 if condition c holds, else 1
+  Set : (rd condition : ℕ) → Instruction
+  -- ADCS Xrd, Xrn, Xrm; SBCS Xrd, Xrn, Xrm: with the carry flag, and setting the flags
+  AddCarry : (rd rn rm : ℕ) → Instruction
+  SubCarry : (rd rn rm : ℕ) → Instruction
+  -- CSEL Xrd, Xrn, Xrm, c: Xrn if condition c holds, else Xrm
+  Select : (rd rn rm condition : ℕ) → Instruction
+
+abbrev pub byte_count : Width → ℕ
+byte_count Bits8 = 1
+byte_count Bits16 = 2
+byte_count Bits32 = 4
+byte_count Bits64 = 8
+
+abbrev pub index_of : Quarter → ℕ
+index_of Q0 = 0
+index_of Q1 = 1
+index_of Q2 = 2
+index_of Q3 = 3
+
+-- the fields are in range
+abbrev pub IsValid : Instruction → Type 0
+IsValid (Movz r imm q) = (r ≤ 30) × (imm < 65536)
+IsValid (Movk r imm q) = (r ≤ 30) × (imm < 65536)
+IsValid (Alu o rd rn rm) = (rd ≤ 30) × (rn ≤ 30) × (rm ≤ 30)
+IsValid (Mul rd rn rm) = (rd ≤ 30) × (rn ≤ 30) × (rm ≤ 30)
+IsValid (AddImm rd rn imm) = (rd ≤ 31) × (rn ≤ 31) × (imm < 4096)
+IsValid (SubImm rd rn imm) = (rd ≤ 31) × (rn ≤ 31) × (imm < 4096)
+IsValid (Load w rt base index) = (rt ≤ 30) × (base ≤ 31) × (index < 4096)
+IsValid (Store w rt base index) = (rt ≤ 30) × (base ≤ 31) × (index < 4096)
+IsValid (Jump field) = field < 67108864
+IsValid (Call field) = field < 67108864
+IsValid (JumpIfZero rt field) = (rt ≤ 30) × (field < 524288)
+IsValid (JumpIfNonzero rt field) = (rt ≤ 30) × (field < 524288)
+IsValid (Compare rn rm) = (rn ≤ 30) × (rm ≤ 30)
+IsValid (JumpIf condition field) = (condition < 16) × (field < 524288)
+IsValid Return = Unit {0}
+IsValid Svc = Unit {0}
+IsValid (Divide rd rn rm) = (rd ≤ 30) × (rn ≤ 30) × (rm ≤ 30)
+IsValid (ShiftLeft rd rn rm) = (rd ≤ 30) × (rn ≤ 30) × (rm ≤ 30)
+IsValid (ShiftRight rd rn rm) = (rd ≤ 30) × (rn ≤ 30) × (rm ≤ 30)
+IsValid (ShiftRightSigned rd rn rm) = (rd ≤ 30) × (rn ≤ 30) × (rm ≤ 30)
+IsValid (Reverse rd rn) = (rd ≤ 30) × (rn ≤ 30)
+IsValid (LeadingZeros rd rn) = (rd ≤ 30) × (rn ≤ 30)
+IsValid (MulHigh rd rn rm) = (rd ≤ 30) × (rn ≤ 30) × (rm ≤ 30)
+IsValid (MulSub rd rn rm ra) = (rd ≤ 30) × (rn ≤ 30) × (rm ≤ 30) × (ra ≤ 30)
+IsValid (LowBit rd rn) = (rd ≤ 30) × (rn ≤ 30)
+IsValid (Half rd rn) = (rd ≤ 30) × (rn ≤ 30)
+IsValid (Extend w rd rn) = (rd ≤ 30) × (rn ≤ 30)
+IsValid (SignExtend w rd rn) = (rd ≤ 30) × (rn ≤ 30)
+IsValid (Set rd condition) = (rd ≤ 30) × (condition < 16)
+IsValid (AddCarry rd rn rm) = (rd ≤ 30) × (rn ≤ 30) × (rm ≤ 30)
+IsValid (SubCarry rd rn rm) = (rd ≤ 30) × (rn ≤ 30) × (rm ≤ 30)
+IsValid (Select rd rn rm condition) = (rd ≤ 30) × (rn ≤ 30) × (rm ≤ 30) × (condition < 16)
+
+unfoldable pub alu_word : AluOp → ℕ
+alu_word Add = 0x8b000000
+alu_word Sub = 0xcb000000
+alu_word And = 0x8a000000
+alu_word Orr = 0xaa000000
+alu_word Eor = 0xca000000
+
+unfoldable pub load_word : Width → ℕ
+load_word Bits8 = 0x39400000
+load_word Bits16 = 0x79400000
+load_word Bits32 = 0xb9400000
+load_word Bits64 = 0xf9400000
+
+unfoldable pub store_word : Width → ℕ
+store_word Bits8 = 0x39000000
+store_word Bits16 = 0x79000000
+store_word Bits32 = 0xb9000000
+store_word Bits64 = 0xf9000000
+
+unfoldable pub extend_word : Width → ℕ
+extend_word Bits8 = 0xd3401c00
+extend_word Bits16 = 0xd3403c00
+extend_word Bits32 = 0xd3407c00
+extend_word Bits64 = 0xd340fc00
+
+unfoldable pub sign_extend_word : Width → ℕ
+sign_extend_word Bits8 = 0x93401c00
+sign_extend_word Bits16 = 0x93403c00
+sign_extend_word Bits32 = 0x93407c00
+sign_extend_word Bits64 = 0x9340fc00
+
+-- the 32-bit word of an instruction
+unfoldable pub encode : Instruction → ℕ
+encode (Movz r imm q) = 0xd2800000 + index_of q * 0x200000 + imm * 32 + r
+encode (Movk r imm q) = 0xf2800000 + index_of q * 0x200000 + imm * 32 + r
+encode (Alu o rd rn rm) = alu_word o + rm * 0x10000 + rn * 32 + rd
+encode (Mul rd rn rm) = 0x9b007c00 + rm * 0x10000 + rn * 32 + rd
+encode (AddImm rd rn imm) = 0x91000000 + imm * 1024 + rn * 32 + rd
+encode (SubImm rd rn imm) = 0xd1000000 + imm * 1024 + rn * 32 + rd
+encode (Load w rt base index) = load_word w + index * 1024 + base * 32 + rt
+encode (Store w rt base index) = store_word w + index * 1024 + base * 32 + rt
+encode (Jump field) = 0x14000000 + field
+encode (Call field) = 0x94000000 + field
+encode (JumpIfZero rt field) = 0xb4000000 + field * 32 + rt
+encode (JumpIfNonzero rt field) = 0xb5000000 + field * 32 + rt
+encode (Compare rn rm) = 0xeb00001f + rm * 0x10000 + rn * 32
+encode (JumpIf condition field) = 0x54000000 + field * 32 + condition
+encode Return = 0xd65f03c0
+encode Svc = 0xd4000001
+encode (Divide rd rn rm) = 0x9ac00800 + rm * 0x10000 + rn * 32 + rd
+encode (ShiftLeft rd rn rm) = 0x9ac02000 + rm * 0x10000 + rn * 32 + rd
+encode (ShiftRight rd rn rm) = 0x9ac02400 + rm * 0x10000 + rn * 32 + rd
+encode (ShiftRightSigned rd rn rm) = 0x9ac02800 + rm * 0x10000 + rn * 32 + rd
+encode (Reverse rd rn) = 0xdac00000 + rn * 32 + rd
+encode (LeadingZeros rd rn) = 0xdac01000 + rn * 32 + rd
+encode (MulHigh rd rn rm) = 0x9bc07c00 + rm * 0x10000 + rn * 32 + rd
+encode (MulSub rd rn rm ra) = 0x9b008000 + rm * 0x10000 + ra * 1024 + rn * 32 + rd
+encode (LowBit rd rn) = 0xd3400000 + rn * 32 + rd
+encode (Half rd rn) = 0xd341fc00 + rn * 32 + rd
+encode (Extend w rd rn) = extend_word w + rn * 32 + rd
+encode (SignExtend w rd rn) = sign_extend_word w + rn * 32 + rd
+encode (Set rd condition) = 0x9a9f07e0 + condition * 4096 + rd
+encode (AddCarry rd rn rm) = 0xba000000 + rm * 0x10000 + rn * 32 + rd
+encode (SubCarry rd rn rm) = 0xfa000000 + rm * 0x10000 + rn * 32 + rd
+encode (Select rd rn rm condition) = 0x9a800000 + rm * 0x10000 + condition * 4096 + rn * 32 + rd

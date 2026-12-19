@@ -1,0 +1,1 @@
+programs: 600  words: 65276  by kind: {'b': 2828, 'b.cond': 2109, 'bl': 911, 'br/blr/ret': 3166, 'cbz/cbnz': 1782, 'load': 6195, 'other': 41900, 'store': 6385}  programs the model ends in a fault: 229; in a misaligned stack pointer: 44

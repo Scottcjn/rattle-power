@@ -1,0 +1,31 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- A small language of 64-bit words that read and write memory.
+--
+-- This is a part of the language of that name in Rattle's bootstrap backend, written again
+-- here with the same constructor names, so that code and proofs over the one can be moved
+-- to the other. What is left out is listed in the README.
+
+from PPC64.Insn use Width
+from Prim.Native.Nat use ℕ
+
+pub data Binary : Type 0 where
+  add subtract multiply and or xor : Binary
+
+pub data Word : Type 0 where
+  number : ℕ → Word
+  -- an address in the frame, that far below or above the frame pointer
+  below above : (offset : ℕ) → Word
+  thread_pointer : Word
+  load : Width → (address : Word) → Word
+  binary : Binary → Word → Word → Word
+  -- computes only the one that it gives
+  choose : (test if_nonzero if_zero : Word) → Word
+
+pub data Command : Type 0 where
+  skip : Command
+  then : Command → Command → Command
+  branch : (test : Word) (if_nonzero if_zero : Command) → Command
+  store : Width → (to value : Word) → Command

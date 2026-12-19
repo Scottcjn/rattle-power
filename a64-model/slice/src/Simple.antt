@@ -1,0 +1,32 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- Upstream's statement-to-command layer, unchanged, at a host on the A64 chip.
+from A64Slice.Chip use a64_chip, a64_follows
+from Rattle.assembler.specs.Loaded use Linked
+from RattleLanguage.Syntax use Statement
+from RattleMini.Simple use simple
+from RattleMini.Words use Command
+from RattleMiniProof.Host use Host
+from RattleMiniProof.Invariant use Activation, IsDoneBy, Scope
+from RattleMiniProof.Simple use simple_is_done
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- A host on the A64 chip, from one whose chip is left open: the same places, setting and executable.
+abbrev pub on_a64 : {linked : Linked} → Host linked → Host linked
+on_a64 host = record host { chip = a64_chip; follows = a64_follows }
+
+-- THEOREM. In an activation whose host is on the A64 chip, every statement that upstream's bootstrap
+-- compiler turns into a command of the word language (`simple`: an assignment to a local, a store, a vector
+-- or bulk operation, a constant read) is done by that command, in upstream's sense `IsDoneBy`: once MIR has
+-- run the statement, the command is all that is left for the code to do. This is upstream's own
+-- `simple_is_done`; what is new is only that its host can be on the A64 chip.
+pub simple_is_done_on_a64 : {linked : Linked} (this : Activation linked)
+    → this.host.chip ≡ a64_chip
+    → (scope : Scope this) (statement : Statement) (command : Command)
+    → simple this.context this.plan this.host.places statement ≡ some command
+    → IsDoneBy this scope statement command
+simple_is_done_on_a64 this on scope statement command found =
+    simple_is_done this scope statement command found

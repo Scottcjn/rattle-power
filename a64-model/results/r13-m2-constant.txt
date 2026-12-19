@@ -1,0 +1,27 @@
+30 words; 39 variants; 40 pairs of arguments; code sha256 e8800212768db44e297dd6e0dca983369a7c40e7f62b55ac06a872b978c27ebf
+w00  programs 41  failures 0  as it must be  (no change)  [('full:ok', 1), ('room:ok', 40)]
+m00  programs 41  failures 40  as it must be  (the constant: its quarter 0 is left out)  [('full:ok', 1), ('room:1', 40)]
+m01  programs 41  failures 40  as it must be  (the constant: its quarter 1 is left out)  [('full:ok', 1), ('room:1', 40)]
+m02  programs 41  failures 40  as it must be  (the constant: its quarter 2 is left out)  [('full:ok', 1), ('room:1', 40)]
+m03  programs 41  failures 40  as it must be  (the constant: its quarter 3 is left out)  [('full:ok', 1), ('room:1', 40)]
+m04  programs 41  failures 40  as it must be  (opening: the frame pointer is 8 too high)  [('full:ok', 1), ('room:-11', 40)]
+m05  programs 41  failures 40  as it must be  (leaving: the return address is read 8 too high)  [('full:ok', 1), ('room:-11', 40)]
+m06  programs 41  failures 40  as it must be  (leaving: the caller's frame pointer is not restored)  [('full:ok', 1), ('room:3', 40)]
+m07  programs 41  failures 1  as it must be  (opening: the stack check does not branch)  [('full:0', 1), ('room:ok', 40)]
+each word as NOP: 19 of 30 noticed; not noticed:
+    word 7 (91000019) is NOP
+    word 8 (10ff7f00) is NOP
+    word 10 (f9000620) is NOP
+    word 11 (f9000228) is NOP
+    word 13 (f9000226) is NOP
+    word 14 (f9000625) is NOP
+    word 15 (f9000a23) is NOP
+    word 16 (f9000e22) is NOP
+    word 17 (f9001221) is NOP
+    word 18 (f9001624) is NOP
+    word 20 (f940037b) is NOP
+mutants caught: 8 of 8; unchanged: 41 programs, 0 failures; machine: aarch64
+status 0
+CPU implementer	: 0x61
+left in VM folder: 0
+left in Mac folder: 0

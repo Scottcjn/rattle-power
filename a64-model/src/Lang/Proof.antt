@@ -1,0 +1,374 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The fragment's theorems: `word_runs`, `command_runs` (over the emitted words) and `command_runs_in_memory`
+-- (the machine fetching them).
+from A64.Compile use compile, enc_bin
+from A64.Correct use
+    Agree, Done, agree_one, agree_trans, agree_widen, const_case, reg_same, run_append, run_one
+from A64.Exec use base_ok, next, plain_word, run, steps
+use A64.Expr
+from A64.Expr use Op, add, and, apply, const, eval, mul, or, sub, xor
+from A64.Guard use grun, grun_append, grun_one, gsteps_of_run, guarded, guarded_word, meets, of_run
+from A64.Lang.Code use command_code, word_code
+from A64.Lang.Words use
+    CanCompute, CanRun, Command, Fits, Word, above, after, below, binary, height, length, load,
+    number, size, skip, store, then, value
+use A64.Small.Instructions
+from A64.Small.Instructions use Bits16, Bits32, Bits64, Bits8, Width, byte_count, encode
+from A64.Small.Loaded use decoding
+use A64.State
+from A64.State use State, allowed, bump, read_sp, set_mem, set_reg, stored
+from A64.Steps use model, step_bin
+from A64.Theorem use Loaded, len, len_append
+from A64.Word use trunc, wadd, wand, wmul, wor, wsub, wxor
+from Prim.Native.Nat use max, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from std.Bool use Bool, true
+from std.List use [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- LDR*  X/Wrt, [Xbase]
+step_load : (w : Width) (rt base : ℕ) (s : State)
+    → rt ≤ 30
+    → base ≤ 30
+    → s.regs base < 2 ^ 64
+    → allowed s.may_read (s.regs base) (byte_count w) ≡ true
+    → plain_word (encode (Instructions.Load w rt base 0)) s
+      ≡ next (bump (set_reg rt (State.load (byte_count w) (s.regs base) s.mem) s))
+unfolding model decoding read_sp allowed base_ok
+step_load Bits8 rt base s h1 h2 b ok = grind
+step_load Bits16 rt base s h1 h2 b ok = grind
+step_load Bits32 rt base s h1 h2 b ok = grind
+step_load Bits64 rt base s h1 h2 b ok = grind
+
+-- STR*  X/Wrt, [Xbase], apart from [lo, hi)
+step_store : (lo hi : ℕ) (w : Width) (rt base : ℕ) (s : State)
+    → rt ≤ 30
+    → base ≤ 30
+    → s.regs base < 2 ^ 64
+    → allowed s.may_write (s.regs base) (byte_count w) ≡ true
+    → (s.regs base + byte_count w ≤ lo) ⊎ (hi ≤ s.regs base)
+    → guarded_word lo hi (encode (Instructions.Store w rt base 0)) s
+      ≡ next (bump (set_mem (stored (byte_count w) (s.regs base) (s.regs rt) s.mem) s))
+unfolding model decoding read_sp guarded_word guarded meets allowed base_ok
+step_store lo hi Bits8 rt base s h1 h2 b ok (inl a) = grind
+step_store lo hi Bits16 rt base s h1 h2 b ok (inl a) = grind
+step_store lo hi Bits32 rt base s h1 h2 b ok (inl a) = grind
+step_store lo hi Bits64 rt base s h1 h2 b ok (inl a) = grind
+step_store lo hi Bits8 rt base s h1 h2 b ok (inr a) = grind
+step_store lo hi Bits16 rt base s h1 h2 b ok (inr a) = grind
+step_store lo hi Bits32 rt base s h1 h2 b ok (inr a) = grind
+step_store lo hi Bits64 rt base s h1 h2 b ok (inr a) = grind
+
+pub value_lt : (p : ℕ) (r : ℕ → Bool) (m : ℕ → ℕ) (w : Word)
+    → p < 2 ^ 64
+    → CanCompute p r m w
+    → value p m w < 2 ^ 64
+unfolding value CanCompute State.load apply wadd wsub wmul wand wor wxor
+value_lt p r m (number n) hp can = omega
+value_lt p r m (below offset) hp can = omega
+value_lt p r m (above offset) hp can = can
+value_lt p r m (load Bits8 a) hp can = omega
+value_lt p r m (load Bits16 a) hp can = omega
+value_lt p r m (load Bits32 a) hp can = omega
+value_lt p r m (load Bits64 a) hp can = omega
+value_lt p r m (binary add a b) hp can = omega
+value_lt p r m (binary sub a b) hp can = omega
+value_lt p r m (binary mul a b) hp can = omega
+value_lt p r m (binary and a b) hp can = omega
+value_lt p r m (binary or a b) hp can = omega
+value_lt p r m (binary xor a b) hp can = omega
+
+height_pos : (w : Word) → 1 ≤ height w
+unfolding height
+height_pos (number n) = omega
+height_pos (below offset) = omega
+height_pos (above offset) = omega
+height_pos (load w a) = height_pos a
+height_pos (binary o a b) = omega
+
+-- word_code w d, run from s, ends in t with the word's value in X(d+1)
+pub record Computed (p : ℕ) (w : Word) (d : ℕ) (s t : State) : Type 0 where
+  pub ran : run (word_code w d) s ≡ some t
+  pub val : t.regs (suc d) ≡ value p s.mem w
+  pub frame : Agree d (d + height w) (size w) s t
+
+number_case : (p n d : ℕ) (s : State) → d + 1 ≤ 15 → (t : State) × Computed p (number n) d s t
+unfolding word_code value height size Expr.height Expr.size eval trunc
+number_case p n d s h = ((const_case n d s h).0,
+    record {
+      ran = (const_case n d s h).1.ran;
+      val = (const_case n d s h).1.val;
+      frame = (const_case n d s h).1.frame;
+    })
+
+-- X29 with a constant taken from it or added to it
+frame_case : (o : Op) (p offset d : ℕ) (s : State)
+    → d + 1 ≤ 15
+    → s.regs 29 ≡ p
+    → p < 2 ^ 64
+    → (t : State) × (run (compile (const offset) d ++ [ enc_bin o (suc d) 29 (suc d) ]) s ≡ some t)
+      × (t.regs (suc d) ≡ apply o p (offset % 2 ^ 64))
+      × Agree d (d + 1) 5 s t
+unfolding Expr.height Expr.size eval trunc
+frame_case o p offset d s h hp lt =
+    let t1 : State = (const_case offset d s h).0 in
+    let c : Done (const offset) d s t1 = (const_case offset d s h).1 in
+    let a29 : t1.regs 29 ≡ p = c.frame.high 29 omega ∙ hp in
+    let t : State = bump (set_reg (suc d) (apply o (t1.regs 29) (t1.regs (suc d))) t1) in
+    let st : plain_word (enc_bin o (suc d) 29 (suc d)) t1 ≡ next t =
+      step_bin o (suc d) 29 (suc d) t1 omega omega omega (omega (a29, lt)) (omega c.val) in
+    (t, run_append _ _ s t1 c.ran ∙ run_one _ t1 t st, reg_same (suc d) _ t1 ∙ rw (a29, c.val) refl,
+      agree_trans d (d + 1) 4 1 5 s t1 t refl c.frame
+        (agree_one d (d + 1) (suc d) _ t1 omega omega))
+
+below_case : (p offset d : ℕ) (s : State)
+    → d + 1 ≤ 15
+    → s.regs 29 ≡ p
+    → p < 2 ^ 64
+    → offset ≤ p
+    → (t : State) × Computed p (below offset) d s t
+unfolding word_code value height size apply wsub
+below_case p offset d s h hp lt can =
+    let r : (t : State) × (run (compile (const offset) d ++ [ enc_bin sub (suc d) 29 (suc d) ]) s
+          ≡ some t)
+        × (t.regs (suc d) ≡ apply sub p (offset % 2 ^ 64))
+        × Agree d (d + 1) 5 s t =
+      frame_case sub p offset d s h hp lt in
+    (r.0, record { ran = r.1; val = omega r.2; frame = r.3 })
+
+above_case : (p offset d : ℕ) (s : State)
+    → d + 1 ≤ 15
+    → s.regs 29 ≡ p
+    → p < 2 ^ 64
+    → p + offset < 2 ^ 64
+    → (t : State) × Computed p (above offset) d s t
+unfolding word_code value height size apply wadd
+above_case p offset d s h hp lt can =
+    let r : (t : State) × (run (compile (const offset) d ++ [ enc_bin add (suc d) 29 (suc d) ]) s
+          ≡ some t)
+        × (t.regs (suc d) ≡ apply add p (offset % 2 ^ 64))
+        × Agree d (d + 1) 5 s t =
+      frame_case add p offset d s h hp lt in
+    (r.0, record { ran = r.1; val = omega r.2; frame = r.3 })
+
+load_case : (p : ℕ) (w : Width) (a : Word) (d : ℕ) (s t1 : State)
+    → d + height a ≤ 15
+    → p < 2 ^ 64
+    → CanCompute p s.may_read s.mem a
+    → allowed s.may_read (value p s.mem a) (byte_count w) ≡ true
+    → Computed p a d s t1
+    → (t : State) × Computed p (load w a) d s t
+unfolding word_code value height size
+load_case p w a d s t1 h lt can ok c =
+    let t : State =
+      bump (set_reg (suc d) (State.load (byte_count w) (t1.regs (suc d)) t1.mem) t1) in
+    let st : plain_word (encode (Instructions.Load w (suc d) (suc d) 0)) t1 ≡ next t =
+      step_load w (suc d) (suc d) t1 omega omega (rw c.val (value_lt p s.may_read s.mem a lt can))
+        (rw (c.val, c.frame.may_read) ok) in
+    (t,
+      record {
+        ran = run_append _ _ s t1 c.ran ∙ run_one _ t1 t st;
+        val = reg_same (suc d) _ t1 ∙ rw (c.val, c.frame.mem) refl;
+        frame =
+            agree_trans d (d + height a) (size a) 1 (suc (size a)) s t1 t omega c.frame
+              (agree_one d (d + height a) (suc d) _ t1 omega (omega (height_pos a)));
+      })
+
+binary_case : (p : ℕ) (o : Op) (a b : Word) (d : ℕ) (s t1 t2 : State)
+    → d + height (binary o a b) ≤ 15
+    → p < 2 ^ 64
+    → CanCompute p s.may_read s.mem a
+    → CanCompute p s.may_read s.mem b
+    → Computed p a d s t1
+    → Computed p b (suc d) t1 t2
+    → (t : State) × Computed p (binary o a b) d s t
+unfolding word_code value height size
+binary_case p o a b d s t1 t2 h lt cana canb da db =
+    let e1 : t2.regs (suc d) ≡ value p s.mem a = db.frame.low (suc d) omega ∙ da.val in
+    let e2 : t2.regs (suc (suc d)) ≡ value p s.mem b =
+      db.val ∙ ap (λ m. value p m b) da.frame.mem in
+    let t : State = bump (set_reg (suc d) (apply o (value p s.mem a) (value p s.mem b)) t2) in
+    let st : plain_word (enc_bin o (suc d) (suc d) (suc (suc d))) t2 ≡ next t =
+      rw (← e1, ← e2)
+        (step_bin o (suc d) (suc d) (suc (suc d)) t2 omega omega omega
+          (rw e1 (value_lt p s.may_read s.mem a lt cana))
+          (rw e2 (value_lt p s.may_read s.mem b lt canb))) in
+    let hi : ℕ = d + max (height a) (suc (height b)) in
+    (t,
+      record {
+        ran = run_append _ _ s t1 da.ran ∙ run_append _ _ t1 t2 db.ran ∙ run_one _ t2 t st;
+        val = reg_same (suc d) _ t2;
+        frame =
+            agree_trans d hi (size a + size b) 1 (suc (size a + size b)) s t2 t omega
+              (agree_trans d hi (size a) (size b) (size a + size b) s t1 t2 refl
+                (agree_widen d (d + height a) d hi (size a) s t1 omega omega da.frame)
+                (agree_widen (suc d) (suc d + height b) d hi (size b) t1 t2 omega omega db.frame))
+              (agree_one d hi (suc d) _ t2 omega omega);
+      })
+
+-- THEOREM (words). The code of a word, at any depth d that leaves room in X1 .. X15, with the frame pointer in
+-- X29, runs to its end, none of it stuck or a trap, and leaves the word's value in X(d+1).
+pub word_runs : (p : ℕ) (w : Word) (d : ℕ) (s : State)
+    → d + height w ≤ 15
+    → s.regs 29 ≡ p
+    → p < 2 ^ 64
+    → CanCompute p s.may_read s.mem w
+    → (t : State) × Computed p w d s t
+unfolding height CanCompute
+word_runs p (number n) d s h hp lt can = number_case p n d s h
+word_runs p (below offset) d s h hp lt can = below_case p offset d s h hp lt can
+word_runs p (above offset) d s h hp lt can = above_case p offset d s h hp lt can
+word_runs p (load w a) d s h hp lt can =
+    load_case p w a d s (word_runs p a d s h hp lt can.0).0 h lt can.0 can.1
+      (word_runs p a d s h hp lt can.0).1
+word_runs p (binary o a b) d s h hp lt can =
+    let ra : (t : State) × Computed p a d s t = word_runs p a d s omega hp lt can.0 in
+    let rb : (t : State) × Computed p b (suc d) ra.0 t =
+      word_runs p b (suc d) ra.0 omega (ra.1.frame.high 29 omega ∙ hp) lt
+        (rw (ra.1.frame.mem, ra.1.frame.may_read) can.1) in
+    binary_case p o a b d s ra.0 rb.0 h lt can.0 can.1 ra.1 rb.1
+
+-- What the code of command c has done when the machine in state s has become t.
+pub record Ran (lo hi p : ℕ) (c : Command) (s t : State) : Type 0 where
+  -- memory is as the command's meaning says
+  pub mem : t.mem ≡ after p c s.mem
+  -- X16 and up, the frame pointer X29 among them, are as they were; X1 .. X15 are scratch
+  pub high : (k : ℕ) → 15 < k → t.regs k ≡ s.regs k
+  pub sp : t.sp ≡ s.sp
+  pub pc : t.pc ≡ s.pc + 4 * length c
+  pub flag_n : t.flag_n ≡ s.flag_n
+  pub flag_z : t.flag_z ≡ s.flag_z
+  pub flag_c : t.flag_c ≡ s.flag_c
+  pub flag_v : t.flag_v ≡ s.flag_v
+  pub may_read : t.may_read ≡ s.may_read
+  pub may_write : t.may_write ≡ s.may_write
+
+store_case : (lo hi p : ℕ) (w : Width) (to v : Word) (s t1 t2 : State)
+    → p < 2 ^ 64
+    → height to ≤ 15
+    → height v ≤ 14
+    → CanRun lo hi p s.may_read s.may_write s.mem (store w to v)
+    → Computed p to 0 s t1
+    → Computed p v 1 t1 t2
+    → (t : State) × (grun lo hi (command_code (store w to v)) s ≡ some t)
+      × Ran lo hi p (store w to v) s t
+unfolding command_code CanRun after length bump set_mem
+store_case lo hi p w to v s t1 t2 lt f1 f2 can r1 r2 =
+    let e1 : t2.regs 1 ≡ value p s.mem to = r2.frame.low 1 omega ∙ r1.val in
+    let e2 : t2.regs 2 ≡ value p s.mem v = r2.val ∙ ap (λ m. value p m v) r1.frame.mem in
+    let m2 : t2.mem ≡ s.mem = r2.frame.mem ∙ r1.frame.mem in
+    let t : State = bump (set_mem (stored (byte_count w) (t2.regs 1) (t2.regs 2) t2.mem) t2) in
+    let st : guarded_word lo hi (encode (Instructions.Store w 2 1 0)) t2 ≡ next t =
+      step_store lo hi w 2 1 t2 omega omega (rw e1 (value_lt p s.may_read s.mem to lt can.0))
+        (rw (e1, r2.frame.may_write ∙ r1.frame.may_write) can.2) (rw e1 can.3) in
+    (t,
+      grun_append lo hi (word_code to 0) _ s t1 (of_run lo hi _ s t1 r1.ran)
+        ∙ grun_append lo hi (word_code v 1) _ t1 t2 (of_run lo hi _ t1 t2 r2.ran)
+        ∙ grun_one lo hi _ t2 t st,
+      record {
+        mem = rw (e1, e2, m2) refl;
+        high = λ k h. r2.frame.high k omega ∙ r1.frame.high k omega;
+        sp = r2.frame.sp ∙ r1.frame.sp;
+        pc = omega (r1.frame.pc, r2.frame.pc);
+        flag_n = r2.frame.flag_n ∙ r1.frame.flag_n;
+        flag_z = r2.frame.flag_z ∙ r1.frame.flag_z;
+        flag_c = r2.frame.flag_c ∙ r1.frame.flag_c;
+        flag_v = r2.frame.flag_v ∙ r1.frame.flag_v;
+        may_read = r2.frame.may_read ∙ r1.frame.may_read;
+        may_write = r2.frame.may_write ∙ r1.frame.may_write;
+      })
+
+-- THEOREM (commands, over the emitted words). With the frame pointer in X29 and every store apart from
+-- [lo, hi), the code of a command runs to its end, none of it stuck or a trap, and memory is then `after`.
+pub command_runs : (lo hi p : ℕ) (c : Command) (s : State)
+    → Fits c
+    → s.regs 29 ≡ p
+    → p < 2 ^ 64
+    → CanRun lo hi p s.may_read s.may_write s.mem c
+    → (t : State) × (grun lo hi (command_code c) s ≡ some t) × Ran lo hi p c s t
+unfolding command_code CanRun after length Fits grun
+command_runs lo hi p skip s fits hp lt can = (s, refl,
+    record {
+      mem = refl;
+      high = λ k h. refl;
+      sp = refl;
+      pc = omega;
+      flag_n = refl;
+      flag_z = refl;
+      flag_c = refl;
+      flag_v = refl;
+      may_read = refl;
+      may_write = refl;
+    })
+command_runs lo hi p (then a b) s fits hp lt can =
+    let ra : (t : State) × (grun lo hi (command_code a) s ≡ some t) × Ran lo hi p a s t =
+      command_runs lo hi p a s fits.0 hp lt can.0 in
+    let rb : (t : State) × (grun lo hi (command_code b) ra.0 ≡ some t) × Ran lo hi p b ra.0 t =
+      command_runs lo hi p b ra.0 fits.1 (ra.2.high 29 omega ∙ hp) lt
+        (rw (ra.2.mem, ra.2.may_read, ra.2.may_write) can.1) in
+    (rb.0, grun_append lo hi (command_code a) (command_code b) s ra.0 ra.1 ∙ rb.1,
+      record {
+        mem = rb.2.mem ∙ ap (after p b) ra.2.mem;
+        high = λ k h. rb.2.high k h ∙ ra.2.high k h;
+        sp = rb.2.sp ∙ ra.2.sp;
+        pc = omega (ra.2.pc, rb.2.pc);
+        flag_n = rb.2.flag_n ∙ ra.2.flag_n;
+        flag_z = rb.2.flag_z ∙ ra.2.flag_z;
+        flag_c = rb.2.flag_c ∙ ra.2.flag_c;
+        flag_v = rb.2.flag_v ∙ ra.2.flag_v;
+        may_read = rb.2.may_read ∙ ra.2.may_read;
+        may_write = rb.2.may_write ∙ ra.2.may_write;
+      })
+command_runs lo hi p (store w to v) s fits hp lt can =
+    let r1 : (t : State) × Computed p to 0 s t = word_runs p to 0 s (omega fits.0) hp lt can.0 in
+    let r2 : (t : State) × Computed p v 1 r1.0 t =
+      word_runs p v 1 r1.0 (omega fits.1) (r1.1.frame.high 29 (omega fits.0) ∙ hp) lt
+        (rw (r1.1.frame.mem, r1.1.frame.may_read) can.1) in
+    store_case lo hi p w to v s r1.0 r2.0 lt fits.0 fits.1 can r1.1 r2.1
+
+len_word_code : (w : Word) (d : ℕ) → len (word_code w d) ≡ size w
+unfolding len word_code size compile
+len_word_code (number n) d = refl
+len_word_code (below offset) d = refl
+len_word_code (above offset) d = refl
+len_word_code (load w a) d =
+    omega (len_append (word_code a d) [ encode (Instructions.Load w (suc d) (suc d) 0) ],
+      len_word_code a d)
+len_word_code (binary o a b) d =
+    omega
+      (len_append (word_code a d)
+          (word_code b (suc d) ++ [ enc_bin o (suc d) (suc d) (suc (suc d)) ]),
+        len_append (word_code b (suc d)) [ enc_bin o (suc d) (suc d) (suc (suc d)) ],
+        len_word_code a d, len_word_code b (suc d))
+
+pub len_command_code : (c : Command) → len (command_code c) ≡ length c
+unfolding len command_code length
+len_command_code skip = refl
+len_command_code (then a b) =
+    omega (len_append (command_code a) (command_code b), len_command_code a, len_command_code b)
+len_command_code (store w to v) =
+    omega (len_append (word_code to 0) (word_code v 1 ++ [ encode (Instructions.Store w 2 1 0) ]),
+      len_append (word_code v 1) [ encode (Instructions.Store w 2 1 0) ], len_word_code to 0,
+      len_word_code v 1)
+
+-- THEOREM (commands, in memory). Let the code of c lie in memory at the program counter, inside [lo, hi).
+-- Then `length c` steps of the machine (fetch, decode, execute) all complete, and memory is then `after`.
+pub command_runs_in_memory : (lo hi p : ℕ) (c : Command) (s : State)
+    → Fits c
+    → s.regs 29 ≡ p
+    → p < 2 ^ 64
+    → CanRun lo hi p s.may_read s.may_write s.mem c
+    → lo ≤ s.pc
+    → s.pc + 4 * length c ≤ hi
+    → Loaded s.code s.pc (command_code c)
+    → (t : State) × (steps (length c) s ≡ next t) × Ran lo hi p c s t
+command_runs_in_memory lo hi p c s fits hp lt can h1 h2 l =
+    let r : (t : State) × (grun lo hi (command_code c) s ≡ some t) × Ran lo hi p c s t =
+      command_runs lo hi p c s fits hp lt can in
+    (r.0,
+      rw (← len_command_code c)
+        (gsteps_of_run lo hi (command_code c) s r.0 h1 (rw (len_command_code c) h2) l r.1),
+      r.2)

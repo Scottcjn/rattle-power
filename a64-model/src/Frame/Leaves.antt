@@ -1,0 +1,78 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The code that leaves a function (A64.Frame.Rest, `leaving`) with nothing asked of the return address.
+-- `leaving_runs` there asks that it be a multiple of 4, because `Reaches` says so of every state it ends
+-- in; upstream's convention promises only that it is a user address. So here the last instruction, the BR,
+-- stands apart: the four before it are a `Reaches`, and the BR is one `step` from where they end.
+from A64.Exec use next, step
+from A64.Frame.Rest use Left, leaving, step_br
+from A64.State use State, bump, load, set_pc, set_reg
+from A64.Theorem use Loaded
+from A64.Up.Arith use allowed_of
+from A64.Up.Code use enc_addi, enc_load
+from A64.Up.Insns use step_addi, step_load
+from A64.Up.Run use Reaches, plain_step, reach_step, reach_trans
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
+from Rattle.assembler.specs.Instructions use Bits64
+from RattleMiniProof.Machine.Meaning use AllIn
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- THEOREM (leaving, to any return address). Let the code table hold `leaving` at the program counter and the
+-- 16 bytes from X29 be readable. Then the model runs the first four instructions, staying inside the
+-- code, to a state t at the fifth, and one step takes t to a state u that is `Left` (A64.Frame.Rest).
+pub leaving_ends : (s : State)
+    → Loaded s.code s.pc leaving
+    → AllIn s.may_read (s.regs 29) 16
+    → s.regs 29 + 16 < 2 ^ 64
+    → s.pc + 20 < 2 ^ 64
+    → (t u : State) × Reaches s.pc (s.pc + 20) s t
+      × (t.pc ≡ s.pc + 16)
+      × (step t ≡ next u)
+      × Left s u
+unfolding leaving bump set_reg set_pc
+leaving_ends s l readable h1 h2 =
+    let lo : ℕ = s.pc in
+    let hi : ℕ = s.pc + 20 in
+    let fp : ℕ = s.regs 29 in
+    let s1 : State = bump (set_reg 25 (fp + 8) s) in
+    let s2 : State = bump (set_reg 29 (load 8 fp s.mem) s1) in
+    let s3 : State = bump (set_reg 16 (load 8 (fp + 8) s.mem) s2) in
+    let s4 : State = bump (set_reg 25 (fp + 16) s3) in
+    let u : State = set_pc (load 8 (fp + 8) s.mem) s4 in
+    let r1 : Reaches lo hi s s1 =
+      reach_step lo hi s s1
+        (plain_step (enc_addi 25 29 8) s s1 l.0 (
+          step_addi 25 29 8 s omega omega omega omega
+          ∙ ap (λ x. next (bump (set_reg 25 x s))) (omega h1)))
+        omega omega λ al. omega al in
+    let r2 : Reaches lo hi s1 s2 =
+      reach_step lo hi s1 s2
+        (plain_step (enc_load Bits64 29 29) s1 s2 l.1.0 (
+          step_load Bits64 29 29 s1 omega omega omega
+            (allowed_of s.may_read fp 8 λ x c1 c2. readable x omega omega)))
+        omega omega λ al. omega al in
+    let r3 : Reaches lo hi s2 s3 =
+      reach_step lo hi s2 s3
+        (plain_step (enc_load Bits64 16 25) s2 s3 l.1.1.0 (
+          step_load Bits64 16 25 s2 omega omega omega
+            (allowed_of s.may_read (fp + 8) 8 λ x c1 c2. readable x omega omega)))
+        omega omega λ al. omega al in
+    let r4 : Reaches lo hi s3 s4 =
+      reach_step lo hi s3 s4
+        (plain_step (enc_addi 25 25 8) s3 s4 l.1.1.1.0 (
+          step_addi 25 25 8 s3 omega omega omega omega
+          ∙ ap (λ x. next (bump (set_reg 25 x s3))) (omega h1)))
+        omega omega λ al. omega al in
+    (s4, u,
+      reach_trans lo hi s s1 s4 r1
+        (reach_trans lo hi s1 s2 s4 r2 (reach_trans lo hi s2 s3 s4 r3 r4)),
+      omega, step_br 16 s4 omega l.1.1.1.1.0,
+      record {
+        pc = refl;
+        stack = refl;
+        frame = refl;
+        others = λ k n16 n25 n29. grind (n16, n25, n29);
+        mem = refl;
+        sp = refl;
+      })

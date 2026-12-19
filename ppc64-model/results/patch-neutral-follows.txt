@@ -1,0 +1,57 @@
+== scratch copy B = unmodified upstream copy + neutral-follows.repathed.patch + executes-threaded.patch
+patching file rattle/compiler/backend/x86/assembler/specs/Follows.antt
+patching file rattle/compiler/backend/x86/assembler/specs/Lemmas/Running.antt
+patching file rattle/compiler/backend/x86/assembler/theory/lemmas/Chip.antt
+patch exit: 0
+files that differ from the unmodified copy (outside build/): 50
+
+$ cd <scratch copy B>/rattle/bootstrap/proof && antt check --no-cache -j 4 --process-memory 12GiB .
+2026-12-19T08:06:09Z
+./antt-project.json: 68 libraries checked together: 2755 module(s), 51459 declaration(s) admitted, 0 not, in 36.96 s
+exit status: 0
+
+== scratch copy A = B + patches/neutral-owed/upstream-invariant.patch (the copy tools/thread_executes.py ran on)
+files that differ between A and B (outside build/): Files upstream-patched/rattle/bootstrap/proof/src/Invariant.antt and scratch-b/rattle/bootstrap/proof/src/Invariant.antt differ
+
+$ cd <scratch copy A>/rattle/bootstrap/proof && antt check --no-cache -j 4 --process-memory 12GiB .
+2026-12-19T08:06:47Z
+./antt-project.json: 68 libraries checked together: 2755 module(s), 51464 declaration(s) admitted, 0 not, in 34.88 s
+exit status: 0
+
+== rattle64 + patches/neutral-owed/Owed.antt + patches/neutral-follows/{PowerChip,PowerSimple}.antt, mounted on scratch copy A
+Owed.antt: same as the file in patches/
+PowerChip.antt: same as the file in patches/
+PowerSimple.antt: same as the file in patches/
+$ antt check --no-cache -j 4 --process-memory 12GiB .
+2026-12-19T08:07:22Z
+./src/Protect.antt: 3 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Loops.antt: 30 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Blocks.antt: 11 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Bridge.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Compare.antt: 14 declaration(s) admitted, 0 rejected, 0 with holes
+./src/LongDivision.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Divide.antt: 40 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Tails.antt: 30 declaration(s) admitted, 0 rejected, 0 with holes
+./src/R64.antt: 14 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Moves.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Counts.antt: 8 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Ops.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes
+./src/WordRuns.antt: 18 declaration(s) admitted, 0 rejected, 0 with holes
+./src/CommandRuns.antt: 13 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Neutral.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Target.antt: 23 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Performs.antt: 11 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Avoiding.antt: 8 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Calls.antt: 30 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Elfv2.antt: 19 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Function.antt:504:35: note: large solution: the implicit argument {b} of `◌∙◌` was filled in with a large term too (896213 steps) (this declaration has more large solutions than the 9 that its notes list) (in `implements_one`)
+./src/Function.antt: 23 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Example.antt: 11 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Lib.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Linux.antt: 11 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Owed.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+./src/PowerChip.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+./src/PowerSimple.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Program.antt: 9 declaration(s) admitted, 0 rejected, 0 with holes
+./antt-project.json: 73 libraries checked together: 2817 module(s), 52141 declaration(s) admitted, 0 not, in 51.46 s
+exit status: 0

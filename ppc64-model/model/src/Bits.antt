@@ -1,0 +1,127 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- Arithmetic on 64-bit values held as natural numbers below 2 ^ 64.
+-- Bit k here always means the digit of weight 2 ^ k (bit 0 is the lowest).
+
+from Prim.Native.Nat use bit_and, log2, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+
+unfoldable pub wrap : ℕ → ℕ
+wrap n = n % 2 ^ 64
+
+-- the sign of a 64-bit value read as two's complement
+unfoldable pub is_neg : ℕ → Bool
+is_neg a = leb (2 ^ 63) a
+
+-- the low k digits of v, read as a signed number of k digits, as a 64-bit value (1 ≤ k ≤ 64)
+unfoldable pub sext : ℕ → ℕ → ℕ
+sext k v = cond (ltb (v % 2 ^ k) (2 ^ (k - 1))) (v % 2 ^ k) (v % 2 ^ k + (2 ^ 64 - 2 ^ k))
+
+-- all 64 digits flipped
+unfoldable pub complement : ℕ → ℕ
+complement a = 2 ^ 64 - 1 - a % 2 ^ 64
+
+-- two's complement negation
+unfoldable pub negate : ℕ → ℕ
+negate a = (2 ^ 64 - a % 2 ^ 64) % 2 ^ 64
+
+-- the magnitude of a 64-bit value read as two's complement
+unfoldable pub magnitude : ℕ → ℕ
+magnitude a = cond (is_neg a) (2 ^ 64 - a) a
+
+unfoldable pub test : ℕ → ℕ → Bool
+test k x = eqb (x / 2 ^ k % 2) 1
+
+-- x with digit k replaced
+unfoldable pub put : ℕ → Bool → ℕ → ℕ
+put k b x = x - x / 2 ^ k % 2 * 2 ^ k + cond b (2 ^ k) 0
+
+unfoldable pub differ : Bool → Bool → Bool
+differ a b = cond a (not b) b
+
+-- A sum of two 64-bit values and a carry digit, with what the status bits need.
+pub record Sum : Type 0 where
+  pub res : ℕ
+  pub ca : Bool
+  pub ca32 : Bool
+  pub ov : Bool
+  pub ov32 : Bool
+
+-- signed overflow of x + y = r at a width whose sign digit is k
+unfoldable pub overflows : ℕ → ℕ → ℕ → ℕ → Bool
+overflows k x y r = not (differ (test k x) (test k y)) && differ (test k x) (test k r)
+
+unfoldable pub add3 : ℕ → ℕ → ℕ → Sum
+add3 a b c = record {
+  res = (a + b + c) % 2 ^ 64;
+  ca = leb (2 ^ 64) (a + b + c);
+  ca32 = leb (2 ^ 32) (a % 2 ^ 32 + b % 2 ^ 32 + c);
+  ov = overflows 63 a b (a + b + c);
+  ov32 = overflows 31 a b (a + b + c);
+}
+
+-- rotate left by n digits, n < 64
+unfoldable pub rotl : ℕ → ℕ → ℕ
+rotl v n = v * 2 ^ n % 2 ^ 64 + v / 2 ^ (64 - n)
+
+-- Ones from position mb through position me, both counted from the HIGH end (position 0 is
+-- digit 63), going around the low end when mb > me.
+unfoldable pub mask : ℕ → ℕ → ℕ
+mask mb me =
+    cond (leb mb me) (2 ^ (64 - mb) - 2 ^ (63 - me)) (2 ^ 64 - 1 - (2 ^ (63 - me) - 2 ^ (64 - mb)))
+
+unfoldable pub shift_left64 : ℕ → ℕ → ℕ
+shift_left64 a n = cond (ltb n 64) (a * 2 ^ n % 2 ^ 64) 0
+
+unfoldable pub shift_right64 : ℕ → ℕ → ℕ
+shift_right64 a n = cond (ltb n 64) (a / 2 ^ n) 0
+
+-- arithmetic shift right: the sign digit fills from the top
+unfoldable pub shift_right_signed : ℕ → ℕ → ℕ
+shift_right_signed a n =
+    cond (ltb n 64)
+      (a / 2 ^ n + cond (is_neg a) (2 ^ 64 - 2 ^ (64 - n)) 0)
+      (cond (is_neg a) (2 ^ 64 - 1) 0)
+
+-- whether a negative value loses a set digit in that shift
+unfoldable pub shift_loses : ℕ → ℕ → Bool
+shift_loses a n = is_neg a && not (eqb (cond (ltb n 64) (a % 2 ^ n) a) 0)
+
+unfoldable pub leading_zeros : ℕ → ℕ
+leading_zeros a = cond (eqb a 0) 64 (63 - log2 a)
+
+unfoldable pub trailing_zeros : ℕ → ℕ
+trailing_zeros a = cond (eqb a 0) 64 (log2 (bit_and a (2 ^ 64 - a)))
+
+-- the number of set digits among the lowest `fuel`
+unfoldable pub ones : ℕ → ℕ → ℕ
+ones zero a = 0
+ones (suc fuel) a = a % 2 + ones fuel (a / 2)
+
+-- unsigned and signed order of 64-bit values
+unfoldable pub signed_lt : ℕ → ℕ → Bool
+signed_lt a b = ltb ((a + 2 ^ 63) % 2 ^ 64) ((b + 2 ^ 63) % 2 ^ 64)
+
+-- the 64-bit two's complement product's high half
+unfoldable pub mul_high_signed : ℕ → ℕ → ℕ
+mul_high_signed a b =
+    cond (differ (is_neg a) (is_neg b))
+      ((2 ^ 64 - (magnitude a * magnitude b + (2 ^ 64 - 1)) / 2 ^ 64) % 2 ^ 64)
+      (magnitude a * magnitude b / 2 ^ 64)
+
+-- whether the signed product does not fit 64 bits
+unfoldable pub mul_overflows : ℕ → ℕ → Bool
+mul_overflows a b =
+    cond (differ (is_neg a) (is_neg b))
+      (ltb (2 ^ 63) (magnitude a * magnitude b))
+      (leb (2 ^ 63) (magnitude a * magnitude b))
+
+-- signed quotient, rounded toward zero; the divisor is not 0
+unfoldable pub div_signed : ℕ → ℕ → ℕ
+div_signed a b =
+    cond (differ (is_neg a) (is_neg b))
+      (negate (magnitude a / magnitude b))
+      (magnitude a / magnitude b % 2 ^ 64)

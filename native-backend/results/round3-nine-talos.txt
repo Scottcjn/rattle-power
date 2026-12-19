@@ -1,0 +1,10 @@
+churn 0(0) same 0 6.8 0/1
+files 0(0) same 0 1.2 0/1
+files_more 0(0) same 0 0.0 0/1
+floats 0(0) same 0 0.1 0/1
+generic_threads 42(42) same 0 0.0 0/20
+locals 42(42) same 0 0.0 0/20
+pages 0(0) same 0 42.4 0/1
+shared_statics 42(42) same 0 0.0 0/20
+threads 42(42) same 0 0.0 0/20
+Linux 7.3.4+deb13-powerpc64le-64k ppc64le

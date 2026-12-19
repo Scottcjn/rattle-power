@@ -1,0 +1,391 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- Code for words and commands, on either target. `Machine` has the instructions.
+--
+-- Where the lab's proved compiler for the target takes a whole command, its code is used, between
+-- marks. Everything else here is new and unproved: a word is computed in the first work register
+-- `a`, an operator's second operand is in the next one `b`, and what has to wait is kept in
+-- the temporaries, the 256 bytes from the stack pointer up. Slot n is the word that ends 8 * n bytes
+-- below their top.
+--
+-- Work registers 3 to 7 are for the loops. An operator may write work register 2.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌
+from Rattle.assembler.specs.Instructions use Bits64, Bits8, Width
+from RattleLanguage.Options use bind, is_some
+from RattleMini.Code use Code, given, invalid, mention, nothing, size_of, ◌++◌
+from RattleMini.Frames use temporary_bytes
+from RattleMini.Item use Item, Places
+from RattleMini.Words use
+    Binary, Command, Half, Word, above, add, address_of, and, below, binary, branch, choose,
+    compare_bytes, copy, divide, fill_bytes, high, is_below, is_equal, load, long_quotient, long_remainder,
+    low, move_bytes, multiply, number, or, remainder, shift_left, shift_right, skip, spread, store,
+    store_long, subtract, thread_pointer, unary, xor, zero_extend, ◌⨾◌
+from RattleNative.Base use is_provided
+from RattleNative.Machine use
+    add_small, binary_op, branch_if_zero, branch_size, constant, frame_above, frame_below,
+    image_address, jump, jump_back, jump_size, load_at, move, proved_command, reload_at, spill_at,
+    store_at, sub_small, thread_to, trap, unary_op, work
+from native.Bool use leb, ltb
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub a : ℕ
+a = work
+
+abbrev pub b : ℕ
+b = work + 1
+
+abbrev pub reg : (index : ℕ) → ℕ
+reg index = work + index
+
+-- ---- Temporaries
+
+pub put : (r slot : ℕ) → Code
+put r slot = given (leb (8 * slot + 8) temporary_bytes) (spill_at r (8 * slot + 8))
+
+pub get : (r slot : ℕ) → Code
+get r slot = given (leb (8 * slot + 8) temporary_bytes) (reload_at r (8 * slot + 8))
+
+-- ---- Steps between slots, for long division
+
+pub data Step : Type 0 where
+  set : (to : ℕ) → Binary → (first second : ℕ) → Step
+  set_with : (to : ℕ) → Binary → (first : ℕ) (n : ℕ) → Step
+  set_number : (to n : ℕ) → Step
+
+pub run : (base : ℕ) → List Step → Code
+run _ [] = nothing
+run base (set to op first second ∷ rest) =
+    get a (base + first) ++ get b (base + second) ++ binary_op op a ++ put a (base + to)
+    ++ run base rest
+run base (set_with to op first n ∷ rest) =
+    get a (base + first) ++ constant b n ++ binary_op op a ++ put a (base + to) ++ run base rest
+run base (set_number to n ∷ rest) = constant a n ++ put a (base + to) ++ run base rest
+
+-- Slots: 0 and 1 the dividend, which becomes the quotient; 2 and 3 the divisor; 4 and 5 the
+-- remainder; 6 the count; 7 to 13 scratch. Each round shifts the remainder and the dividend left
+-- by one bit as one number, and takes the divisor from the remainder if it fits.
+abbrev pub division_round : List Step
+division_round =
+    [ set_with 10 shift_right 5 63, set_with 7 shift_right 1 63, set_with 8 shift_right 0 63,
+      set_with 1 shift_left 1 1, set 1 or 1 8, set_with 0 shift_left 0 1,
+      set_with 8 shift_right 4 63, set_with 5 shift_left 5 1, set 5 or 5 8,
+      set_with 4 shift_left 4 1, set 4 or 4 7,
+      -- Slot 9: the remainder is below the divisor.
+      set 9 is_below 5 3, set 8 is_equal 5 3, set 13 is_below 4 2, set 8 and 8 13, set 9 or 9 8,
+      -- Slot 11: the divisor is taken, which it also is when the shift carried out.
+      set_with 9 xor 9 1, set 11 or 10 9, set_number 12 0, set 12 subtract 12 11,
+      set 8 and 2 12, set 13 and 3 12, set 9 is_below 4 8, set 4 subtract 4 8,
+      set 5 subtract 5 13, set 5 subtract 5 9, set 0 or 0 11, set_with 6 subtract 6 1 ]
+
+abbrev pub division_slots : ℕ
+division_slots = 14
+
+pub division_loop : (base : ℕ) → Code
+division_loop base =
+    let test = get a (base + 6) in
+    let body = run base division_round in
+    run base [ set_number 4 0, set_number 5 0, set_number 6 128 ]
+    ++ test
+    ++ branch_if_zero a (size_of body + jump_size)
+    ++ body
+    ++ jump_back (size_of test + branch_size + size_of body + jump_size)
+
+abbrev pub half_slot : Half → (low_slot : ℕ) → ℕ
+half_slot low slot = slot
+half_slot high slot = slot + 1
+
+-- ---- Loops. They write `reg 5` bytes at `reg 3`, from `reg 4` or from the bytes of `reg 6`.
+
+abbrev pub to_r : ℕ
+to_r = reg 3
+
+abbrev pub from_r : ℕ
+from_r = reg 4
+
+abbrev pub count_r : ℕ
+count_r = reg 5
+
+-- `a` is 1 if at least `n` bytes are left, for n above 0.
+abbrev pub has_left : (n : ℕ) → Code
+has_left n = constant a (n - 1) ++ move b count_r ++ binary_op is_below a
+
+pub while_left : (n : ℕ) (body : Code) → Code
+while_left n body =
+    let test = has_left n in
+    test
+    ++ branch_if_zero a (size_of body + jump_size)
+    ++ body
+    ++ jump_back (size_of test + branch_size + size_of body + jump_size)
+
+abbrev pub step_up : Width → (size : ℕ) → Code
+step_up w size =
+    load_at w a from_r 0
+    ++ store_at w a to_r 0
+    ++ add_small to_r to_r size
+    ++ add_small from_r from_r size
+    ++ sub_small count_r count_r size
+
+abbrev pub step_down : Code
+step_down =
+    sub_small to_r to_r 1
+    ++ sub_small from_r from_r 1
+    ++ load_at Bits8 a from_r 0
+    ++ store_at Bits8 a to_r 0
+    ++ sub_small count_r count_r 1
+
+abbrev pub step_fill : Width → (size : ℕ) → Code
+step_fill w size =
+    store_at w (reg 6) to_r 0 ++ add_small to_r to_r size ++ sub_small count_r count_r size
+
+pub bytes_up : Code
+bytes_up = while_left 1 (step_up Bits8 1)
+
+pub all_up : Code
+all_up = while_left 8 (step_up Bits64 8) ++ bytes_up
+
+-- Going down, the registers first point past the bytes.
+pub all_down : Code
+all_down =
+    move a to_r ++ move b count_r ++ binary_op add a ++ move to_r a
+    ++ move a from_r ++ move b count_r ++ binary_op add a ++ move from_r a
+    ++ while_left 1 step_down
+
+-- Goes down if the target starts inside the bytes to copy.
+pub either_way : Code
+either_way =
+    let upward = all_up in
+    let downward = all_down ++ jump (size_of upward) in
+    move a to_r ++ move b from_r ++ binary_op subtract a ++ move b count_r ++ binary_op is_below a
+    ++ branch_if_zero a (size_of downward)
+    ++ downward
+    ++ upward
+
+-- Fills with the low byte of `a`.
+pub filling : Code
+filling =
+    unary_op (zero_extend Bits8) a
+    ++ constant b 0x0101010101010101
+    ++ binary_op multiply a
+    ++ move (reg 6) a
+    ++ while_left 8 (step_fill Bits64 8)
+    ++ while_left 1 (step_fill Bits8 1)
+
+-- Compares `reg 5` bytes at `reg 3` and `reg 4`, and leaves -1, 0 or 1 in `a`.
+pub comparison : Code
+comparison =
+    let equal = constant a 0 in
+    let greater = constant a 1 ++ jump (size_of equal) in
+    let less = constant a (2 ^ 64 - 1) ++ jump (size_of greater + size_of equal) in
+    let differ =
+      move a (reg 6) ++ move b (reg 7) ++ binary_op is_below a
+      ++ branch_if_zero a (size_of less)
+      ++ less
+      ++ greater in
+    let fetch =
+      load_at Bits8 (reg 6) to_r 0 ++ load_at Bits8 (reg 7) from_r 0
+      ++ move a (reg 6) ++ move b (reg 7) ++ binary_op is_equal a in
+    let next = add_small to_r to_r 1 ++ add_small from_r from_r 1 ++ sub_small count_r count_r 1 in
+    let back =
+      jump_back (branch_size + size_of fetch + branch_size + size_of next + jump_size) in
+    branch_if_zero count_r
+      (size_of fetch + branch_size + size_of next + jump_size + size_of differ)
+    ++ fetch
+    ++ branch_if_zero a (size_of next + jump_size)
+    ++ next
+    ++ back
+    ++ differ
+    ++ equal
+
+-- Division by zero. The x86-64 instruction faults on it, and the word language gives it no
+-- meaning; the instructions of these targets give some number and go on. So the new code tests
+-- the divisor and traps, and a command that divides never takes the proved compiler's code, which
+-- has no such test (its theorem is about divisors that aren't zero).
+pub is_division : Binary → Bool
+is_division divide = true
+is_division remainder = true
+is_division _ = false
+
+pub operate : Binary → Code
+operate op = elim (is_division op) [
+  | true ↦ branch_if_zero b jump_size ++ jump (size_of trap) ++ trap ++ binary_op op a
+  | false ↦ binary_op op a
+]
+
+pub divides : Word → Bool
+divides (load w address) = divides address
+divides (unary op first) = divides first
+divides (binary op first second) = is_division op || (divides first || divides second)
+divides (choose test first second) = divides test || (divides first || divides second)
+divides (long_quotient half a_low a_high b_low b_high) = true
+divides (long_remainder half a_low a_high b_low b_high) = true
+divides (compare_bytes left right count) = divides left || (divides right || divides count)
+divides _ = false
+
+pub command_divides : Command → Bool
+command_divides skip = false
+command_divides (first ⨾ rest) = command_divides first || command_divides rest
+command_divides (branch test first second) =
+    divides test || (command_divides first || command_divides second)
+command_divides (store w to value) = divides to || divides value
+command_divides (store_long to first second) = divides to || (divides first || divides second)
+command_divides (copy size to from) = divides to || divides from
+command_divides (move_bytes to from count) = divides to || (divides from || divides count)
+command_divides (fill_bytes to byte count) = divides to || (divides byte || divides count)
+command_divides (spread to size count) = divides to
+
+pub jump_over : (distance : ℕ) → Code
+jump_over zero = nothing
+jump_over (suc less) = jump (suc less)
+
+mod _ (places : Places) where
+  pub item_address : (r : ℕ) → Item → Code
+  item_address r item = mention item ++ given (is_provided item) (elim (places item) [
+    | some offset ↦ given (ltb offset (2 ^ 31)) (image_address r offset)
+    | none ↦ invalid
+  ])
+
+  -- Code for a word that needs only the register that it goes to.
+  pub leaf : Word → Option (ℕ → Code)
+  leaf (number n) = some λ r. constant r (n % 2 ^ 64)
+  leaf (below offset) = some λ r. frame_below r offset
+  leaf (above offset) = some λ r. frame_above r offset
+  leaf (address_of item) = some λ r. item_address r item
+  leaf thread_pointer = some λ r. thread_to r
+  leaf (load w address) = bind (leaf address) λ code. some λ r. code r ++ load_at w r r 0
+  leaf _ = none
+
+  -- The word's value goes to `a`. Slots from `depth` on are free.
+  pub into : Word → (depth : ℕ) → Code
+  into (number n) _ = constant a (n % 2 ^ 64)
+  into (below offset) _ = frame_below a offset
+  into (above offset) _ = frame_above a offset
+  into (address_of item) _ = item_address a item
+  into thread_pointer _ = thread_to a
+  into (load w address) depth = into address depth ++ load_at w a a 0
+  into (unary op first) depth = into first depth ++ unary_op op a
+  into (binary op first second) depth = elim (leaf second) [
+    | some code ↦ into first depth ++ code b ++ operate op
+    | none ↦
+        into second depth ++ put a depth ++ into first (depth + 1) ++ get b depth
+        ++ operate op
+  ]
+  into (choose test first second) depth =
+      let if_nonzero = into first depth in
+      let if_zero = into second depth in
+      into test depth
+      ++ branch_if_zero a (size_of if_nonzero + jump_size)
+      ++ if_nonzero
+      ++ jump (size_of if_zero)
+      ++ if_zero
+  into (long_quotient half a_low a_high b_low b_high) depth =
+      into a_low (depth + division_slots) ++ put a depth
+      ++ into a_high (depth + division_slots) ++ put a (depth + 1)
+      ++ into b_low (depth + division_slots) ++ put a (depth + 2)
+      ++ into b_high (depth + division_slots) ++ put a (depth + 3)
+      ++ division_loop depth
+      ++ get a (depth + half_slot half 0)
+  into (long_remainder half a_low a_high b_low b_high) depth =
+      into a_low (depth + division_slots) ++ put a depth
+      ++ into a_high (depth + division_slots) ++ put a (depth + 1)
+      ++ into b_low (depth + division_slots) ++ put a (depth + 2)
+      ++ into b_high (depth + division_slots) ++ put a (depth + 3)
+      ++ division_loop depth
+      ++ get a (depth + half_slot half 4)
+  into (compare_bytes left right count) depth =
+      into left (depth + 2) ++ put a depth
+      ++ into right (depth + 2) ++ put a (depth + 1)
+      ++ into count (depth + 2) ++ move count_r a
+      ++ get to_r depth ++ get from_r (depth + 1)
+      ++ comparison
+
+  -- Jumps this far past its end if the word is zero.
+  pub jump_if_zero : Word → (depth distance : ℕ) → Code
+  jump_if_zero test depth distance = into test depth ++ branch_if_zero a distance
+
+  -- The proved compilers take an item's place for granted, and say nothing of what the
+  -- executable needs. So their code goes with this: the items that a command has the address of,
+  -- which is invalid if one of them has no place.
+  pub items_of : Word → Code
+  items_of (address_of item) =
+      mention item ++ given (is_provided item && is_some (places item)) nothing
+  items_of (load _ address) = items_of address
+  items_of (unary _ first) = items_of first
+  items_of (binary _ first second) = items_of first ++ items_of second
+  items_of (choose test first second) = items_of test ++ items_of first ++ items_of second
+  items_of (long_quotient _ a_low a_high b_low b_high) =
+      items_of a_low ++ items_of a_high ++ items_of b_low ++ items_of b_high
+  items_of (long_remainder _ a_low a_high b_low b_high) =
+      items_of a_low ++ items_of a_high ++ items_of b_low ++ items_of b_high
+  items_of (compare_bytes left right count) = items_of left ++ items_of right ++ items_of count
+  items_of _ = nothing
+
+  pub items_in : Command → Code
+  items_in skip = nothing
+  items_in (first ⨾ rest) = items_in first ++ items_in rest
+  items_in (branch test first second) = items_of test ++ items_in first ++ items_in second
+  items_in (store _ to value) = items_of to ++ items_of value
+  items_in (store_long to low_word high_word) =
+      items_of to ++ items_of low_word ++ items_of high_word
+  items_in (copy _ to from) = items_of to ++ items_of from
+  items_in (move_bytes to from count) = items_of to ++ items_of from ++ items_of count
+  items_in (fill_bytes to byte count) = items_of to ++ items_of byte ++ items_of count
+  items_in (spread to _ _) = items_of to
+
+  -- Three words, in `reg 3`, `reg 4` and `reg 5`.
+  pub three_words : (first second third : Word) → Code
+  three_words first second third =
+      into first 2 ++ put a 0
+      ++ into second 2 ++ put a 1
+      ++ into third 2 ++ move count_r a
+      ++ get to_r 0 ++ get from_r 1
+
+  -- The commands that the proved compiler doesn't take.
+  pub plainly : Command → Code
+  plainly (store w to value) = elim (leaf to) [
+    | some code ↦ into value 0 ++ code to_r ++ store_at w a to_r 0
+    | none ↦ into to 0 ++ put a 0 ++ into value 1 ++ get to_r 0 ++ store_at w a to_r 0
+  ]
+  plainly (store_long to low_word high_word) =
+      into to 2 ++ put a 0
+      ++ into high_word 2 ++ put a 1
+      ++ into low_word 2
+      ++ get to_r 0 ++ get from_r 1
+      ++ store_at Bits64 a to_r 0
+      ++ store_at Bits64 from_r to_r 8
+  plainly (copy size to from) = three_words to from (number size) ++ all_up
+  plainly (move_bytes to from count) = three_words to from count ++ either_way
+  plainly (fill_bytes to byte count) =
+      three_words to byte count ++ move a from_r ++ filling
+  plainly (spread to size count) =
+      into to 0 ++ move from_r a ++ constant b size ++ binary_op add a ++ move to_r a
+      ++ constant count_r (size * (count - 1))
+      ++ elim (ltb size 8) [ true ↦ bytes_up | false ↦ all_up ]
+  plainly _ = nothing
+
+  -- The proved compiler's code for a whole command, where it has it and the command doesn't divide.
+  pub proved : Command → Option Code
+  proved command = elim (command_divides command) [
+    | true ↦ none
+    | false ↦ proved_command places command
+  ]
+
+  pub command_code : Command → Code
+  command_code skip = nothing
+  command_code (first ⨾ rest) = command_code first ++ command_code rest
+  command_code (branch test first second) =
+      elim (proved (branch test first second)) [
+        | some code ↦ items_in (branch test first second) ++ code
+        | none ↦
+            let if_zero = command_code second in
+            let if_nonzero = command_code first ++ jump_over (size_of if_zero) in
+            jump_if_zero test 0 (size_of if_nonzero) ++ if_nonzero ++ if_zero
+      ]
+  command_code command = elim (proved command) [
+    | some code ↦ items_in command ++ code
+    | none ↦ plainly command
+  ]

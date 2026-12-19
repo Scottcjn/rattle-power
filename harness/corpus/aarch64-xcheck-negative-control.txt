@@ -1,0 +1,12 @@
+negative control: list-seed1.tsv with the word of row 100 changed in one bit (a register field); both checks must report it:
+99	9140027d	add_imm_x	add x29, x19, #0x0, lsl #12
+199	914007a8	add_imm_x	add x8, x29, #0x1, lsl #12
+99	9140027c	add_imm_x	add x29, x19, #0x0, lsl #12
+199	914007a8	add_imm_x	add x8, x29, #0x1, lsl #12
+GNU assembler (GNU Binutils for Ubuntu) 2.46
+78738 list rows, 76246 distinct instruction words, 118 table rows
+check 1 (objdump -M no-aliases of the harness's words): 1 mismatches
+  0x9140027c harness 'add x29, x19, #0x0, lsl #12'        objdump 'add x28, x19, #0x0, lsl #12'
+check 2 (as of the harness's text): 1 mismatches; plus 1280 bitmask immediates with ignored rotate bits set, which as encodes with those bits clear (expected, see docstring)
+  'add x29, x19, #0x0, lsl #12'        harness 0x9140027c as 0x9140027d
+exit status 1

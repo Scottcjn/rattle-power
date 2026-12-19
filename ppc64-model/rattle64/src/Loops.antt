@@ -1,0 +1,706 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Loops: a rule for them, the instructions that close a counted loop, and the loop that
+-- fills bytes.
+--
+-- A counted loop here is
+--     cmpldi r5, 0 ; bne +2 ; b end        (`if_zero_jump 5 (len body + 3)`)
+--     body
+--     addi r5, r5, -1
+--     b start
+-- end:
+-- Register 5 counts down the rounds that are left.
+
+from PPC64.Bits use sext
+from PPC64.Core use Core, Profile, Rights, advance, gpr_or_zero, set_gpr
+from PPC64.Exec use access_of, byte_count as bytes_of, destination, effective, execute, link, next
+from PPC64.Insn use Addi, Bits8 as One, Branch, Insn, Load, Store
+from PPC64.Machine use allowed, call_level, done, perform, step_insn, wraps
+from PPC64.Memory use all_pass, load as read, stored as put
+from PPC64Proof.Loaded use HasCode, Is, Lies, Text
+from PPC64Proof.Runs use len
+from PPC64Rattle.Protect use Protected, has_after
+from PPC64Words.Jumps use Jumped, jump_nonzero, jump_zero, one_reaches
+from PPC64Words.P64 use if_zero_jump
+from PPC64Words.Pieces use lies_head, lies_tail
+from PPC64Words.Reaches use Reaches, lies_at, lies_right, reaches_then
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- the rule
+
+-- The processor gets from s to a state of which `Post` holds.
+pub record Ends (p : Profile) (rights : Rights) (Post : Core → Type 0) (s : Core) : Type 0 where
+  pub last : Core
+  pub reaches : Reaches p rights s last
+  pub holds : Post last
+
+-- If, from a state of which `Inv (suc n)` holds, the processor gets to one of which `Inv n`
+-- holds, and from one of which `Inv 0` holds to one of which `Post` holds, then from a
+-- state of which `Inv n` holds it gets to one of which `Post` holds.
+pub loop_rule : (p : Profile) (rights : Rights) (Inv : ℕ → Core → Type 0) (Post : Core → Type 0)
+    → ((s : Core) → Inv 0 s → Ends p rights Post s)
+    → ((n : ℕ) (s : Core) → Inv (suc n) s → Ends p rights (Inv n) s)
+    → (n : ℕ) (s : Core) → Inv n s → Ends p rights Post s
+loop_rule p rights Inv Post exit round zero s inv = exit s inv
+loop_rule p rights Inv Post exit round (suc n) s inv =
+    let r = round n s inv in
+    let e = loop_rule p rights Inv Post exit round n r.last r.holds in
+    record {
+      last = e.last;
+      reaches = reaches_then p rights s r.last e.last r.reaches e.reaches;
+      holds = e.holds;
+    }
+
+-- ---- single instructions
+
+pub step_addi : (p : Profile) (rights : Rights) (rt ra si : ℕ) (s : Core)
+    → step_insn p rights (Addi rt ra si) s
+      ≡ done (advance (set_gpr rt ((gpr_or_zero s ra + sext 16 si) % 2 ^ 64) s))
+unfolding step_insn perform call_level wraps allowed access_of destination next advance execute set_gpr
+step_addi p rights rt ra si s = refl
+
+pub step_branch : (p : Profile) (rights : Rights) (li : ℕ) (s : Core)
+    → step_insn p rights (Branch li false false) s
+      ≡ done (record s { cia = (s.cia + sext 26 (li * 4)) % 2 ^ 64 })
+unfolding step_insn perform call_level wraps allowed access_of destination next execute link
+step_branch p rights li s = refl
+
+-- one byte, from register rs to the address in register ra
+pub step_put_byte : (p : Profile) (rights : Rights) (rs ra : ℕ) (s : Core)
+    → 0 < ra
+    → s.gpr ra < 2 ^ 64
+    → rights.writable (s.gpr ra) ≡ true
+    → step_insn p rights (Store One rs ra 0) s
+      ≡ done (advance (record s { bytes = put 1 (s.gpr ra) (s.gpr rs) s.bytes }))
+unfolding step_insn perform call_level wraps allowed access_of destination next advance execute effective gpr_or_zero sext all_pass
+step_put_byte p rights rs ra s pos small may = grind (pos, small, may)
+
+-- one byte, from the address in register ra to register rt
+pub step_get_byte : (p : Profile) (rights : Rights) (rt ra : ℕ) (s : Core)
+    → 0 < ra
+    → s.gpr ra < 2 ^ 64
+    → rights.readable (s.gpr ra) ≡ true
+    → step_insn p rights (Load One rt ra 0) s
+      ≡ done (advance (set_gpr rt (s.bytes (s.gpr ra) % 256) s))
+unfolding step_insn perform call_level wraps allowed access_of destination next advance execute effective gpr_or_zero sext all_pass read set_gpr
+step_get_byte p rights rt ra s pos small may = grind (pos, small, may)
+
+-- ---- the end of a round
+
+-- the two instructions that end a round, `back` instructions after the start of the loop
+unfoldable pub close : ℕ → List Insn
+close back = Addi 5 5 65535 ∷ Branch (2 ^ 24 - back) false false ∷ []
+
+-- From m the processor gets to the start of the loop with one less in register 5.
+pub record Closed (p : Profile) (rights : Rights) (back n : ℕ) (m : Core) : Type 0 where
+  pub last : Core
+  pub reaches : Reaches p rights m last
+  pub cia : last.cia + 4 * back ≡ m.cia + 4
+  pub five : last.gpr 5 ≡ n
+  pub gpr : (i : ℕ) → eqb i 5 ≡ false → last.gpr i ≡ m.gpr i
+  pub lr : last.lr ≡ m.lr
+  pub ctr : last.ctr ≡ m.ctr
+  pub bytes : last.bytes ≡ m.bytes
+
+pub closes : (p : Profile) (rights : Rights) (text : Text) (back n : ℕ) (m : Core)
+    → Lies text m.cia (close back)
+    → HasCode text rights m.bytes
+    → m.gpr 5 ≡ suc n
+    → suc n < 2 ^ 64
+    → 0 < back
+    → back < 2 ^ 23
+    → 4 * back ≤ m.cia + 4
+    → Closed p rights back n m
+unfolding close advance set_gpr gpr_or_zero sext
+closes p rights text back n m lies has five small pos short room =
+    let i1 : Insn = Addi 5 5 65535 in
+    let i2 : Insn = Branch (2 ^ 24 - back) false false in
+    let is1 = lies_head text i1 (i2 ∷ []) m.cia lies in
+    let is2 = lies_head text i2 [] (m.cia + 4) (lies_tail text i1 (i2 ∷ []) m.cia lies) in
+    let t1 = advance (set_gpr 5 ((gpr_or_zero m 5 + sext 16 65535) % 2 ^ 64) m) in
+    let t2 = record t1 { cia = (t1.cia + sext 26 ((2 ^ 24 - back) * 4)) % 2 ^ 64 } in
+    record {
+      last = t2;
+      reaches =
+        reaches_then p rights m t1 t2
+          (one_reaches p rights text i1 m.cia m t1 has is1 refl (step_addi p rights 5 5 65535 m))
+          (one_reaches p rights text i2 (m.cia + 4) t1 t2 has is2 (omega is1.is_low)
+            (step_branch p rights (2 ^ 24 - back) t1));
+      cia = grind (is1.is_low, is2.is_low, pos, short, room);
+      five = grind (five, small);
+      gpr = λ i other. grind other;
+      lr = refl;
+      ctr = refl;
+      bytes = refl;
+    }
+
+-- ---- filling
+
+-- memory once k bytes from `to` on hold the low byte of v
+unfoldable pub filled : (k to v : ℕ) (m : ℕ → ℕ) → ℕ → ℕ
+filled zero to v m = m
+filled (suc k) to v m = put 1 (to + k) v (filled k to v m)
+
+-- register 3: where the next byte goes; register 4: the byte; register 5: how many are left
+unfoldable pub fill_loop : List Insn
+fill_loop = if_zero_jump 5 5 ++ (Store One 4 3 0 ∷ Addi 3 3 1 ∷ close 6)
+
+-- The state at the start of the loop when n bytes are left to fill.
+pub record Filling (text : Text) (rights : Rights) (start to count : ℕ) (first : Core) (n : ℕ) (s : Core) : Type 0 where
+  pub k : ℕ
+  pub sum : k + n ≡ count
+  pub cia : s.cia ≡ start
+  pub five : s.gpr 5 ≡ n
+  pub three : s.gpr 3 ≡ (to + k) % 2 ^ 64
+  pub rest : (i : ℕ) → eqb i 3 ≡ false → eqb i 5 ≡ false → s.gpr i ≡ first.gpr i
+  pub bytes : s.bytes ≡ filled k to (first.gpr 4) first.bytes
+  pub has : HasCode text rights s.bytes
+  pub lr : s.lr ≡ first.lr
+  pub ctr : s.ctr ≡ first.ctr
+
+-- The state after the loop.
+pub record Filled (text : Text) (rights : Rights) (start to count : ℕ) (first : Core) (s : Core) : Type 0 where
+  pub cia : s.cia ≡ start + 28
+  pub rest : (i : ℕ) → eqb i 3 ≡ false → eqb i 5 ≡ false → s.gpr i ≡ first.gpr i
+  pub bytes : s.bytes ≡ filled count to (first.gpr 4) first.bytes
+  pub has : HasCode text rights s.bytes
+  pub lr : s.lr ≡ first.lr
+  pub ctr : s.ctr ≡ first.ctr
+
+fill_round :
+    (p : Profile) (rights : Rights) (text : Text) (start to count : ℕ) (first : Core)
+    → Lies text start fill_loop
+    → Protected text rights
+    → ((a : ℕ) → to ≤ a → a < to + count → rights.writable a ≡ true)
+    → to + count ≤ 2 ^ 64
+    → count < 2 ^ 64
+    → (n : ℕ) (s : Core)
+    → Filling text rights start to count first (suc n) s
+    → Ends p rights (Filling text rights start to count first n) s
+unfolding fill_loop if_zero_jump len close advance set_gpr gpr_or_zero sext filled all_pass
+fill_round p rights text start to count first lies protected may top small n s inv =
+    let i1 : Insn = Store One 4 3 0 in
+    let i2 : Insn = Addi 3 3 1 in
+    let rest : List Insn = i1 ∷ i2 ∷ close 6 in
+    let here : Lies text s.cia (if_zero_jump 5 5 ++ rest) = lies_at text fill_loop start s.cia inv.cia lies in
+    let j : Jumped p rights s (s.cia + 12) =
+          jump_nonzero p rights text 5 5 rest s here inv.has (grind inv.five) in
+    let u = j.last in
+    let body : Lies text u.cia rest =
+          lies_at text rest (s.cia + 4 * len (if_zero_jump 5 5)) u.cia (omega j.cia)
+            (lies_right text (if_zero_jump 5 5) rest s.cia here) in
+    let is1 = lies_head text i1 (i2 ∷ close 6) u.cia body in
+    let l2 = lies_tail text i1 (i2 ∷ close 6) u.cia body in
+    let is2 = lies_head text i2 (close 6) (u.cia + 4) l2 in
+    let l3 = lies_tail text i2 (close 6) (u.cia + 4) l2 in
+    let at : u.gpr 3 ≡ to + inv.k = omega (j.gpr 3, inv.three, inv.sum, top) in
+    let has_u : HasCode text rights u.bytes = rw j.bytes inv.has in
+    let can : rights.writable (u.gpr 3) ≡ true = rw at (may (to + inv.k) omega (omega inv.sum)) in
+    let m1 = advance (record u { bytes = put 1 (u.gpr 3) (u.gpr 4) u.bytes }) in
+    let has_1 : HasCode text rights m1.bytes =
+          has_after text rights 1 (u.gpr 3) (u.gpr 4) u.bytes protected has_u (grind can) in
+    let m2 = advance (set_gpr 3 ((gpr_or_zero m1 3 + sext 16 1) % 2 ^ 64) m1) in
+    let c =
+          closes p rights text 6 n m2
+            (lies_at text (close 6) (u.cia + 4 + 4) m2.cia (omega (is1.is_low, is2.is_low)) l3)
+            has_1 (j.gpr 5 ∙ inv.five) (omega (inv.sum, small)) omega omega
+            (omega (j.cia, is1.is_low, is2.is_low)) in
+    record {
+      last = c.last;
+      reaches =
+        reaches_then p rights s u c.last j.reaches
+          (reaches_then p rights u m1 c.last
+            (one_reaches p rights text i1 u.cia u m1 has_u is1 refl
+              (step_put_byte p rights 4 3 u omega (omega (at, inv.sum, top)) can))
+            (reaches_then p rights m1 m2 c.last
+              (one_reaches p rights text i2 (u.cia + 4) m1 m2 has_1 is2 (omega is1.is_low)
+                (step_addi p rights 3 3 1 m1))
+              c.reaches));
+      holds = record {
+        k = suc inv.k;
+        sum = omega inv.sum;
+        cia = omega (c.cia, j.cia, inv.cia, is1.is_low, is2.is_low);
+        five = c.five;
+        three = c.gpr 3 refl ∙ grind (at, inv.sum, top);
+        rest = λ i not3 not5. c.gpr i not5 ∙ grind (not3, j.gpr i, inv.rest i not3 not5);
+        bytes =
+          c.bytes
+            ∙ ap (λ a. put 1 a (u.gpr 4) u.bytes) at
+            ∙ ap (λ v. put 1 (to + inv.k) v u.bytes) (j.gpr 4 ∙ inv.rest 4 refl refl)
+            ∙ ap (λ b. put 1 (to + inv.k) (first.gpr 4) b) (j.bytes ∙ inv.bytes);
+        has = rw c.bytes has_1;
+        lr = c.lr ∙ j.lr ∙ inv.lr;
+        ctr = c.ctr ∙ j.ctr ∙ inv.ctr;
+      };
+    }
+
+fill_exit :
+    (p : Profile) (rights : Rights) (text : Text) (start to count : ℕ) (first : Core)
+    → Lies text start fill_loop
+    → (s : Core)
+    → Filling text rights start to count first 0 s
+    → Ends p rights (Filled text rights start to count first) s
+unfolding fill_loop if_zero_jump len close
+fill_exit p rights text start to count first lies s inv =
+    let i1 : Insn = Store One 4 3 0 in
+    let i2 : Insn = Addi 3 3 1 in
+    let rest : List Insn = i1 ∷ i2 ∷ close 6 in
+    let here : Lies text s.cia (if_zero_jump 5 5 ++ rest) = lies_at text fill_loop start s.cia inv.cia lies in
+    let body = lies_right text (if_zero_jump 5 5) rest s.cia here in
+    let l2 = lies_tail text i1 (i2 ∷ close 6) (s.cia + 4 * len (if_zero_jump 5 5)) body in
+    let l3 = lies_tail text i2 (close 6) (s.cia + 4 * len (if_zero_jump 5 5) + 4) l2 in
+    let l4 = lies_tail text (Addi 5 5 65535) (Branch (2 ^ 24 - 6) false false ∷ []) (s.cia + 4 * len (if_zero_jump 5 5) + 4 + 4) l3 in
+    let last = lies_head text (Branch (2 ^ 24 - 6) false false) [] (s.cia + 4 * len (if_zero_jump 5 5) + 4 + 4 + 4) l4 in
+    let j : Jumped p rights s (s.cia + 8 + 4 * 5) =
+          jump_zero p rights text 5 5 rest s here inv.has (grind inv.five) omega (omega last.is_low) in
+    let all : inv.k ≡ count = omega inv.sum in
+    record {
+      last = j.last;
+      reaches = j.reaches;
+      holds = record {
+        cia = omega (j.cia, inv.cia);
+        rest = λ i not3 not5. j.gpr i ∙ inv.rest i not3 not5;
+        bytes = j.bytes ∙ inv.bytes ∙ ap (λ k. filled k to (first.gpr 4) first.bytes) all;
+        has = rw j.bytes inv.has;
+        lr = j.lr ∙ inv.lr;
+        ctr = j.ctr ∙ inv.ctr;
+      };
+    }
+
+-- The loop, from a state at its start with the address in register 3, the byte in register
+-- 4 and the count in register 5, fills that many bytes and ends after its last instruction.
+pub fill_runs :
+    (p : Profile) (rights : Rights) (text : Text) (to count : ℕ) (s : Core)
+    → Lies text s.cia fill_loop
+    → HasCode text rights s.bytes
+    → Protected text rights
+    → s.gpr 3 ≡ to
+    → s.gpr 5 ≡ count
+    → ((a : ℕ) → to ≤ a → a < to + count → rights.writable a ≡ true)
+    → to + count ≤ 2 ^ 64
+    → to < 2 ^ 64
+    → count < 2 ^ 64
+    → Ends p rights (Filled text rights s.cia to count s) s
+unfolding filled
+fill_runs p rights text to count s lies has protected three five may top low small =
+    loop_rule p rights (Filling text rights s.cia to count s) (Filled text rights s.cia to count s)
+      (fill_exit p rights text s.cia to count s lies)
+      (fill_round p rights text s.cia to count s lies protected may top small)
+      count s
+      (record {
+        k = 0;
+        sum = omega;
+        cia = refl;
+        five = five;
+        three = omega (three, low);
+        rest = λ i not3 not5. refl;
+        bytes = refl;
+        has = has;
+        lr = refl;
+        ctr = refl;
+      })
+
+-- ---- copying, lowest byte first
+
+-- memory once k bytes are copied one after the other, each read when its turn comes
+unfoldable pub forward : (k to from : ℕ) (m : ℕ → ℕ) → ℕ → ℕ
+forward zero to from m = m
+forward (suc k) to from m =
+    put 1 (to + k) (forward k to from m (from + k) % 256) (forward k to from m)
+
+-- register 3: where the next byte goes; register 4: where it comes from; register 5: how
+-- many are left; register 6: the byte
+unfoldable pub copy_loop : List Insn
+copy_loop =
+    if_zero_jump 5 7 ++ (Load One 6 4 0 ∷ Store One 6 3 0 ∷ Addi 3 3 1 ∷ Addi 4 4 1 ∷ close 8)
+
+abbrev Outside : ℕ → Type 0
+Outside i = (eqb i 3 ≡ false) × (eqb i 4 ≡ false) × (eqb i 5 ≡ false) × (eqb i 6 ≡ false)
+
+pub record Copying (text : Text) (rights : Rights) (start to from count : ℕ) (first : Core) (n : ℕ) (s : Core) : Type 0 where
+  pub k : ℕ
+  pub sum : k + n ≡ count
+  pub cia : s.cia ≡ start
+  pub five : s.gpr 5 ≡ n
+  pub three : s.gpr 3 ≡ (to + k) % 2 ^ 64
+  pub four : s.gpr 4 ≡ (from + k) % 2 ^ 64
+  pub rest : (i : ℕ) → Outside i → s.gpr i ≡ first.gpr i
+  pub bytes : s.bytes ≡ forward k to from first.bytes
+  pub has : HasCode text rights s.bytes
+  pub lr : s.lr ≡ first.lr
+  pub ctr : s.ctr ≡ first.ctr
+
+-- The state after a loop that copies: `made` is the memory that the loop leaves.
+pub record Copied (text : Text) (rights : Rights) (start : ℕ) (made : ℕ → ℕ) (first : Core) (s : Core) : Type 0 where
+  pub cia : s.cia ≡ start + 36
+  pub rest : (i : ℕ) → Outside i → s.gpr i ≡ first.gpr i
+  pub bytes : s.bytes ≡ made
+  pub has : HasCode text rights s.bytes
+  pub lr : s.lr ≡ first.lr
+  pub ctr : s.ctr ≡ first.ctr
+
+copy_round :
+    (p : Profile) (rights : Rights) (text : Text) (start to from count : ℕ) (first : Core)
+    → Lies text start copy_loop
+    → Protected text rights
+    → ((a : ℕ) → to ≤ a → a < to + count → rights.writable a ≡ true)
+    → ((a : ℕ) → from ≤ a → a < from + count → rights.readable a ≡ true)
+    → to + count ≤ 2 ^ 64
+    → from + count ≤ 2 ^ 64
+    → count < 2 ^ 64
+    → (n : ℕ) (s : Core)
+    → Copying text rights start to from count first (suc n) s
+    → Ends p rights (Copying text rights start to from count first n) s
+unfolding copy_loop if_zero_jump len close advance set_gpr gpr_or_zero sext forward all_pass
+copy_round p rights text start to from count first lies protected may_write may_read top_to top_from small n s inv =
+    let i1 : Insn = Load One 6 4 0 in
+    let i2 : Insn = Store One 6 3 0 in
+    let i3 : Insn = Addi 3 3 1 in
+    let i4 : Insn = Addi 4 4 1 in
+    let rest : List Insn = i1 ∷ i2 ∷ i3 ∷ i4 ∷ close 8 in
+    let here : Lies text s.cia (if_zero_jump 5 7 ++ rest) = lies_at text copy_loop start s.cia inv.cia lies in
+    let j : Jumped p rights s (s.cia + 12) =
+          jump_nonzero p rights text 5 7 rest s here inv.has (grind inv.five) in
+    let u = j.last in
+    let body : Lies text u.cia rest =
+          lies_at text rest (s.cia + 4 * len (if_zero_jump 5 7)) u.cia (omega j.cia)
+            (lies_right text (if_zero_jump 5 7) rest s.cia here) in
+    let is1 = lies_head text i1 (i2 ∷ i3 ∷ i4 ∷ close 8) u.cia body in
+    let l2 = lies_tail text i1 (i2 ∷ i3 ∷ i4 ∷ close 8) u.cia body in
+    let is2 = lies_head text i2 (i3 ∷ i4 ∷ close 8) (u.cia + 4) l2 in
+    let l3 = lies_tail text i2 (i3 ∷ i4 ∷ close 8) (u.cia + 4) l2 in
+    let is3 = lies_head text i3 (i4 ∷ close 8) (u.cia + 4 + 4) l3 in
+    let l4 = lies_tail text i3 (i4 ∷ close 8) (u.cia + 4 + 4) l3 in
+    let is4 = lies_head text i4 (close 8) (u.cia + 4 + 4 + 4) l4 in
+    let l5 = lies_tail text i4 (close 8) (u.cia + 4 + 4 + 4) l4 in
+    let at_to : u.gpr 3 ≡ to + inv.k = omega (j.gpr 3, inv.three, inv.sum, top_to) in
+    let at_from : u.gpr 4 ≡ from + inv.k = omega (j.gpr 4, inv.four, inv.sum, top_from) in
+    let has_u : HasCode text rights u.bytes = rw j.bytes inv.has in
+    let can_read : rights.readable (u.gpr 4) ≡ true = rw at_from (may_read (from + inv.k) omega (omega inv.sum)) in
+    let can_write : rights.writable (u.gpr 3) ≡ true = rw at_to (may_write (to + inv.k) omega (omega inv.sum)) in
+    let m1 = advance (set_gpr 6 (u.bytes (u.gpr 4) % 256) u) in
+    let m2 = advance (record m1 { bytes = put 1 (m1.gpr 3) (m1.gpr 6) m1.bytes }) in
+    let has_2 : HasCode text rights m2.bytes =
+          has_after text rights 1 (m1.gpr 3) (m1.gpr 6) m1.bytes protected has_u (grind can_write) in
+    let m3 = advance (set_gpr 3 ((gpr_or_zero m2 3 + sext 16 1) % 2 ^ 64) m2) in
+    let m4 = advance (set_gpr 4 ((gpr_or_zero m3 4 + sext 16 1) % 2 ^ 64) m3) in
+    let c =
+          closes p rights text 8 n m4
+            (lies_at text (close 8) (u.cia + 4 + 4 + 4 + 4) m4.cia
+              (omega (is1.is_low, is2.is_low, is3.is_low, is4.is_low)) l5)
+            has_2 (j.gpr 5 ∙ inv.five) (omega (inv.sum, small)) omega omega
+            (omega (j.cia, is1.is_low, is2.is_low, is3.is_low, is4.is_low)) in
+    let before : u.bytes ≡ forward inv.k to from first.bytes = j.bytes ∙ inv.bytes in
+    record {
+      last = c.last;
+      reaches =
+        reaches_then p rights s u c.last j.reaches
+          (reaches_then p rights u m1 c.last
+            (one_reaches p rights text i1 u.cia u m1 has_u is1 refl
+              (step_get_byte p rights 6 4 u omega (omega (at_from, inv.sum, top_from)) can_read))
+            (reaches_then p rights m1 m2 c.last
+              (one_reaches p rights text i2 (u.cia + 4) m1 m2 has_u is2 (omega is1.is_low)
+                (step_put_byte p rights 6 3 m1 omega (omega (at_to, inv.sum, top_to)) can_write))
+              (reaches_then p rights m2 m3 c.last
+                (one_reaches p rights text i3 (u.cia + 4 + 4) m2 m3 has_2 is3
+                  (omega (is1.is_low, is2.is_low)) (step_addi p rights 3 3 1 m2))
+                (reaches_then p rights m3 m4 c.last
+                  (one_reaches p rights text i4 (u.cia + 4 + 4 + 4) m3 m4 has_2 is4
+                    (omega (is1.is_low, is2.is_low, is3.is_low)) (step_addi p rights 4 4 1 m3))
+                  c.reaches))));
+      holds = record {
+        k = suc inv.k;
+        sum = omega inv.sum;
+        cia = omega (c.cia, j.cia, inv.cia, is1.is_low, is2.is_low, is3.is_low, is4.is_low);
+        five = c.five;
+        three = c.gpr 3 refl ∙ grind (at_to, inv.sum, top_to);
+        four = c.gpr 4 refl ∙ grind (at_from, inv.sum, top_from);
+        rest = λ i out. c.gpr i out.2 ∙ grind (out.0, out.1, out.3, j.gpr i, inv.rest i out);
+        bytes =
+          c.bytes
+            ∙ ap (λ a. put 1 a (u.bytes (u.gpr 4) % 256) u.bytes) at_to
+            ∙ ap (λ a. put 1 (to + inv.k) (u.bytes a % 256) u.bytes) at_from
+            ∙ ap (λ b. put 1 (to + inv.k) (b (from + inv.k) % 256) b) before;
+        has = rw c.bytes has_2;
+        lr = c.lr ∙ j.lr ∙ inv.lr;
+        ctr = c.ctr ∙ j.ctr ∙ inv.ctr;
+      };
+    }
+
+copy_exit :
+    (p : Profile) (rights : Rights) (text : Text) (start to from count : ℕ) (first : Core)
+    → Lies text start copy_loop
+    → (s : Core)
+    → Copying text rights start to from count first 0 s
+    → Ends p rights (Copied text rights start (forward count to from first.bytes) first) s
+unfolding copy_loop if_zero_jump len close
+copy_exit p rights text start to from count first lies s inv =
+    let i1 : Insn = Load One 6 4 0 in
+    let i2 : Insn = Store One 6 3 0 in
+    let i3 : Insn = Addi 3 3 1 in
+    let i4 : Insn = Addi 4 4 1 in
+    let i5 : Insn = Addi 5 5 65535 in
+    let i6 : Insn = Branch (2 ^ 24 - 8) false false in
+    let rest : List Insn = i1 ∷ i2 ∷ i3 ∷ i4 ∷ close 8 in
+    let here : Lies text s.cia (if_zero_jump 5 7 ++ rest) = lies_at text copy_loop start s.cia inv.cia lies in
+    let body = lies_right text (if_zero_jump 5 7) rest s.cia here in
+    let l2 = lies_tail text i1 (i2 ∷ i3 ∷ i4 ∷ close 8) (s.cia + 4 * len (if_zero_jump 5 7)) body in
+    let l3 = lies_tail text i2 (i3 ∷ i4 ∷ close 8) (s.cia + 4 * len (if_zero_jump 5 7) + 4) l2 in
+    let l4 = lies_tail text i3 (i4 ∷ close 8) (s.cia + 4 * len (if_zero_jump 5 7) + 4 + 4) l3 in
+    let l5 = lies_tail text i4 (close 8) (s.cia + 4 * len (if_zero_jump 5 7) + 4 + 4 + 4) l4 in
+    let l6 = lies_tail text i5 (i6 ∷ []) (s.cia + 4 * len (if_zero_jump 5 7) + 4 + 4 + 4 + 4) l5 in
+    let last = lies_head text i6 [] (s.cia + 4 * len (if_zero_jump 5 7) + 4 + 4 + 4 + 4 + 4) l6 in
+    let j : Jumped p rights s (s.cia + 8 + 4 * 7) =
+          jump_zero p rights text 5 7 rest s here inv.has (grind inv.five) omega (omega last.is_low) in
+    let all : inv.k ≡ count = omega inv.sum in
+    record {
+      last = j.last;
+      reaches = j.reaches;
+      holds = record {
+        cia = omega (j.cia, inv.cia);
+        rest = λ i out. j.gpr i ∙ inv.rest i out;
+        bytes = j.bytes ∙ inv.bytes ∙ ap (λ k. forward k to from first.bytes) all;
+        has = rw j.bytes inv.has;
+        lr = j.lr ∙ inv.lr;
+        ctr = j.ctr ∙ inv.ctr;
+      };
+    }
+
+-- The loop, from a state at its start with the two addresses in registers 3 and 4 and the
+-- count in register 5, copies that many bytes, the lowest first.
+pub copy_runs :
+    (p : Profile) (rights : Rights) (text : Text) (to from count : ℕ) (s : Core)
+    → Lies text s.cia copy_loop
+    → HasCode text rights s.bytes
+    → Protected text rights
+    → s.gpr 3 ≡ to % 2 ^ 64
+    → s.gpr 4 ≡ from % 2 ^ 64
+    → s.gpr 5 ≡ count
+    → ((a : ℕ) → to ≤ a → a < to + count → rights.writable a ≡ true)
+    → ((a : ℕ) → from ≤ a → a < from + count → rights.readable a ≡ true)
+    → to + count ≤ 2 ^ 64
+    → from + count ≤ 2 ^ 64
+    → count < 2 ^ 64
+    → Ends p rights (Copied text rights s.cia (forward count to from s.bytes) s) s
+unfolding forward
+copy_runs p rights text to from count s lies has protected three four five may_write may_read top_to top_from small =
+    loop_rule p rights (Copying text rights s.cia to from count s)
+      (Copied text rights s.cia (forward count to from s.bytes) s)
+      (copy_exit p rights text s.cia to from count s lies)
+      (copy_round p rights text s.cia to from count s lies protected may_write may_read top_to top_from small)
+      count s
+      (record {
+        k = 0;
+        sum = omega;
+        cia = refl;
+        five = five;
+        three = omega three;
+        four = omega four;
+        rest = λ i out. refl;
+        bytes = refl;
+        has = has;
+        lr = refl;
+        ctr = refl;
+      })
+
+-- ---- copying, highest byte first
+
+-- memory once the k highest of `count` bytes are copied, the highest first
+unfoldable pub backward : (k count to from : ℕ) (m : ℕ → ℕ) → ℕ → ℕ
+backward zero count to from m = m
+backward (suc k) count to from m =
+    put 1 (to + (count - suc k)) (backward k count to from m (from + (count - suc k)) % 256)
+      (backward k count to from m)
+
+-- register 3: just after where the next byte goes; register 4: just after where it comes
+-- from; register 5: how many are left; register 6: the byte
+unfoldable pub back_loop : List Insn
+back_loop =
+    if_zero_jump 5 7
+      ++ (Addi 3 3 65535 ∷ Addi 4 4 65535 ∷ Load One 6 4 0 ∷ Store One 6 3 0 ∷ close 8)
+
+pub record Backing (text : Text) (rights : Rights) (start to from count : ℕ) (first : Core) (n : ℕ) (s : Core) : Type 0 where
+  pub k : ℕ
+  pub sum : k + n ≡ count
+  pub cia : s.cia ≡ start
+  pub five : s.gpr 5 ≡ n
+  pub three : s.gpr 3 ≡ (to + n) % 2 ^ 64
+  pub four : s.gpr 4 ≡ (from + n) % 2 ^ 64
+  pub rest : (i : ℕ) → Outside i → s.gpr i ≡ first.gpr i
+  pub bytes : s.bytes ≡ backward k count to from first.bytes
+  pub has : HasCode text rights s.bytes
+  pub lr : s.lr ≡ first.lr
+  pub ctr : s.ctr ≡ first.ctr
+
+back_round :
+    (p : Profile) (rights : Rights) (text : Text) (start to from count : ℕ) (first : Core)
+    → Lies text start back_loop
+    → Protected text rights
+    → ((a : ℕ) → to ≤ a → a < to + count → rights.writable a ≡ true)
+    → ((a : ℕ) → from ≤ a → a < from + count → rights.readable a ≡ true)
+    → to + count ≤ 2 ^ 64
+    → from + count ≤ 2 ^ 64
+    → count < 2 ^ 64
+    → (n : ℕ) (s : Core)
+    → Backing text rights start to from count first (suc n) s
+    → Ends p rights (Backing text rights start to from count first n) s
+unfolding back_loop if_zero_jump len close advance set_gpr gpr_or_zero sext backward all_pass
+back_round p rights text start to from count first lies protected may_write may_read top_to top_from small n s inv =
+    let i1 : Insn = Addi 3 3 65535 in
+    let i2 : Insn = Addi 4 4 65535 in
+    let i3 : Insn = Load One 6 4 0 in
+    let i4 : Insn = Store One 6 3 0 in
+    let rest : List Insn = i1 ∷ i2 ∷ i3 ∷ i4 ∷ close 8 in
+    let here : Lies text s.cia (if_zero_jump 5 7 ++ rest) = lies_at text back_loop start s.cia inv.cia lies in
+    let j : Jumped p rights s (s.cia + 12) =
+          jump_nonzero p rights text 5 7 rest s here inv.has (grind inv.five) in
+    let u = j.last in
+    let body : Lies text u.cia rest =
+          lies_at text rest (s.cia + 4 * len (if_zero_jump 5 7)) u.cia (omega j.cia)
+            (lies_right text (if_zero_jump 5 7) rest s.cia here) in
+    let is1 = lies_head text i1 (i2 ∷ i3 ∷ i4 ∷ close 8) u.cia body in
+    let l2 = lies_tail text i1 (i2 ∷ i3 ∷ i4 ∷ close 8) u.cia body in
+    let is2 = lies_head text i2 (i3 ∷ i4 ∷ close 8) (u.cia + 4) l2 in
+    let l3 = lies_tail text i2 (i3 ∷ i4 ∷ close 8) (u.cia + 4) l2 in
+    let is3 = lies_head text i3 (i4 ∷ close 8) (u.cia + 4 + 4) l3 in
+    let l4 = lies_tail text i3 (i4 ∷ close 8) (u.cia + 4 + 4) l3 in
+    let is4 = lies_head text i4 (close 8) (u.cia + 4 + 4 + 4) l4 in
+    let l5 = lies_tail text i4 (close 8) (u.cia + 4 + 4 + 4) l4 in
+    let has_u : HasCode text rights u.bytes = rw j.bytes inv.has in
+    let m1 = advance (set_gpr 3 ((gpr_or_zero u 3 + sext 16 65535) % 2 ^ 64) u) in
+    let m2 = advance (set_gpr 4 ((gpr_or_zero m1 4 + sext 16 65535) % 2 ^ 64) m1) in
+    let at_to : m2.gpr 3 ≡ to + n = grind (j.gpr 3, inv.three, inv.sum, top_to) in
+    let at_from : m2.gpr 4 ≡ from + n = grind (j.gpr 4, inv.four, inv.sum, top_from) in
+    let can_read : rights.readable (m2.gpr 4) ≡ true = rw at_from (may_read (from + n) omega (omega inv.sum)) in
+    let can_write : rights.writable (m2.gpr 3) ≡ true = rw at_to (may_write (to + n) omega (omega inv.sum)) in
+    let m3 = advance (set_gpr 6 (m2.bytes (m2.gpr 4) % 256) m2) in
+    let m4 = advance (record m3 { bytes = put 1 (m3.gpr 3) (m3.gpr 6) m3.bytes }) in
+    let has_4 : HasCode text rights m4.bytes =
+          has_after text rights 1 (m3.gpr 3) (m3.gpr 6) m3.bytes protected has_u (grind can_write) in
+    let c =
+          closes p rights text 8 n m4
+            (lies_at text (close 8) (u.cia + 4 + 4 + 4 + 4) m4.cia
+              (omega (is1.is_low, is2.is_low, is3.is_low, is4.is_low)) l5)
+            has_4 (j.gpr 5 ∙ inv.five) (omega (inv.sum, small)) omega omega
+            (omega (j.cia, is1.is_low, is2.is_low, is3.is_low, is4.is_low)) in
+    let before : u.bytes ≡ backward inv.k count to from first.bytes = j.bytes ∙ inv.bytes in
+    let place : n ≡ count - suc inv.k = omega inv.sum in
+    record {
+      last = c.last;
+      reaches =
+        reaches_then p rights s u c.last j.reaches
+          (reaches_then p rights u m1 c.last
+            (one_reaches p rights text i1 u.cia u m1 has_u is1 refl (step_addi p rights 3 3 65535 u))
+            (reaches_then p rights m1 m2 c.last
+              (one_reaches p rights text i2 (u.cia + 4) m1 m2 has_u is2 (omega is1.is_low)
+                (step_addi p rights 4 4 65535 m1))
+              (reaches_then p rights m2 m3 c.last
+                (one_reaches p rights text i3 (u.cia + 4 + 4) m2 m3 has_u is3
+                  (omega (is1.is_low, is2.is_low))
+                  (step_get_byte p rights 6 4 m2 omega (omega (at_from, inv.sum, top_from)) can_read))
+                (reaches_then p rights m3 m4 c.last
+                  (one_reaches p rights text i4 (u.cia + 4 + 4 + 4) m3 m4 has_u is4
+                    (omega (is1.is_low, is2.is_low, is3.is_low))
+                    (step_put_byte p rights 6 3 m3 omega (omega (at_to, inv.sum, top_to)) can_write))
+                  c.reaches))));
+      holds = record {
+        k = suc inv.k;
+        sum = omega inv.sum;
+        cia = omega (c.cia, j.cia, inv.cia, is1.is_low, is2.is_low, is3.is_low, is4.is_low);
+        five = c.five;
+        three = c.gpr 3 refl ∙ grind (at_to, inv.sum, top_to);
+        four = c.gpr 4 refl ∙ grind (at_from, inv.sum, top_from);
+        rest = λ i out. c.gpr i out.2 ∙ grind (out.0, out.1, out.3, j.gpr i, inv.rest i out);
+        bytes =
+          c.bytes
+            ∙ ap (λ a. put 1 a (u.bytes (m2.gpr 4) % 256) u.bytes) (at_to ∙ ap (λ x. to + x) place)
+            ∙ ap (λ a. put 1 (to + (count - suc inv.k)) (u.bytes a % 256) u.bytes)
+                (at_from ∙ ap (λ x. from + x) place)
+            ∙ ap (λ b. put 1 (to + (count - suc inv.k)) (b (from + (count - suc inv.k)) % 256) b) before;
+        has = rw c.bytes has_4;
+        lr = c.lr ∙ j.lr ∙ inv.lr;
+        ctr = c.ctr ∙ j.ctr ∙ inv.ctr;
+      };
+    }
+
+back_exit :
+    (p : Profile) (rights : Rights) (text : Text) (start to from count : ℕ) (first : Core)
+    → Lies text start back_loop
+    → (s : Core)
+    → Backing text rights start to from count first 0 s
+    → Ends p rights (Copied text rights start (backward count count to from first.bytes) first) s
+unfolding back_loop if_zero_jump len close
+back_exit p rights text start to from count first lies s inv =
+    let i1 : Insn = Addi 3 3 65535 in
+    let i2 : Insn = Addi 4 4 65535 in
+    let i3 : Insn = Load One 6 4 0 in
+    let i4 : Insn = Store One 6 3 0 in
+    let i5 : Insn = Addi 5 5 65535 in
+    let i6 : Insn = Branch (2 ^ 24 - 8) false false in
+    let rest : List Insn = i1 ∷ i2 ∷ i3 ∷ i4 ∷ close 8 in
+    let here : Lies text s.cia (if_zero_jump 5 7 ++ rest) = lies_at text back_loop start s.cia inv.cia lies in
+    let body = lies_right text (if_zero_jump 5 7) rest s.cia here in
+    let l2 = lies_tail text i1 (i2 ∷ i3 ∷ i4 ∷ close 8) (s.cia + 4 * len (if_zero_jump 5 7)) body in
+    let l3 = lies_tail text i2 (i3 ∷ i4 ∷ close 8) (s.cia + 4 * len (if_zero_jump 5 7) + 4) l2 in
+    let l4 = lies_tail text i3 (i4 ∷ close 8) (s.cia + 4 * len (if_zero_jump 5 7) + 4 + 4) l3 in
+    let l5 = lies_tail text i4 (close 8) (s.cia + 4 * len (if_zero_jump 5 7) + 4 + 4 + 4) l4 in
+    let l6 = lies_tail text i5 (i6 ∷ []) (s.cia + 4 * len (if_zero_jump 5 7) + 4 + 4 + 4 + 4) l5 in
+    let last = lies_head text i6 [] (s.cia + 4 * len (if_zero_jump 5 7) + 4 + 4 + 4 + 4 + 4) l6 in
+    let j : Jumped p rights s (s.cia + 8 + 4 * 7) =
+          jump_zero p rights text 5 7 rest s here inv.has (grind inv.five) omega (omega last.is_low) in
+    let all : inv.k ≡ count = omega inv.sum in
+    record {
+      last = j.last;
+      reaches = j.reaches;
+      holds = record {
+        cia = omega (j.cia, inv.cia);
+        rest = λ i out. j.gpr i ∙ inv.rest i out;
+        bytes = j.bytes ∙ inv.bytes ∙ ap (λ k. backward k count to from first.bytes) all;
+        has = rw j.bytes inv.has;
+        lr = j.lr ∙ inv.lr;
+        ctr = j.ctr ∙ inv.ctr;
+      };
+    }
+
+-- The loop, from a state at its start with the two addresses just after the bytes in
+-- registers 3 and 4 and the count in register 5, copies that many bytes, the highest first.
+pub back_runs :
+    (p : Profile) (rights : Rights) (text : Text) (to from count : ℕ) (s : Core)
+    → Lies text s.cia back_loop
+    → HasCode text rights s.bytes
+    → Protected text rights
+    → s.gpr 3 ≡ (to + count) % 2 ^ 64
+    → s.gpr 4 ≡ (from + count) % 2 ^ 64
+    → s.gpr 5 ≡ count
+    → ((a : ℕ) → to ≤ a → a < to + count → rights.writable a ≡ true)
+    → ((a : ℕ) → from ≤ a → a < from + count → rights.readable a ≡ true)
+    → to + count ≤ 2 ^ 64
+    → from + count ≤ 2 ^ 64
+    → count < 2 ^ 64
+    → Ends p rights (Copied text rights s.cia (backward count count to from s.bytes) s) s
+unfolding backward
+back_runs p rights text to from count s lies has protected three four five may_write may_read top_to top_from small =
+    loop_rule p rights (Backing text rights s.cia to from count s)
+      (Copied text rights s.cia (backward count count to from s.bytes) s)
+      (back_exit p rights text s.cia to from count s lies)
+      (back_round p rights text s.cia to from count s lies protected may_write may_read top_to top_from small)
+      count s
+      (record {
+        k = 0;
+        sum = omega;
+        cia = refl;
+        five = five;
+        three = three;
+        four = four;
+        rest = λ i out. refl;
+        bytes = refl;
+        has = has;
+        lr = refl;
+        ctr = refl;
+      })

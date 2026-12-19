@@ -1,0 +1,212 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The compiler's theorem, over the list of emitted words (`run`).
+from A64.Compile use compile, compile_top, enc_bin, enc_mov, enc_movk, enc_movz
+from A64.Exec use Outcome, fault, misaligned, next, plain_word, run, stuck, trap
+from A64.Expr use Expr, Op, add, and, apply, bin, const, eval, height, mul, or, size, sub, var, xor
+from A64.State use State, bump, set_reg
+from A64.Steps use step_bin, step_mov, step_movk1, step_movk2, step_movk3, step_movz
+from A64.Word use trunc, wadd, wand, wmul, wor, wsub, wxor
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from std.Bool use Bool
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- t is s after n instructions that wrote no register up to lo and none above hi,
+-- and left the stack pointer, the flags and memory alone.
+pub record Agree (lo hi n : ℕ) (s t : State) : Type 0 where
+  pub low : (k : ℕ) → k ≤ lo → t.regs k ≡ s.regs k
+  pub high : (k : ℕ) → hi < k → t.regs k ≡ s.regs k
+  pub sp : t.sp ≡ s.sp
+  pub pc : t.pc ≡ s.pc + 4 * n
+  pub flag_n : t.flag_n ≡ s.flag_n
+  pub flag_z : t.flag_z ≡ s.flag_z
+  pub flag_c : t.flag_c ≡ s.flag_c
+  pub flag_v : t.flag_v ≡ s.flag_v
+  pub mem : t.mem ≡ s.mem
+  pub may_read : t.may_read ≡ s.may_read
+  pub may_write : t.may_write ≡ s.may_write
+
+pub reg_same : (r v : ℕ) (s : State) → (bump (set_reg r v s)).regs r ≡ v
+unfolding bump set_reg
+reg_same r v s = grind
+
+pub reg_other :
+    (r v k : ℕ) (s : State) → (k < r) ⊎ (r < k) → (bump (set_reg r v s)).regs k ≡ s.regs k
+unfolding bump set_reg
+reg_other r v k s h = grind
+
+pub agree_one :
+    (lo hi r v : ℕ) (s : State) → lo < r → r ≤ hi → Agree lo hi 1 s (bump (set_reg r v s))
+unfolding bump set_reg
+agree_one lo hi r v s h1 h2 = record {
+  low = λ k h. reg_other r v k s (inl omega);
+  high = λ k h. reg_other r v k s (inr omega);
+  sp = refl;
+  pc = refl;
+  flag_n = refl;
+  flag_z = refl;
+  flag_c = refl;
+  flag_v = refl;
+  mem = refl;
+  may_read = refl;
+  may_write = refl;
+}
+
+pub agree_trans : (lo hi n m p : ℕ) (s t u : State)
+    → n + m ≡ p
+    → Agree lo hi n s t
+    → Agree lo hi m t u
+    → Agree lo hi p s u
+agree_trans lo hi n m p s t u e a b = record {
+  low = λ k h. b.low k h ∙ a.low k h;
+  high = λ k h. b.high k h ∙ a.high k h;
+  sp = b.sp ∙ a.sp;
+  pc = omega (a.pc, b.pc);
+  flag_n = b.flag_n ∙ a.flag_n;
+  flag_z = b.flag_z ∙ a.flag_z;
+  flag_c = b.flag_c ∙ a.flag_c;
+  flag_v = b.flag_v ∙ a.flag_v;
+  mem = b.mem ∙ a.mem;
+  may_read = b.may_read ∙ a.may_read;
+  may_write = b.may_write ∙ a.may_write;
+}
+
+pub agree_widen : (lo hi lo' hi' n : ℕ) (s t : State)
+    → lo' ≤ lo
+    → hi ≤ hi'
+    → Agree lo hi n s t
+    → Agree lo' hi' n s t
+agree_widen lo hi lo' hi' n s t h1 h2 a = record {
+  low = λ k h. a.low k omega;
+  high = λ k h. a.high k omega;
+  sp = a.sp;
+  pc = a.pc;
+  flag_n = a.flag_n;
+  flag_z = a.flag_z;
+  flag_c = a.flag_c;
+  flag_v = a.flag_v;
+  mem = a.mem;
+  may_read = a.may_read;
+  may_write = a.may_write;
+}
+
+pub run_cons :
+    (w : ℕ) (ws : List ℕ) (s t : State) → plain_word w s ≡ next t → run (w ∷ ws) s ≡ run ws t
+unfolding run
+run_cons w ws s t e = rw e refl
+
+pub run_one : (w : ℕ) (s t : State) → plain_word w s ≡ next t → run [ w ] s ≡ some t
+unfolding run
+run_one w s t e = rw e refl
+
+pub run_append : (xs ys : List ℕ) (s t : State) → run xs s ≡ some t → run (xs ++ ys) s ≡ run ys t
+unfolding run
+run_append [] ys s t h = grind
+run_append (w ∷ ws) ys s t h = go (plain_word w s) refl λ u. run_append ws ys u t
+  where
+    go : (o : Outcome)
+        → plain_word w s ≡ o
+        → ((u : State) → run ws u ≡ some t → run (ws ++ ys) u ≡ run ys t)
+        → run (w ∷ (ws ++ ys)) s ≡ run ys t
+    go (next u) e ih = run_cons w (ws ++ ys) s u e ∙ ih u (sym (run_cons w ws s u e) ∙ h)
+    go (trap i u) e ih = absurd grind
+    go stuck e ih = absurd grind
+    go (fault a u) e ih = absurd grind
+    go (misaligned u) e ih = absurd grind
+
+-- every value of the source language is a 64-bit number
+pub eval_lt : (e : Expr) (x : ℕ) → eval e x < 2 ^ 64
+unfolding eval apply trunc wadd wsub wmul wand wor wxor
+eval_lt (const c) x = omega
+eval_lt var x = omega
+eval_lt (bin add a b) x = omega
+eval_lt (bin sub a b) x = omega
+eval_lt (bin mul a b) x = omega
+eval_lt (bin and a b) x = omega
+eval_lt (bin or a b) x = omega
+eval_lt (bin xor a b) x = omega
+
+-- compile e d, run from s, ends in t with the value in X(d+1)
+pub record Done (e : Expr) (d : ℕ) (s t : State) : Type 0 where
+  pub ran : run (compile e d) s ≡ some t
+  pub val : t.regs (suc d) ≡ eval e (s.regs 0)
+  pub frame : Agree d (d + height e) (size e) s t
+
+pub const_case :
+    (c d : ℕ) (s : State) → d + height (const c) ≤ 15 → (t : State) × Done (const c) d s t
+unfolding compile eval height size
+const_case c d s h =
+    let r : ℕ = suc d in
+    let s1 : State = bump (set_reg r (c % 2 ^ 16) s) in
+    let s2 : State = bump (set_reg r (c % 2 ^ 32) s1) in
+    let s3 : State = bump (set_reg r (c % 2 ^ 48) s2) in
+    let s4 : State = bump (set_reg r (trunc 64 c) s3) in
+    let w2 : ℕ = enc_movk r (c / 65536 % 65536) 1 in
+    let w3 : ℕ = enc_movk r (c / 4294967296 % 65536) 2 in
+    let w4 : ℕ = enc_movk r (c / 281474976710656 % 65536) 3 in
+    (s4,
+      record {
+        ran =
+            run_cons _ [ w2, w3, w4 ] s s1 (step_movz r c s omega)
+            ∙ run_cons w2 [ w3, w4 ] s1 s2 (step_movk1 r c s1 omega (reg_same r _ s))
+            ∙ run_cons w3 [ w4 ] s2 s3 (step_movk2 r c s2 omega (reg_same r _ s1))
+            ∙ run_one w4 s3 s4 (step_movk3 r c s3 omega (reg_same r _ s2));
+        val = reg_same r _ s3;
+        frame =
+            agree_trans d (d + 1) 3 1 4 s s3 s4 refl
+              (agree_trans d (d + 1) 2 1 3 s s2 s3 refl
+                (agree_trans d (d + 1) 1 1 2 s s1 s2 refl (agree_one d (d + 1) r _ s omega omega)
+                  (agree_one d (d + 1) r _ s1 omega omega))
+                (agree_one d (d + 1) r _ s2 omega omega))
+              (agree_one d (d + 1) r _ s3 omega omega);
+      })
+
+var_case : (d : ℕ) (s : State) → d + height var ≤ 15 → (t : State) × Done var d s t
+unfolding compile eval height size
+var_case d s h = (bump (set_reg (suc d) (trunc 64 (s.regs 0)) s),
+    record {
+      ran = run_one _ s _ (step_mov (suc d) 0 s omega omega);
+      val = reg_same (suc d) _ s;
+      frame = agree_one d (d + 1) (suc d) _ s omega omega;
+    })
+
+bin_case : (o : Op) (a b : Expr) (d : ℕ) (s t1 t2 : State)
+    → d + height (bin o a b) ≤ 15
+    → Done a d s t1
+    → Done b (suc d) t1 t2
+    → (t : State) × Done (bin o a b) d s t
+unfolding compile eval height size
+bin_case o a b d s t1 t2 h da db =
+    let x : ℕ = s.regs 0 in
+    let e1 : t2.regs (suc d) ≡ eval a x = db.frame.low (suc d) omega ∙ da.val in
+    let e2 : t2.regs (suc (suc d)) ≡ eval b x = db.val ∙ ap (eval b) (da.frame.low 0 omega) in
+    let t : State = bump (set_reg (suc d) (apply o (eval a x) (eval b x)) t2) in
+    let st : plain_word (enc_bin o (suc d) (suc d) (suc (suc d))) t2 ≡ next t =
+      rw (← e1, ← e2)
+        (step_bin o (suc d) (suc d) (suc (suc d)) t2 omega omega omega (rw e1 (eval_lt a x))
+          (rw e2 (eval_lt b x))) in
+    let hi : ℕ = d + max (height a) (suc (height b)) in
+    (t,
+      record {
+        ran = run_append _ _ s t1 da.ran ∙ run_append _ _ t1 t2 db.ran ∙ run_one _ t2 t st;
+        val = reg_same (suc d) _ t2;
+        frame =
+            agree_trans d hi (size a + size b) 1 (suc (size a + size b)) s t2 t omega
+              (agree_trans d hi (size a) (size b) (size a + size b) s t1 t2 refl
+                (agree_widen d (d + height a) d hi (size a) s t1 omega omega da.frame)
+                (agree_widen (suc d) (suc d + height b) d hi (size b) t1 t2 omega omega db.frame))
+              (agree_one d hi (suc d) _ t2 omega omega);
+      })
+
+-- The lemma behind the theorem: at any depth d that leaves room in X1 .. X15.
+pub correct : (e : Expr) (d : ℕ) (s : State) → d + height e ≤ 15 → (t : State) × Done e d s t
+unfolding height
+correct (const c) d s h = const_case c d s h
+correct var d s h = var_case d s h
+correct (bin o a b) d s h =
+    bin_case o a b d s (correct a d s omega).0 (correct b (suc d) (correct a d s omega).0 omega).0 h
+      (correct a d s omega).1 (correct b (suc d) (correct a d s omega).0 omega).1

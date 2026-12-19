@@ -1,0 +1,10 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- A fragment of the word language of Rattle's bootstrap backend (upstream: bootstrap/backend/src/Words.antt, with
+-- its meaning in bootstrap/proof/src/Machine/Meaning.antt), compiled to A64, with the theorem that the code
+-- computes `after`. The constructors, `value`, `after`, `CanCompute` and `CanRun` are named and shaped as
+-- upstream's, for the part covered: numbers, frame addresses, loads, six binary operations; skip, sequence, store.
+pub mod Words
+pub mod Code
+pub mod Proof

@@ -1,0 +1,273 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Straight-line code that may store, but not into a given range of addresses [lo, hi) (where the code lies).
+from A64.Correct use run_cons
+from A64.Decode use decode
+from A64.Exec use
+    Outcome, exec, exec_word, fault, misaligned, next, plain, plain_word, run, step, steps, stuck,
+    trap
+from A64.Insn use
+    AddSubCarry, AddSubExt, AddSubImm, AddSubShift, Adr, Bitfield, Branch, BranchIf, BranchRegister,
+    CompareBranch, CondCompare, CondSel, Extract, Insn, Load, Logical, LogicalImm, MovWide, Mrs,
+    Msr, MulAdd, MulHigh, OneSource, Store, Svc, TwoSource
+from A64.State use State, bump, read_sp, read_zr, set_mem, stored
+from A64.Theorem use Loaded, exec_word_code, len, word_keeps
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- the store's bytes [a, a + size) meet [lo, hi)
+unfoldable pub meets : (a size lo hi : ℕ) → Bool
+meets a size lo hi = ltb lo (a + size) && ltb a hi
+
+unfoldable pub guarded : Insn → ℕ → ℕ → State → Outcome
+guarded (Store size imm rn rt) lo hi s =
+    cond (meets ((read_sp s rn + imm * size) % 2 ^ 64) size lo hi) stuck
+      (exec (Store size imm rn rt) s)
+guarded (AddSubImm sf sub flags sh imm rn rd) lo hi s = exec (AddSubImm sf sub flags sh imm rn rd) s
+guarded (AddSubShift sf sub flags sh amount rm rn rd) lo hi s =
+    exec (AddSubShift sf sub flags sh amount rm rn rd) s
+guarded (Logical sf op invert sh amount rm rn rd) lo hi s =
+    exec (Logical sf op invert sh amount rm rn rd) s
+guarded (MovWide sf op hw imm rd) lo hi s = exec (MovWide sf op hw imm rd) s
+guarded (MulAdd sf sub rm ra rn rd) lo hi s = exec (MulAdd sf sub rm ra rn rd) s
+guarded (Load size imm rn rt) lo hi s = exec (Load size imm rn rt) s
+guarded (AddSubExt sf sub flags rm option imm3 rn rd) lo hi s =
+    exec (AddSubExt sf sub flags rm option imm3 rn rd) s
+guarded (Adr off rd) lo hi s = exec (Adr off rd) s
+guarded (Mrs rt) lo hi s = exec (Mrs rt) s
+guarded (Msr rt) lo hi s = exec (Msr rt) s
+guarded (CondSel sf op o2 rm c rn rd) lo hi s = exec (CondSel sf op o2 rm c rn rd) s
+guarded (TwoSource sf opcode rm rn rd) lo hi s = exec (TwoSource sf opcode rm rn rd) s
+guarded (OneSource sf opcode rn rd) lo hi s = exec (OneSource sf opcode rn rd) s
+guarded (MulHigh unsigned rm rn rd) lo hi s = exec (MulHigh unsigned rm rn rd) s
+guarded (Bitfield sf opc immr imms rn rd) lo hi s = exec (Bitfield sf opc immr imms rn rd) s
+guarded (Extract sf rm imms rn rd) lo hi s = exec (Extract sf rm imms rn rd) s
+guarded (AddSubCarry sf sub flags rm rn rd) lo hi s = exec (AddSubCarry sf sub flags rm rn rd) s
+guarded (CondCompare sf sub immediate m c rn nzcv) lo hi s =
+    exec (CondCompare sf sub immediate m c rn nzcv) s
+guarded (LogicalImm sf op mask rn rd) lo hi s = exec (LogicalImm sf op mask rn rd) s
+guarded (Svc imm) lo hi s = stuck
+guarded (Branch link off) lo hi s = stuck
+guarded (BranchIf c off) lo hi s = stuck
+guarded (CompareBranch sf nonzero off rt) lo hi s = stuck
+guarded (BranchRegister link rn) lo hi s = stuck
+
+unfoldable pub guarded_word : ℕ → ℕ → ℕ → State → Outcome
+guarded_word lo hi w s = elim (decode w) [ none ↦ stuck | some i ↦ guarded i lo hi s ]
+
+-- as `run`, with stores outside [lo, hi) allowed
+unfoldable pub grun : ℕ → ℕ → List ℕ → State → Option State
+grun lo hi [] s = some s
+grun lo hi (w ∷ ws) s = elim (guarded_word lo hi w s) [
+  | next t ↦ grun lo hi ws t
+  | trap i t ↦ none
+  | stuck ↦ none
+  | fault a t ↦ none
+  | misaligned t ↦ none
+]
+
+plain_is_guarded :
+    (i : Insn) (lo hi : ℕ) (s : State) → plain i ≡ true → guarded i lo hi s ≡ exec i s
+unfolding guarded plain
+plain_is_guarded (AddSubImm sf sub flags sh imm rn rd) lo hi s p = refl
+plain_is_guarded (AddSubShift sf sub flags sh amount rm rn rd) lo hi s p = refl
+plain_is_guarded (Logical sf op invert sh amount rm rn rd) lo hi s p = refl
+plain_is_guarded (MovWide sf op hw imm rd) lo hi s p = refl
+plain_is_guarded (MulAdd sf sub rm ra rn rd) lo hi s p = refl
+plain_is_guarded (Load size imm rn rt) lo hi s p = refl
+plain_is_guarded (AddSubExt sf sub flags rm option imm3 rn rd) lo hi s p = refl
+plain_is_guarded (Adr off rd) lo hi s p = refl
+plain_is_guarded (Mrs rt) lo hi s p = refl
+plain_is_guarded (Msr rt) lo hi s p = refl
+plain_is_guarded (CondSel sf op o2 rm c rn rd) lo hi s p = refl
+plain_is_guarded (TwoSource sf opcode rm rn rd) lo hi s p = refl
+plain_is_guarded (OneSource sf opcode rn rd) lo hi s p = refl
+plain_is_guarded (MulHigh unsigned rm rn rd) lo hi s p = refl
+plain_is_guarded (Bitfield sf opc immr imms rn rd) lo hi s p = refl
+plain_is_guarded (Extract sf rm imms rn rd) lo hi s p = refl
+plain_is_guarded (AddSubCarry sf sub flags rm rn rd) lo hi s p = refl
+plain_is_guarded (CondCompare sf sub immediate m c rn nzcv) lo hi s p = refl
+plain_is_guarded (LogicalImm sf op mask rn rd) lo hi s p = refl
+plain_is_guarded (Svc imm) lo hi s p = absurd grind
+plain_is_guarded (Store size imm rn rt) lo hi s p = absurd grind
+plain_is_guarded (Branch link off) lo hi s p = absurd grind
+plain_is_guarded (BranchIf c off) lo hi s p = absurd grind
+plain_is_guarded (CompareBranch sf nonzero off rt) lo hi s p = absurd grind
+plain_is_guarded (BranchRegister link rn) lo hi s p = absurd grind
+
+pub of_plain :
+    (lo hi w : ℕ) (s t : State) → plain_word w s ≡ next t → guarded_word lo hi w s ≡ next t
+of_plain lo hi w s t e = go (decode w) refl
+  where
+    go : (o : Option Insn) → decode w ≡ o → guarded_word lo hi w s ≡ next t
+    go none q = absurd unfold plain_word in grind
+    go (some i) q = at (plain i) refl
+      where
+        at : (b : Bool) → plain i ≡ b → guarded_word lo hi w s ≡ next t
+        at false r = absurd unfold plain_word in grind
+        at true r =
+            let x : exec i s ≡ next t = unfold plain_word in grind in
+            unfold guarded_word in rw q (plain_is_guarded i lo hi s r ∙ x)
+
+pub grun_cons : (lo hi w : ℕ) (ws : List ℕ) (s t : State)
+    → guarded_word lo hi w s ≡ next t
+    → grun lo hi (w ∷ ws) s ≡ grun lo hi ws t
+unfolding grun
+grun_cons lo hi w ws s t e = rw e refl
+
+pub grun_one :
+    (lo hi w : ℕ) (s t : State) → guarded_word lo hi w s ≡ next t → grun lo hi [ w ] s ≡ some t
+unfolding grun
+grun_one lo hi w s t e = rw e refl
+
+pub grun_append : (lo hi : ℕ) (xs ys : List ℕ) (s t : State)
+    → grun lo hi xs s ≡ some t
+    → grun lo hi (xs ++ ys) s ≡ grun lo hi ys t
+unfolding grun
+grun_append lo hi [] ys s t h = grind
+grun_append lo hi (w ∷ ws) ys s t h =
+    go (guarded_word lo hi w s) refl λ u. grun_append lo hi ws ys u t
+  where
+    go : (o : Outcome)
+        → guarded_word lo hi w s ≡ o
+        → ((u : State) → grun lo hi ws u ≡ some t → grun lo hi (ws ++ ys) u ≡ grun lo hi ys t)
+        → grun lo hi (w ∷ (ws ++ ys)) s ≡ grun lo hi ys t
+    go (next u) e ih =
+        grun_cons lo hi w (ws ++ ys) s u e ∙ ih u (sym (grun_cons lo hi w ws s u e) ∙ h)
+    go (trap i u) e ih = absurd grind
+    go stuck e ih = absurd grind
+    go (fault a u) e ih = absurd grind
+    go (misaligned u) e ih = absurd grind
+
+-- a run without stores is a guarded run
+pub of_run : (lo hi : ℕ) (ws : List ℕ) (s t : State) → run ws s ≡ some t → grun lo hi ws s ≡ some t
+unfolding run grun
+of_run lo hi [] s t h = h
+of_run lo hi (w ∷ ws) s t h = go (plain_word w s) refl λ u. of_run lo hi ws u t
+  where
+    go : (o : Outcome)
+        → plain_word w s ≡ o
+        → ((u : State) → run ws u ≡ some t → grun lo hi ws u ≡ some t)
+        → grun lo hi (w ∷ ws) s ≡ some t
+    go (next u) e ih =
+        grun_cons lo hi w ws s u (of_plain lo hi w s u e) ∙ ih u (sym (run_cons w ws s u e) ∙ h)
+    go (trap i u) e ih = absurd grind
+    go stuck e ih = absurd grind
+    go (fault a u) e ih = absurd grind
+    go (misaligned u) e ih = absurd grind
+
+-- storing leaves the bytes outside the stored range as they were
+pub stored_apart : (n a v : ℕ) (m : ℕ → ℕ) (k : ℕ) → (k < a) ⊎ (a + n ≤ k) → stored n a v m k ≡ m k
+unfolding stored
+stored_apart zero a v m k h = refl
+stored_apart (suc n) a v m k (inl h) =
+    let q : eqb k a ≡ false = grind in rw q (stored_apart n (a + 1) (v / 256) m k (inl omega))
+stored_apart (suc n) a v m k (inr h) =
+    let q : eqb k a ≡ false = grind in rw q (stored_apart n (a + 1) (v / 256) m k (inr omega))
+
+-- a guarded word that completes is a step of the machine's `exec_word` that keeps the bytes of [lo, hi)
+pub gword_keeps : (lo hi w : ℕ) (s u : State)
+    → guarded_word lo hi w s ≡ next u
+    → (exec_word w s ≡ next u) × (u.pc ≡ s.pc + 4) × ((k : ℕ) → lo ≤ k → k < hi → u.mem k ≡ s.mem k)
+gword_keeps lo hi w s u e = go (decode w) refl
+  where
+    T : Type 0
+    T =
+        (exec_word w s ≡ next u)
+        × (u.pc ≡ s.pc + 4)
+        × ((k : ℕ) → lo ≤ k → k < hi → u.mem k ≡ s.mem k)
+
+    via : (i : Insn) → decode w ≡ some i → plain i ≡ true → T
+    via i q r =
+        let g : guarded i lo hi s ≡ next u = unfold guarded_word in grind in
+        let p : plain_word w s ≡ next u =
+          unfold plain_word in grind (plain_is_guarded i lo hi s r) in
+        ((word_keeps w s u p).0, (word_keeps w s u p).2,
+          λ k h1 h2. ap (λ m. m k) (word_keeps w s u p).1)
+
+    go : (o : Option Insn) → decode w ≡ o → T
+    go none q = absurd unfold guarded_word in grind
+    go (some (Store size imm rn rt)) q =
+        at (meets ((read_sp s rn + imm * size) % 2 ^ 64) size lo hi) refl
+      where
+        at : (b : Bool) → meets ((read_sp s rn + imm * size) % 2 ^ 64) size lo hi ≡ b → T
+        at true r = absurd unfold guarded_word in unfold guarded in grind
+        at false r =
+            let x : exec (Store size imm rn rt) s ≡ next u =
+              unfold guarded_word in unfold guarded in grind in
+            let y : u ≡ bump (
+                  set_mem (stored size ((read_sp s rn + imm * size) % 2 ^ 64) (read_zr s rt) s.mem)
+                    s) =
+              unfold exec in grind in
+            (unfold exec_word in grind, rw y unfold bump in unfold set_mem in refl,
+              λ k h1 h2.
+                rw y
+                  unfold bump in
+                    unfold set_mem in
+                    stored_apart size _ (read_zr s rt) s.mem k unfold meets in grind)
+    go (some (AddSubImm sf sub flags sh imm rn rd)) q = via _ q unfold plain in refl
+    go (some (AddSubShift sf sub flags sh amount rm rn rd)) q = via _ q unfold plain in refl
+    go (some (Logical sf op invert sh amount rm rn rd)) q = via _ q unfold plain in refl
+    go (some (MovWide sf op hw imm rd)) q = via _ q unfold plain in refl
+    go (some (MulAdd sf sub rm ra rn rd)) q = via _ q unfold plain in refl
+    go (some (Load size imm rn rt)) q = via _ q unfold plain in refl
+    go (some (AddSubExt sf sub flags rm option imm3 rn rd)) q = via _ q unfold plain in refl
+    go (some (Adr off rd)) q = via _ q unfold plain in refl
+    go (some (Mrs rt)) q = via _ q unfold plain in refl
+    go (some (Msr rt)) q = via _ q unfold plain in refl
+    go (some (CondSel sf op o2 rm c rn rd)) q = via _ q unfold plain in refl
+    go (some (TwoSource sf opcode rm rn rd)) q = via _ q unfold plain in refl
+    go (some (OneSource sf opcode rn rd)) q = via _ q unfold plain in refl
+    go (some (MulHigh unsigned rm rn rd)) q = via _ q unfold plain in refl
+    go (some (Bitfield sf opc immr imms rn rd)) q = via _ q unfold plain in refl
+    go (some (Extract sf rm imms rn rd)) q = via _ q unfold plain in refl
+    go (some (AddSubCarry sf sub flags rm rn rd)) q = via _ q unfold plain in refl
+    go (some (CondCompare sf sub immediate m c rn nzcv)) q = via _ q unfold plain in refl
+    go (some (LogicalImm sf op mask rn rd)) q = via _ q unfold plain in refl
+    go (some (Svc imm)) q = absurd unfold guarded_word in unfold guarded in grind
+    go (some (Branch link off)) q = absurd unfold guarded_word in unfold guarded in grind
+    go (some (BranchIf c off)) q = absurd unfold guarded_word in unfold guarded in grind
+    go (some (CompareBranch sf nonzero off rt)) q =
+        absurd unfold guarded_word in unfold guarded in grind
+    go (some (BranchRegister link rn)) q = absurd unfold guarded_word in unfold guarded in grind
+
+-- A guarded run over a list of words is a run of the machine, if the words lie where the program counter
+-- points in the code table. (The guard keeps the stores of the run off [lo, hi) of memory.)
+pub gsteps_of_run : (lo hi : ℕ) (ws : List ℕ) (s t : State)
+    → lo ≤ s.pc
+    → s.pc + 4 * len ws ≤ hi
+    → Loaded s.code s.pc ws
+    → grun lo hi ws s ≡ some t
+    → steps (len ws) s ≡ next t
+unfolding grun steps len step
+gsteps_of_run lo hi [] s t h1 h2 l h = grind
+gsteps_of_run lo hi (w ∷ ws) s t h1 h2 l h =
+    go (guarded_word lo hi w s) refl λ u. gsteps_of_run lo hi ws u t
+  where
+    go : (o : Outcome)
+        → guarded_word lo hi w s ≡ o
+        → ((u : State)
+            → lo ≤ u.pc
+            → u.pc + 4 * len ws ≤ hi
+            → Loaded u.code u.pc ws
+            → grun lo hi ws u ≡ some t
+            → steps (len ws) u ≡ next t)
+        → steps (suc (len ws)) s ≡ next t
+    go (next u) e ih =
+        let k : (exec_word w s ≡ next u)
+            × (u.pc ≡ s.pc + 4)
+            × ((k : ℕ) → lo ≤ k → k < hi → u.mem k ≡ s.mem k) =
+          gword_keeps lo hi w s u e in
+        rw (l.0, k.0)
+          (ih u (omega k.1) (omega k.1) (rw (k.1, exec_word_code w s u k.0) l.1)
+            (sym (grun_cons lo hi w ws s u e) ∙ h))
+    go (trap i u) e ih = absurd grind
+    go stuck e ih = absurd grind
+    go (fault a u) e ih = absurd grind
+    go (misaligned u) e ih = absurd grind

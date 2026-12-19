@@ -1,0 +1,19 @@
+w00  programs 30  failures 0  as it must be  (no change)
+w01  programs 30  failures 30  as it must be  (two argument registers spilled in each other's place)
+w02  programs 30  failures 30  as it must be  (the return address is taken from the saved frame pointer's place)
+w03  programs 30  failures 30  as it must be  (the return address is not popped)
+w04  programs 30  failures 30  as it must be  (the frame pointer is reloaded from the return address's place)
+w05  programs 30  failures 30  as it must be  (the return address is one word too far)
+w06  programs 30  failures 30  as it must be  (the call lowers the stack pointer by 16)
+w07  programs 30  failures 30  as it must be  (the argument is taken from the next spare word)
+w08  programs 30  failures 30  as it must be  (the argument is stored 8 above its home)
+w09  programs 30  failures 30  as it must be  (the result word goes to X1)
+w10  programs 30  failures 30  as it must be  (the result word is taken 8 lower)
+w11  programs 30  failures 30  as it must be  (the caller keeps the result 8 too high)
+w12  programs 30  failures 30  as it must be  (the caller keeps X1)
+w13  programs 30  failures 30  as it must be  (the body loads the word at the frame pointer as the image)
+mutants caught: 13 of 13; unchanged compiler failures: 0; machine: aarch64
+status 0
+CPU implementer	: 0x61
+left in VM folder: 0
+left in Mac folder: 0

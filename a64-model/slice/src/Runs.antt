@@ -1,0 +1,157 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- The code of a command on the A64 chip, in the terms in which upstream's bootstrap proof runs a command's
+-- code: `From` of assembler/specs/Running.antt, and `Station`, `IsAt`, `KeepsSaved` of
+-- bootstrap/proof/src/Machine/Processor.antt, none of them changed. `command_runs_a64` stands where
+-- upstream's x86 `command_runs` stands under `run_command` (bootstrap/proof/src/Control/Running.antt); it
+-- is the neutral `command_runs` of RattleNeutral.Joins for the framed backend (A64.Proc.Framed).
+from A64.Proc.Backend use IsPlaced
+from A64.Proc.Framed use framed_backend, framed_code, performs_framed
+use A64.Proc.Processor as Model
+from A64.Theorem use len
+from A64.Up.Code use Compiles
+from A64.Up.Loops use Low, by_test
+from A64Slice.Chip use a64_chip, a64_follows, role, view
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌
+from Rattle.assembler.specs.Follows use HasCode
+from Rattle.assembler.specs.Instructions use
+    R10, R11, R12, R13, R14, R15, R8, R9, Rax, Rbp, Rbx, Rcx, Rdi, Rdx, Register, Rsi, Rsp
+from Rattle.assembler.specs.Lemmas.Running use From, Goal, Runner, World, may_read
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Machine use Core
+use Rattle.assembler.specs.Running as Running
+from RattleFunction.Operations use is_writable
+from RattleFunction.Processor use Setting
+from RattleMini.Words use Command
+from RattleMiniProof.Machine.Meaning use CanRun, after
+from RattleMiniProof.Machine.Processor use IsAt, KeepsSaved, Station, is_saved
+from RattleNeutral.Joins use Joins, command_runs
+from std.Bool use true
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- upstream's ABI for the A64 chip, as the ABI of the model's processor
+abbrev pub abi_of : Running.Abi a64_chip → Model.Abi
+abi_of abi = record {
+  Tables = abi.Tables;
+  Passes = abi.Passes;
+  Returns = abi.Returns;
+  frame_top = abi.frame_top;
+  is_lent = abi.is_lent;
+  cache = abi.cache;
+}
+
+-- one thread of a linked program on the A64 chip
+abbrev pub a64_runner : {linked : Linked} (abi : Running.Abi a64_chip) (setting : Setting)
+    → HasCode setting.image linked
+    → Runner linked
+a64_runner abi setting has = record {
+  chip = a64_chip;
+  abi = abi;
+  follows = a64_follows;
+  setting = setting;
+  has_code = has;
+}
+
+-- the registers that a command's code keeps, as the core shows them
+pub saved_same : (before after : Model.Registers)
+    → ((k : ℕ) → 17 < k → (k ≡ 27 → ⊥) → after.regs k ≡ before.regs k)
+    → after.sp ≡ before.sp
+    → (r : Register) → is_saved r ≡ true
+    → view after r ≡ view before r
+unfolding view role
+saved_same before after regs sp Rsp e = regs 25 omega λ q. absurd (omega q)
+saved_same before after regs sp Rbp e = regs 29 omega λ q. absurd (omega q)
+saved_same before after regs sp Rbx e = regs 19 omega λ q. absurd (omega q)
+saved_same before after regs sp R12 e = regs 20 omega λ q. absurd (omega q)
+saved_same before after regs sp R13 e = regs 21 omega λ q. absurd (omega q)
+saved_same before after regs sp R14 e = regs 28 omega λ q. absurd (omega q)
+saved_same before after regs sp R15 e = regs 26 omega λ q. absurd (omega q)
+saved_same before after regs sp Rax e = absurd (grind e)
+saved_same before after regs sp Rsi e = absurd (grind e)
+saved_same before after regs sp Rdx e = absurd (grind e)
+saved_same before after regs sp Rcx e = absurd (grind e)
+saved_same before after regs sp Rdi e = absurd (grind e)
+saved_same before after regs sp R8 e = absurd (grind e)
+saved_same before after regs sp R9 e = absurd (grind e)
+saved_same before after regs sp R10 e = absurd (grind e)
+saved_same before after regs sp R11 e = absurd (grind e)
+
+mod _ {linked : Linked} (abi : Running.Abi a64_chip) (setting : Setting)
+    (has : HasCode setting.image linked) where
+  abbrev runner : Runner linked
+  runner = a64_runner abi setting has
+
+  -- What the A64 backend asks beyond upstream's `Station`: the rights of a plain instruction in this world
+  -- reach no address from 2^64 - 1 on.
+  abbrev pub Asks : (w : World runner) → Station runner w → Type 0
+  Asks w station =
+      Low (record { may_read = may_read w; may_write = is_writable setting w.memory w.touched })
+
+  -- THEOREM. The framed A64 backend has what `Joins` asks.
+  unfoldable pub a64_joins : Joins runner (framed_backend (abi_of abi))
+  unfolding view role
+  a64_joins = record {
+    Covers = Compiles;
+    Asks = Asks;
+    performs = λ w station command covers.
+        performs_framed (abi_of abi) setting station.frame station.rights command covers;
+    suits = λ w station registers bytes steps count valid asks. record {
+      fits = station.fits;
+      within = record {
+        reads = λ a may. (station.reads a may).0;
+        writes = λ a may. (station.writes a may).0;
+      };
+      low = asks;
+      room = omega station.has_room;
+      reads_image = station.reads_image;
+      keeps_image = λ a lo hi.
+          by_test (station.rights.may_write a)
+            (λ yes. absurd (omega ((station.writes a yes).2, lo, hi))) λ no. no;
+    };
+    is_at = λ w station registers pc s shows valid asks at.
+        let shown : (r : Register) → view registers r ≡ s.register r =
+          λ r. ap (λ f. f r) shows.register in
+        record {
+          pointer = shown Rbp ∙ at.pointer;
+          thread = shown R14 ∙ at.thread;
+          image = at.image;
+          mem = refl;
+          are_bytes = valid.well_formed.has_bytes;
+        };
+    is_after = λ w station registers pc s bytes cpu shows asks at at' keeps.
+        let shown : (r : Register) → view registers r ≡ s.register r =
+          λ r. ap (λ f. f r) shows.register in
+        (record {
+          pointer = at'.pointer;
+          thread = at'.thread;
+          stack_pointer = keeps.0 25 omega (λ q. absurd (omega q)) ∙ shown Rsp ∙ at.stack_pointer;
+          image = at'.image;
+          has_bytes = λ a aside. ap (λ m. m a) at'.mem;
+        },
+          λ r saved. saved_same registers cpu.registers keeps.0 keeps.1 r saved ∙ shown r);
+  }
+
+  -- THEOREM. On the A64 chip, in a world where upstream's `Station` holds, let the core be at the start of the
+  -- framed code of a covered command that the image's code holds, with upstream's `IsAt` for the station's
+  -- frame over the core's own bytes, and let the command be able to run; and let `Asks` hold.
+  -- Then the goal is reached from here if it is reached from every core at the end of the code whose bytes
+  -- are what the command means and which keeps the saved registers.
+  pub command_runs_a64 :
+      (goal : Goal runner) (w : World runner) (station : Station runner w) (command : Command)
+      (from : ℕ) (s : Core)
+      → Compiles command
+      → CanRun station.frame station.rights s.bytes command
+      → IsPlaced setting.image (framed_code station.frame.places command) from
+      → IsAt station.frame station.stack s.bytes s
+      → Asks w station
+      → ((t : Core)
+          → IsAt station.frame station.stack (after station.frame command s.bytes) t
+            × KeepsSaved s t
+          → From goal w (from + 4 * len (framed_code station.frame.places command)) t)
+      → From goal w from s
+  unfolding a64_joins
+  command_runs_a64 goal w station command from s covers can placed at asks rest =
+      command_runs runner (framed_backend (abi_of abi)) a64_joins goal w station command from s
+        covers asks can placed at rest

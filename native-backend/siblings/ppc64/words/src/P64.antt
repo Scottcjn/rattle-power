@@ -1,0 +1,78 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The compiler from words and commands to instructions of 64-bit POWER.
+--
+-- Register 31 holds the frame pointer and register 13 the thread pointer; neither is
+-- written. `word_code w r` leaves the value of w in register r and uses the registers from
+-- r to r + height w - 1. A command computes its words in registers 3 and up. CR field 0 is
+-- used for tests.
+
+from PPC64.Insn use
+    Add, Arith, Bits16, Bits32, Bits64, Bits8, Branch, BranchCond, Cmpli, Insn, Load, Store, Subf,
+    Width
+from PPC64Compiler.Compile use load_constant, move, operate
+from PPC64Compiler.Encode use encode
+from PPC64Compiler.Expr use BinOp, BitAnd, BitOr, BitXor, Minus, Plus, Times
+from PPC64Proof.Runs use len
+from PPC64Words.Words use
+    Binary, Command, Word, above, add, and, below, binary, branch, choose, load, multiply, number,
+    or, skip, store, subtract, then, thread_pointer, xor
+from Prim.Native.Nat use max, suc, ℕ, ◌+◌
+from std.Bool use false, true
+from std.List use List, [], map, ◌++◌, ◌∷◌
+
+unfoldable pub operation : Binary → BinOp
+operation add = Plus
+operation subtract = Minus
+operation multiply = Times
+operation and = BitAnd
+operation or = BitOr
+operation xor = BitXor
+
+-- how many registers the word needs
+unfoldable pub height : Word → ℕ
+height (number n) = 1
+height (below offset) = 1
+height (above offset) = 1
+height thread_pointer = 1
+height (load w address) = height address
+height (binary op a b) = max (height a) (height b + 1)
+height (choose test a b) = max (height test) (max (height a) (height b))
+
+-- Register r against zero, and then two instructions: the first jumps over the second if r
+-- is not zero, and the second jumps `far` instructions on.
+unfoldable pub if_zero_jump : (r far : ℕ) → List Insn
+if_zero_jump r far = Cmpli 0 true r 0 ∷ BranchCond 4 2 2 false false ∷ Branch far false false ∷ []
+
+-- test; if zero jump to (b); (a); jump over (b); (b)
+unfoldable pub either : (r : ℕ) (test a b : List Insn) → List Insn
+either r test a b =
+    test ++ (if_zero_jump r (len a + 2) ++ (a ++ (Branch (len b + 1) false false ∷ b)))
+
+unfoldable pub word_code : Word → ℕ → List Insn
+word_code (number n) r = load_constant r n
+word_code (below offset) r = load_constant r offset ++ (Arith Subf r r 31 false false ∷ [])
+word_code (above offset) r = load_constant r offset ++ (Arith Add r r 31 false false ∷ [])
+word_code thread_pointer r = move r 13 ∷ []
+word_code (load w address) r = word_code address r ++ (Load w r r 0 ∷ [])
+word_code (binary op a b) r =
+    word_code a r ++ (word_code b (suc r) ++ (operate (operation op) r (suc r) ∷ []))
+word_code (choose test a b) r = either r (word_code test r) (word_code a r) (word_code b r)
+
+unfoldable pub command_code : Command → List Insn
+command_code skip = []
+command_code (then first rest) = command_code first ++ command_code rest
+command_code (branch test a b) = either 3 (word_code test 3) (command_code a) (command_code b)
+command_code (store w to a) = word_code to 3 ++ (word_code a 4 ++ (Store w 4 3 0 ∷ []))
+
+-- how many registers from 3 on the command needs
+unfoldable pub registers : Command → ℕ
+registers skip = 0
+registers (then first rest) = max (registers first) (registers rest)
+registers (branch test a b) = max (height test) (max (registers a) (registers b))
+registers (store w to a) = max (height to) (height a + 1)
+
+-- the words of the code, in the order in which they lie in memory
+unfoldable pub compile : Command → List ℕ
+compile c = map encode (command_code c)

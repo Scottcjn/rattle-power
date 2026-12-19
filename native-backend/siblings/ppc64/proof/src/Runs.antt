@@ -1,0 +1,172 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Runs of instructions that each write one general register and nothing else.
+
+from PPC64.Core use Core, Profile, Rights, advance, set_gpr
+from PPC64.Insn use Insn
+from PPC64.Machine use Outcome, and_then, done, fault, run, step, step_insn, step_word, steps, stuck, system_call
+from PPC64Compiler.Encode use encode
+from PPC64Compiler.Valid use valid
+from PPC64Proof.Decoding use encode_decodes
+from PPC64Proof.Follows use fetches
+from PPC64Proof.Loaded use HasCode, Is, Lies, Text, none_left, one_more
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The instructions, done one after the other from s, end in t without a stop. Each leaves
+-- memory as it was and goes on to the next address: straight-line code that does not store.
+pub data Straight (p : Profile) (rights : Rights) : List Insn → Core → Core → Type 0 where
+  stop : (s : Core) → Straight p rights [] s s
+  go : (i : Insn) (is : List Insn) (s m t : Core)
+      → step_insn p rights i s ≡ done m
+      → m.bytes ≡ s.bytes
+      → m.cia ≡ (s.cia + 4) % 2 ^ 64
+      → Straight p rights is m t
+      → Straight p rights (i ∷ is) s t
+
+pub straight_append : (p : Profile) (rights : Rights) (xs ys : List Insn) (s m t : Core)
+    → Straight p rights xs s m → Straight p rights ys m t → Straight p rights (xs ++ ys) s t
+straight_append p rights [] ys s m t (stop _) b = b
+straight_append p rights (x ∷ xs) ys s m t (go _ _ _ n _ step bytes cia rest) b =
+    go x (xs ++ ys) s n t step bytes cia (straight_append p rights xs ys n m t rest b)
+
+abbrev pub all_valid : List Insn → Bool
+all_valid [] = true
+all_valid (i ∷ is) = valid i && all_valid is
+
+unfoldable pub len : List Insn → ℕ
+len [] = 0
+len (i ∷ is) = suc (len is)
+
+-- the words of the instructions, taken one after the other, do the same
+pub straight_runs : (p : Profile) (rights : Rights) (is : List Insn) (s t : Core)
+    → Straight p rights is s t
+    → all_valid is ≡ true
+    → run p rights (map encode is) s ≡ done t
+unfolding run step_word and_then
+straight_runs p rights [] s t (stop _) h = refl
+straight_runs p rights (i ∷ is) s t (go _ _ _ m _ step bytes cia rest) h =
+    rw (encode_decodes i grind, step) (straight_runs p rights is m t rest grind)
+
+-- and so does the processor, when the instructions lie in the text at `cia`
+pub straight_steps :
+    (p : Profile) (rights : Rights) (text : Text) (is : List Insn) (s t : Core) (from : ℕ)
+    → Straight p rights is s t
+    → Lies text from is
+    → s.cia ≡ from
+    → HasCode text rights s.bytes
+    → steps p rights (len is) s ≡ done t
+unfolding steps and_then len
+straight_steps p rights text [] s t from (stop _) lies at has = refl
+straight_steps p rights text (i ∷ is) s t from (go _ _ _ m _ step bytes cia rest) (one_more _ _ _ is_at more) at has =
+    rw (fetches p rights text i from (from + 4) s has is_at at, step)
+      (straight_steps p rights text is m t (from + 4) rest more (omega (cia, at, is_at.is_low))
+        (rw bytes has))
+
+-- The instructions `is`, run from s, end without a stop in a state `last` in which register
+-- r holds v. Of the other registers, those below r and those from r + h on are as in s, and
+-- so is all else but `cia`, which has moved over n instructions.
+pub record Ran (p : Profile) (rights : Rights) (is : List Insn) (r h v n : ℕ) (s : Core) : Type 0 where
+  pub last : Core
+  pub straight : Straight p rights is s last
+  pub value : last.gpr r ≡ v
+  pub below : (i : ℕ) → i < r → last.gpr i ≡ s.gpr i
+  pub above : (i : ℕ) → r + h ≤ i → last.gpr i ≡ s.gpr i
+  pub cr : last.cr ≡ s.cr
+  pub xer : last.xer ≡ s.xer
+  pub lr : last.lr ≡ s.lr
+  pub ctr : last.ctr ≡ s.ctr
+  pub bytes : last.bytes ≡ s.bytes
+  pub cia : last.cia ≡ (s.cia + 4 * n) % 2 ^ 64
+
+-- one instruction that writes register r
+pub ran_one : (p : Profile) (rights : Rights) (i : Insn) (r v : ℕ) (s : Core)
+    → step_insn p rights i s ≡ done (advance (set_gpr r v s))
+    → Ran p rights (i ∷ []) r 1 v 1 s
+unfolding set_gpr advance
+ran_one p rights i r v s step = record {
+  last = advance (set_gpr r v s);
+  straight = go i [] s (advance (set_gpr r v s)) (advance (set_gpr r v s)) step refl refl (stop (advance (set_gpr r v s)));
+  value = grind;
+  below = λ j h. grind;
+  above = λ j h. grind;
+  cr = refl;
+  xer = refl;
+  lr = refl;
+  ctr = refl;
+  bytes = refl;
+  cia = refl;
+}
+
+-- one more instruction that writes register r, from what r held
+pub ran_write : (p : Profile) (rights : Rights) (xs : List Insn) (i : Insn) (r h v n : ℕ) (s : Core) (f : ℕ → ℕ)
+    → (ran : Ran p rights xs r h v n s)
+    → 0 < h
+    → step_insn p rights i ran.last ≡ done (advance (set_gpr r (f (ran.last.gpr r)) ran.last))
+    → Ran p rights (xs ++ (i ∷ [])) r h (f v) (suc n) s
+unfolding set_gpr advance
+ran_write p rights xs i r h v n s f ran pos step = record {
+  last = advance (set_gpr r (f (ran.last.gpr r)) ran.last);
+  straight =
+    let t = advance (set_gpr r (f (ran.last.gpr r)) ran.last) in
+    straight_append p rights xs (i ∷ []) s ran.last t ran.straight
+      (go i [] ran.last t t step refl refl (stop t));
+  value = grind ran.value;
+  below = λ j h. grind (ran.below j h);
+  above = λ j h. grind (ran.above j h);
+  cr = ran.cr;
+  xer = ran.xer;
+  lr = ran.lr;
+  ctr = ran.ctr;
+  bytes = ran.bytes;
+  cia = omega ran.cia;
+}
+
+-- two runs, the second one register up, and an instruction that writes register r from
+-- what r and the register above it held
+pub ran_join :
+    (p : Profile) (rights : Rights) (xs ys : List Insn) (i : Insn) (r ha hb va vb na nb : ℕ) (s : Core)
+    (f : ℕ → ℕ → ℕ)
+    → (a : Ran p rights xs r ha va na s)
+    → (b : Ran p rights ys (suc r) hb vb nb a.last)
+    → step_insn p rights i b.last
+      ≡ done (advance (set_gpr r (f (b.last.gpr r) (b.last.gpr (suc r))) b.last))
+    → Ran p rights (xs ++ (ys ++ (i ∷ []))) r (max ha (hb + 1)) (f va vb) (na + nb + 1) s
+unfolding set_gpr advance
+ran_join p rights xs ys i r ha hb va vb na nb s f a b step = record {
+  last = advance (set_gpr r (f (b.last.gpr r) (b.last.gpr (suc r))) b.last);
+  straight =
+    let t = advance (set_gpr r (f (b.last.gpr r) (b.last.gpr (suc r))) b.last) in
+    straight_append p rights xs (ys ++ (i ∷ [])) s a.last t a.straight
+      (straight_append p rights ys (i ∷ []) a.last b.last t b.straight
+        (go i [] b.last t t step refl refl (stop t)));
+  value = grind (b.value, b.below r omega, a.value);
+  below = λ j h. grind (b.below j omega, a.below j h);
+  above = λ j h. grind (b.above j omega, a.above j omega);
+  cr = b.cr ∙ a.cr;
+  xer = b.xer ∙ a.xer;
+  lr = b.lr ∙ a.lr;
+  ctr = b.ctr ∙ a.ctr;
+  bytes = b.bytes ∙ a.bytes;
+  cia = omega (a.cia, b.cia);
+}
+
+-- the same run, with the value written another way
+pub ran_value : (p : Profile) (rights : Rights) (is : List Insn) (r h v w n : ℕ) (s : Core)
+    → Ran p rights is r h v n s → v ≡ w → Ran p rights is r h w n s
+ran_value p rights is r h v w n s ran e = record {
+  last = ran.last;
+  straight = ran.straight;
+  value = ran.value ∙ e;
+  below = ran.below;
+  above = ran.above;
+  cr = ran.cr;
+  xer = ran.xer;
+  lr = ran.lr;
+  ctr = ran.ctr;
+  bytes = ran.bytes;
+  cia = ran.cia;
+}

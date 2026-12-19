@@ -1,0 +1,1 @@
+expressions: 1000  instruction words emitted by AnTT: 73179  max height: 15  max size: 874  AnTT eval == script eval on 4000 (expr, input) pairs

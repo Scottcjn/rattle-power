@@ -1,0 +1,409 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- The rest of a function's frame under the slice's convention (X25 upstream's stack pointer, X29 its frame
+-- pointer; see A64.Frame.Open): the spills of the six argument registers, the code that leaves the
+-- function, and the code of a call. Upstream (Statements/Calls.antt) against here:
+--
+--      spill_registers n              SUB  X17, X29, #64 ; STR X6, [X17] ; STR X5, [X17, #8] ;
+--        mov [rbp - (24 + 8i)], reg_i   STR X3, [X17, #16] ; STR X2, [X17, #24] ; STR X1, [X17, #32] ;
+--        for i < min n 6                STR X4, [X17, #40]         (ALL SIX, whatever n is: see `spills`)
+--
+--      leave: lea rsp, [rbp + 8]      ADD  X25, X29, #8
+--             mov rbp, [rbp]          LDR  X29, [X29]
+--             ret                     LDR  X16, [X25] ; ADD X25, X25, #8 ; BR X16
+--
+--      lea r11, [rbp - depth]         SUB  X8, X29, #depth
+--      call rax                       SUB  X25, X25, #8 ; ADR X16, after ; STR X16, [X25] ; BR X0
+--
+-- The return is BR X16 and not RET: a RET that no BL went before is mispredicted every time on the M2
+-- (results/r9-callcost-m2.txt: 4.0 ns a call against 0.9 with BR X16 or with BL/RET). X30 is not used.
+--
+-- The argument registers are upstream's `word_register` 0..5 = Rdi, Rsi, Rdx, Rcx, R8, R9, which the slice
+-- shows as X4, X1, X2, X3, X5, X6 (slice/src/Chip.antt, `role`).
+from A64.Decode use dec_adr, dec_branch_register, decode
+from A64.Exec use exec, exec_word, next, step
+from A64.Insn use Adr, BranchRegister
+from A64.State use
+    State, allowed, bump, load, read_zr, set_mem, set_pc, set_reg, stored, word_at, write_zr
+from A64.Theorem use Loaded
+from A64.Up.Arith use allowed_of
+from A64.Up.Code use enc_addi, enc_load, enc_store, enc_subi
+from A64.Up.Insns use decoders, step_addi, step_load, step_store, step_subi
+from A64.Up.Run use Reaches, plain_step, reach_step, reach_trans
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Instructions use Bits64
+from RattleMiniProof.Machine.Meaning use AllIn
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- ADR Xrd, the address `quads` instructions after this one (quads < 2^18)
+unfoldable pub enc_adr : ℕ → ℕ → ℕ
+enc_adr rd quads = 0x10000000 + quads * 32 + rd
+
+-- BR Xrn
+unfoldable pub enc_br : ℕ → ℕ
+enc_br rn = 0xd61f0000 + rn * 32
+
+dec_adr_on : (rd quads : ℕ)
+    → rd ≤ 30
+    → quads < 2 ^ 18
+    → decode (enc_adr rd quads) ≡ some (Adr (4 * quads) rd)
+unfolding decoders enc_adr dec_adr
+dec_adr_on rd quads h1 h2 = grind
+
+dec_br : (rn : ℕ) → rn ≤ 30 → decode (enc_br rn) ≡ some (BranchRegister false rn)
+unfolding decoders enc_br dec_branch_register
+dec_br rn h = grind
+
+-- ADR forward: Xrd takes the address `quads` instructions after this one
+pub step_adr : (rd quads : ℕ) (s : State)
+    → rd ≤ 30
+    → quads < 2 ^ 18
+    → word_at s.code s.pc ≡ enc_adr rd quads
+    → s.pc + 4 * quads < 2 ^ 64
+    → step s ≡ next (bump (set_reg rd (s.pc + 4 * quads) s))
+unfolding step exec_word exec write_zr
+step_adr rd quads s h1 h2 l p = grind (dec_adr_on rd quads h1 h2)
+
+-- BR: to the address in Xrn
+pub step_br : (rn : ℕ) (s : State)
+    → rn ≤ 30
+    → word_at s.code s.pc ≡ enc_br rn
+    → step s ≡ next (set_pc (s.regs rn) s)
+unfolding step exec_word exec read_zr
+step_br rn s h l = grind (dec_br rn h)
+
+-- ---- The spills
+
+-- Upstream spills the first `min n 6` argument registers, n the function's number of parameters. Here all
+-- six are spilled always: the 48 bytes are the frame's own spare words (upstream's `KeepsRest` lets the 64
+-- bytes below the frame pointer change), and what upstream's `IsOpen.spilled` asks for index < n holds for
+-- every n. It costs up to six stores more than upstream's code.
+unfoldable pub spills : List ℕ
+spills = [ enc_subi 17 29 64, enc_store Bits64 6 17 0, enc_store Bits64 5 17 1,
+    enc_store Bits64 3 17 2, enc_store Bits64 2 17 3, enc_store Bits64 1 17 4,
+    enc_store Bits64 4 17 5 ]
+
+-- memory once the six argument registers are stored below the frame pointer fp: the one of index i at
+-- fp - (24 + 8 * i)
+unfoldable pub spilled : (fp a0 a1 a2 a3 a4 a5 : ℕ) (m : ℕ → ℕ) → ℕ → ℕ
+spilled fp a0 a1 a2 a3 a4 a5 m = stored 8 (fp - 24) a0 (
+    stored 8 (fp - 32) a1 (
+      stored 8 (fp - 40) a2
+        (stored 8 (fp - 48) a3 (stored 8 (fp - 56) a4 (stored 8 (fp - 64) a5 m)))))
+
+-- THEOREM (spills). Let the code table hold `spills` at the program counter, X29 be at least 64 and below
+-- 2^64, and the 48 bytes from X29 - 64 be writable. Then the model runs the seven instructions, staying
+-- inside them, to a state whose memory is `spilled` (X4, X1, X2, X3, X5, X6 at X29 - 24, - 32, .. - 64) and
+-- whose registers are as they were but X17.
+pub spills_runs : (s : State)
+    → Loaded s.code s.pc spills
+    → AllIn s.may_write (s.regs 29 - 64) 48
+    → 64 ≤ s.regs 29
+    → s.regs 29 < 2 ^ 64
+    → s.pc + 28 < 2 ^ 64
+    → (t : State) × Reaches s.pc (s.pc + 28) s t
+      × (t.pc ≡ s.pc + 28)
+      × (t.mem ≡ spilled
+            (s.regs 29)
+            (s.regs 4)
+            (s.regs 1)
+            (s.regs 2)
+            (s.regs 3)
+            (s.regs 5)
+            (s.regs 6)
+            s.mem)
+      × ((k : ℕ) → (k ≡ 17 → ⊥) → t.regs k ≡ s.regs k)
+      × (t.sp ≡ s.sp)
+      × (t.may_read ≡ s.may_read)
+      × (t.may_write ≡ s.may_write)
+unfolding spills bump set_reg set_mem spilled
+spills_runs s l writable h1 h2 h3 =
+    let lo : ℕ = s.pc in
+    let hi : ℕ = s.pc + 28 in
+    let fp : ℕ = s.regs 29 in
+    let s1 : State = bump (set_reg 17 (fp - 64) s) in
+    let m2 : ℕ → ℕ = stored 8 (fp - 64) (s.regs 6) s.mem in
+    let s2 : State = bump (set_mem m2 s1) in
+    let m3 : ℕ → ℕ = stored 8 (fp - 56) (s.regs 5) m2 in
+    let s3 : State = bump (set_mem m3 s2) in
+    let m4 : ℕ → ℕ = stored 8 (fp - 48) (s.regs 3) m3 in
+    let s4 : State = bump (set_mem m4 s3) in
+    let m5 : ℕ → ℕ = stored 8 (fp - 40) (s.regs 2) m4 in
+    let s5 : State = bump (set_mem m5 s4) in
+    let m6 : ℕ → ℕ = stored 8 (fp - 32) (s.regs 1) m5 in
+    let s6 : State = bump (set_mem m6 s5) in
+    let m7 : ℕ → ℕ = stored 8 (fp - 24) (s.regs 4) m6 in
+    let t : State = bump (set_mem m7 s6) in
+    let ok : (i : ℕ) → i < 6 → allowed s.may_write (fp - 64 + i * 8) 8 ≡ true =
+      λ i less. allowed_of s.may_write (fp - 64 + i * 8) 8 λ x c1 c2. writable x omega omega in
+    let r1 : Reaches lo hi s s1 =
+      reach_step lo hi s s1
+        (plain_step (enc_subi 17 29 64) s s1 l.0 (
+          step_subi 17 29 64 s omega omega omega h2
+          ∙ ap (λ x. next (bump (set_reg 17 x s))) (omega (h1, h2))))
+        omega omega λ al. omega al in
+    let r2 : Reaches lo hi s1 s2 =
+      reach_step lo hi s1 s2
+        (step_store Bits64 6 17 0 s1 omega omega omega l.1.0 omega (ok 0 omega)
+          ∙ ap (λ x. next (bump (set_mem (stored 8 x (s.regs 6) s.mem) s1))) omega)
+        omega omega λ al. omega al in
+    let r3 : Reaches lo hi s2 s3 =
+      reach_step lo hi s2 s3
+        (step_store Bits64 5 17 1 s2 omega omega omega l.1.1.0 omega (ok 1 omega)
+          ∙ ap (λ x. next (bump (set_mem (stored 8 x (s.regs 5) m2) s2))) (omega h1))
+        omega omega λ al. omega al in
+    let r4 : Reaches lo hi s3 s4 =
+      reach_step lo hi s3 s4
+        (step_store Bits64 3 17 2 s3 omega omega omega l.1.1.1.0 omega (ok 2 omega)
+          ∙ ap (λ x. next (bump (set_mem (stored 8 x (s.regs 3) m3) s3))) (omega h1))
+        omega omega λ al. omega al in
+    let r5 : Reaches lo hi s4 s5 =
+      reach_step lo hi s4 s5
+        (step_store Bits64 2 17 3 s4 omega omega omega l.1.1.1.1.0 omega (ok 3 omega)
+          ∙ ap (λ x. next (bump (set_mem (stored 8 x (s.regs 2) m4) s4))) (omega h1))
+        omega omega λ al. omega al in
+    let r6 : Reaches lo hi s5 s6 =
+      reach_step lo hi s5 s6
+        (step_store Bits64 1 17 4 s5 omega omega omega l.1.1.1.1.1.0 omega (ok 4 omega)
+          ∙ ap (λ x. next (bump (set_mem (stored 8 x (s.regs 1) m5) s5))) (omega h1))
+        omega omega λ al. omega al in
+    let r7 : Reaches lo hi s6 t =
+      reach_step lo hi s6 t
+        (step_store Bits64 4 17 5 s6 omega omega omega l.1.1.1.1.1.1.0 omega (ok 5 omega)
+          ∙ ap (λ x. next (bump (set_mem (stored 8 x (s.regs 4) m6) s6))) (omega h1))
+        omega omega λ al. omega al in
+    (t,
+      reach_trans lo hi s s1 t r1 (
+        reach_trans lo hi s1 s2 t r2 (
+          reach_trans lo hi s2 s3 t r3 (
+            reach_trans lo hi s3 s4 t r4
+              (reach_trans lo hi s4 s5 t r5 (reach_trans lo hi s5 s6 t r6 r7))))),
+      omega, refl, λ k n17. grind n17, refl, refl, refl)
+
+-- ---- Leaving
+
+unfoldable pub leaving : List ℕ
+leaving =
+    [ enc_addi 25 29 8, enc_load Bits64 29 29, enc_load Bits64 16 25, enc_addi 25 25 8, enc_br 16 ]
+
+-- The state t after `leaving`, started in s.
+pub record Left (s t : State) : Type 0 where
+  pub pc : t.pc ≡ load 8 (s.regs 29 + 8) s.mem
+  pub stack : t.regs 25 ≡ s.regs 29 + 16
+  pub frame : t.regs 29 ≡ load 8 (s.regs 29) s.mem
+  pub others : (k : ℕ) → (k ≡ 16 → ⊥) → (k ≡ 25 → ⊥) → (k ≡ 29 → ⊥) → t.regs k ≡ s.regs k
+  pub mem : t.mem ≡ s.mem
+  pub sp : t.sp ≡ s.sp
+
+-- THEOREM (leaving). Let the code table hold `leaving` at the program counter, the 16 bytes from X29 be
+-- readable, and the word at X29 + 8 (the return address) be a multiple of 4. Then the model runs the five
+-- instructions, staying inside them until the BR, to a state as `Left` says: the program counter is the
+-- return address, X29 is the word that was saved at X29, and X25 is 16 above the old X29 (upstream's
+-- `HasReturned`: the stack pointer is 8 above where it was at the function's first instruction).
+pub leaving_runs : (s : State)
+    → Loaded s.code s.pc leaving
+    → AllIn s.may_read (s.regs 29) 16
+    → s.regs 29 + 16 < 2 ^ 64
+    → load 8 (s.regs 29 + 8) s.mem % 4 ≡ 0
+    → s.pc + 20 < 2 ^ 64
+    → (t : State) × Reaches s.pc (s.pc + 20) s t × Left s t
+unfolding leaving bump set_reg set_pc
+leaving_runs s l readable h1 aligned h2 =
+    let lo : ℕ = s.pc in
+    let hi : ℕ = s.pc + 20 in
+    let fp : ℕ = s.regs 29 in
+    let s1 : State = bump (set_reg 25 (fp + 8) s) in
+    let s2 : State = bump (set_reg 29 (load 8 fp s.mem) s1) in
+    let s3 : State = bump (set_reg 16 (load 8 (fp + 8) s.mem) s2) in
+    let s4 : State = bump (set_reg 25 (fp + 16) s3) in
+    let t : State = set_pc (load 8 (fp + 8) s.mem) s4 in
+    let r1 : Reaches lo hi s s1 =
+      reach_step lo hi s s1
+        (plain_step (enc_addi 25 29 8) s s1 l.0 (
+          step_addi 25 29 8 s omega omega omega omega
+          ∙ ap (λ x. next (bump (set_reg 25 x s))) (omega h1)))
+        omega omega λ al. omega al in
+    let r2 : Reaches lo hi s1 s2 =
+      reach_step lo hi s1 s2
+        (plain_step (enc_load Bits64 29 29) s1 s2 l.1.0 (
+          step_load Bits64 29 29 s1 omega omega omega
+            (allowed_of s.may_read fp 8 λ x c1 c2. readable x omega omega)))
+        omega omega λ al. omega al in
+    let r3 : Reaches lo hi s2 s3 =
+      reach_step lo hi s2 s3
+        (plain_step (enc_load Bits64 16 25) s2 s3 l.1.1.0 (
+          step_load Bits64 16 25 s2 omega omega omega
+            (allowed_of s.may_read (fp + 8) 8 λ x c1 c2. readable x omega omega)))
+        omega omega λ al. omega al in
+    let r4 : Reaches lo hi s3 s4 =
+      reach_step lo hi s3 s4
+        (plain_step (enc_addi 25 25 8) s3 s4 l.1.1.1.0 (
+          step_addi 25 25 8 s3 omega omega omega omega
+          ∙ ap (λ x. next (bump (set_reg 25 x s3))) (omega h1)))
+        omega omega λ al. omega al in
+    let r5 : Reaches lo hi s4 t =
+      reach_step lo hi s4 t (step_br 16 s4 omega l.1.1.1.1.0) omega omega λ al. aligned in
+    (t,
+      reach_trans lo hi s s1 t r1 (
+        reach_trans lo hi s1 s2 t r2
+          (reach_trans lo hi s2 s3 t r3 (reach_trans lo hi s3 s4 t r4 r5))),
+      record {
+        pc = refl;
+        stack = refl;
+        frame = refl;
+        others = λ k n16 n25 n29. grind (n16, n25, n29);
+        mem = refl;
+        sp = refl;
+      })
+
+-- ---- A call
+
+-- `depth`: how far below the frame pointer the result's home is (upstream: lea r11, [rbp - depth]).
+unfoldable pub calling : (depth : ℕ) → List ℕ
+calling depth =
+    [ enc_subi 8 29 depth, enc_subi 25 25 8, enc_adr 16 3, enc_store Bits64 16 25 0, enc_br 0 ]
+
+-- The state t at the callee's first instruction, the call started in s.
+pub record Called (depth : ℕ) (s t : State) : Type 0 where
+  pub pc : t.pc ≡ s.regs 0
+  pub stack : t.regs 25 ≡ s.regs 25 - 8
+  pub result : t.regs 8 ≡ s.regs 29 - depth
+  pub others : (k : ℕ) → (k ≡ 8 → ⊥) → (k ≡ 16 → ⊥) → (k ≡ 25 → ⊥) → t.regs k ≡ s.regs k
+  pub mem : t.mem ≡ stored 8 (s.regs 25 - 8) (s.pc + 20) s.mem
+  pub sp : t.sp ≡ s.sp
+
+-- THEOREM (a call). Let the code table hold `calling depth` at the program counter, X0 hold the callee's
+-- address (a multiple of 4), and the 8 bytes below X25 be writable. Then the model runs the five
+-- instructions, staying inside them until the BR, to a state as `Called` says: at the callee, X25 lowered
+-- by 8 with the address after the BR stored there (what x86's `call` leaves, and what upstream's entry
+-- state asks: the return address in memory at the stack pointer), and X8 the address of the result's home.
+pub calling_runs : (depth : ℕ) (s : State)
+    → Loaded s.code s.pc (calling depth)
+    → AllIn s.may_write (s.regs 25 - 8) 8
+    → depth < 4096
+    → depth ≤ s.regs 29
+    → s.regs 29 < 2 ^ 64
+    → 8 ≤ s.regs 25
+    → s.regs 25 < 2 ^ 64
+    → s.regs 0 % 4 ≡ 0
+    → s.pc + 20 < 2 ^ 64
+    → (t : State) × Reaches s.pc (s.pc + 20) s t × Called depth s t
+unfolding calling bump set_reg set_mem set_pc
+calling_runs depth s l writable h1 h2 h3 h4 h5 aligned h6 =
+    let lo : ℕ = s.pc in
+    let hi : ℕ = s.pc + 20 in
+    let top : ℕ = s.regs 25 in
+    let s1 : State = bump (set_reg 8 (s.regs 29 - depth) s) in
+    let s2 : State = bump (set_reg 25 (top - 8) s1) in
+    let s3 : State = bump (set_reg 16 (s.pc + 20) s2) in
+    let s4 : State = bump (set_mem (stored 8 (top - 8) (s.pc + 20) s.mem) s3) in
+    let t : State = set_pc (s.regs 0) s4 in
+    let r1 : Reaches lo hi s s1 =
+      reach_step lo hi s s1
+        (plain_step (enc_subi 8 29 depth) s s1 l.0 (
+          step_subi 8 29 depth s omega omega h1 h3
+          ∙ ap (λ x. next (bump (set_reg 8 x s))) (omega (h2, h3))))
+        omega omega λ al. omega al in
+    let r2 : Reaches lo hi s1 s2 =
+      reach_step lo hi s1 s2
+        (plain_step (enc_subi 25 25 8) s1 s2 l.1.0 (
+          step_subi 25 25 8 s1 omega omega omega h5
+          ∙ ap (λ x. next (bump (set_reg 25 x s1))) (omega (h4, h5))))
+        omega omega λ al. omega al in
+    let r3 : Reaches lo hi s2 s3 =
+      reach_step lo hi s2 s3
+        (step_adr 16 3 s2 omega omega l.1.1.0 omega ∙ ap (λ x. next (bump (set_reg 16 x s2))) omega)
+        omega omega λ al. omega al in
+    let r4 : Reaches lo hi s3 s4 =
+      reach_step lo hi s3 s4
+        (step_store Bits64 16 25 0 s3 omega omega omega l.1.1.1.0 omega
+            (allowed_of s.may_write (top - 8 + 0 * 8) 8 λ x c1 c2. writable x omega omega)
+          ∙ ap (λ x. next (bump (set_mem (stored 8 x (s.pc + 20) s.mem) s3))) omega)
+        omega omega λ al. omega al in
+    let r5 : Reaches lo hi s4 t =
+      reach_step lo hi s4 t (step_br 0 s4 omega l.1.1.1.1.0) omega omega λ al. aligned in
+    (t,
+      reach_trans lo hi s s1 t r1 (
+        reach_trans lo hi s1 s2 t r2
+          (reach_trans lo hi s2 s3 t r3 (reach_trans lo hi s3 s4 t r4 r5))),
+      record {
+        pc = refl;
+        stack = refl;
+        result = refl;
+        others = λ k n8 n16 n25. grind (n8, n16, n25);
+        mem = refl;
+        sp = refl;
+      })
+
+-- ---- Receiving an argument that came in a register
+
+-- Upstream's `receive index home` for a parameter that is a word and came in a register (index < 6): copy
+-- the spare word at fp - (24 + 8 * index) to the parameter's home at fp - depth. Only the whole-word case
+-- (a home of 8 bytes); a parameter passed by address, or on the stack, is not covered.
+unfoldable pub receiving : (index depth : ℕ) → List ℕ
+receiving index depth = [ enc_subi 17 29 (24 + 8 * index), enc_load Bits64 16 17,
+    enc_subi 17 29 depth, enc_store Bits64 16 17 0 ]
+
+-- THEOREM (receiving). Let the code table hold `receiving index depth` at the program counter, index < 6,
+-- the spare word be readable and the home writable. Then the model runs the four instructions, staying
+-- inside them, to a state whose memory is the old one with the spare word stored at X29 - depth, and whose
+-- registers are as they were but X16 and X17.
+pub receiving_runs : (index depth : ℕ) (s : State)
+    → Loaded s.code s.pc (receiving index depth)
+    → AllIn s.may_read (s.regs 29 - (24 + 8 * index)) 8
+    → AllIn s.may_write (s.regs 29 - depth) 8
+    → index < 6
+    → depth < 4096
+    → 24 + 8 * index ≤ s.regs 29
+    → depth ≤ s.regs 29
+    → s.regs 29 < 2 ^ 64
+    → s.pc + 16 < 2 ^ 64
+    → (t : State) × Reaches s.pc (s.pc + 16) s t
+      × (t.pc ≡ s.pc + 16)
+      × (t.mem ≡ stored 8 (s.regs 29 - depth) (load 8 (s.regs 29 - (24 + 8 * index)) s.mem) s.mem)
+      × ((k : ℕ) → (k ≡ 16 → ⊥) → (k ≡ 17 → ⊥) → t.regs k ≡ s.regs k)
+      × (t.sp ≡ s.sp)
+      × (t.may_read ≡ s.may_read)
+      × (t.may_write ≡ s.may_write)
+unfolding receiving bump set_reg set_mem
+receiving_runs index depth s l readable writable h1 h2 h3 h4 h5 h6 =
+    let lo : ℕ = s.pc in
+    let hi : ℕ = s.pc + 16 in
+    let fp : ℕ = s.regs 29 in
+    let from : ℕ = fp - (24 + 8 * index) in
+    let s1 : State = bump (set_reg 17 from s) in
+    let s2 : State = bump (set_reg 16 (load 8 from s.mem) s1) in
+    let s3 : State = bump (set_reg 17 (fp - depth) s2) in
+    let t : State = bump (set_mem (stored 8 (fp - depth) (load 8 from s.mem) s.mem) s3) in
+    let r1 : Reaches lo hi s s1 =
+      reach_step lo hi s s1
+        (plain_step (enc_subi 17 29 (24 + 8 * index)) s s1 l.0 (
+          step_subi 17 29 (24 + 8 * index) s omega omega omega h5
+          ∙ ap (λ x. next (bump (set_reg 17 x s))) (omega (h3, h5))))
+        omega omega λ al. omega al in
+    let r2 : Reaches lo hi s1 s2 =
+      reach_step lo hi s1 s2
+        (plain_step (enc_load Bits64 16 17) s1 s2 l.1.0 (
+          step_load Bits64 16 17 s1 omega omega omega
+            (allowed_of s.may_read from 8 λ x c1 c2. readable x omega omega)))
+        omega omega λ al. omega al in
+    let r3 : Reaches lo hi s2 s3 =
+      reach_step lo hi s2 s3
+        (plain_step (enc_subi 17 29 depth) s2 s3 l.1.1.0 (
+          step_subi 17 29 depth s2 omega omega h2 h5
+          ∙ ap (λ x. next (bump (set_reg 17 x s2))) (omega (h4, h5))))
+        omega omega λ al. omega al in
+    let r4 : Reaches lo hi s3 t =
+      reach_step lo hi s3 t
+        (step_store Bits64 16 17 0 s3 omega omega omega l.1.1.1.0 omega
+            (allowed_of s.may_write (fp - depth + 0 * 8) 8 λ x c1 c2. writable x omega omega)
+          ∙ ap (λ x. next (bump (set_mem (stored 8 x (load 8 from s.mem) s.mem) s3))) omega)
+        omega omega λ al. omega al in
+    (t,
+      reach_trans lo hi s s1 t r1 (reach_trans lo hi s1 s2 t r2 (reach_trans lo hi s2 s3 t r3 r4)),
+      omega, refl, λ k n16 n17. grind (n16, n17), refl, refl, refl)

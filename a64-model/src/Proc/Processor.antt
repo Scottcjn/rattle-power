@@ -1,0 +1,172 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- A64 as a `Processor` of upstream's compiler/backend/refinement/function/src/Processor.antt. The
+-- backend supplies the ABI, as for x86 there. One step is the model's `exec_word` on the word that the
+-- image holds at the program counter. The model's own `step` fetches from its code table, which for a
+-- processor thread is `code_of` the image: the same word (`fetched`).
+--
+-- Limit: under `atomic` rights nothing may run (this model has no atomic instruction), so upstream's
+-- rules `by_cache` and `by_atomic` cannot be used with this instance.
+from A64.Exec use exec_word, next
+use A64.State
+from A64.State use word_at
+from A64.Width use Narrow, word_keeps
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from RattleDenotation.Program use Program
+from RattleFunction.Cache use Cache
+from RattleFunction.Processor use
+    Cpu, Encoding, Image, Processor, Rights, Routine, Setting, atomic, plain
+from RattleLanguage.Bytes use in_range
+from RattleLanguage.Value use Value
+from std.Bool use Bool, cond, false
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- X0 .. X30, the stack pointer, the program counter and the four flags. The registers are 64 bits wide:
+-- X0 .. X30 and the stack pointer are below 2 ^ 64 (`narrow`; A64.Width.Narrow says the same of a state of
+-- the model, whose registers hold any natural number). `may_step` below: the model keeps this, so no step
+-- is lost by asking it of the state after.
+pub record Registers : Type 0 where
+  pub regs : ℕ → ℕ
+  pub sp : ℕ
+  pub pc : ℕ
+  pub flag_n : Bool
+  pub flag_z : Bool
+  pub flag_c : Bool
+  pub flag_v : Bool
+  pub narrow : ((k : ℕ) → k < 31 → regs k < 2 ^ 64) × (sp < 2 ^ 64)
+
+-- the model's state for a processor thread with this code table and these rights
+abbrev pub state_of : (code : ℕ → ℕ) (readable writable : ℕ → Bool) → Cpu Registers → State.State
+state_of code readable writable cpu = record {
+  regs = cpu.registers.regs;
+  sp = cpu.registers.sp;
+  pc = cpu.registers.pc;
+  flag_n = cpu.registers.flag_n;
+  flag_z = cpu.registers.flag_z;
+  flag_c = cpu.registers.flag_c;
+  flag_v = cpu.registers.flag_v;
+  mem = cpu.bytes;
+  code = code;
+  may_read = readable;
+  may_write = writable;
+}
+
+abbrev pub cpu_of : (s : State.State) → Narrow s → Cpu Registers
+cpu_of s fit = record {
+  registers = record {
+    regs = s.regs;
+    sp = s.sp;
+    pc = s.pc;
+    flag_n = s.flag_n;
+    flag_z = s.flag_z;
+    flag_c = s.flag_c;
+    flag_v = s.flag_v;
+    narrow = fit;
+  };
+  bytes = s.mem;
+}
+
+-- a byte of the image's code
+abbrev pub code_byte : Image → ℕ → Option ℕ
+code_byte image address = cond (in_range image.code address) (image.bytes address) none
+
+abbrev pub join : Option ℕ → Option ℕ → Option ℕ → Option ℕ → Option ℕ
+join (some a) (some b) (some c) (some d) =
+    some (a % 256 + b % 256 * 256 + c % 256 * 65536 + d % 256 * 16777216)
+join _ _ _ _ = none
+
+-- the instruction word in the image's code at an address, low byte first
+abbrev pub fetch : Image → ℕ → Option ℕ
+fetch image address =
+    join (code_byte image address) (code_byte image (address + 1)) (code_byte image (address + 2))
+      (code_byte image (address + 3))
+
+-- The model's code table for an image: the bytes of the image's code, and 0 elsewhere. (`fetched` below: where
+-- `fetch` finds a word, the table holds that word.)
+unfoldable pub code_of : Image → ℕ → ℕ
+code_of image address = elim (code_byte image address) [ none ↦ 0 | some b ↦ b % 256 ]
+
+abbrev pub rights_state : Image → Rights → Cpu Registers → State.State
+rights_state image (plain readable writable) cpu = state_of (code_of image) readable writable cpu
+rights_state image (atomic access) cpu = state_of (code_of image) (λ a. false) (λ a. false) cpu
+
+-- The next instruction is in the image's code, and the model completes it: it is no supervisor call, no
+-- undefined word, and it reads and writes only what the rights allow.
+abbrev pub MayRun : Image → Rights → Cpu Registers → Type 0
+MayRun image (plain readable writable) cpu =
+    (word : ℕ) × (fetch image cpu.registers.pc ≡ some word)
+    × (t : State.State) × (exec_word word (state_of (code_of image) readable writable cpu) ≡ next t)
+MayRun image (atomic access) cpu = ⊥
+
+abbrev pub Step : Image → Rights → (before after : Cpu Registers) → Type 0
+Step image (plain readable writable) before after =
+    (word : ℕ) × (fetch image before.registers.pc ≡ some word)
+    × (t : State.State) × (exec_word word (state_of (code_of image) readable writable before)
+        ≡ next t)
+    × (fit : Narrow t) × (after ≡ cpu_of t fit)
+Step image (atomic access) before after = ⊥
+
+-- THEOREM. A processor that may run takes a step: the state that the model goes on to has its registers
+-- below 2 ^ 64 (A64.Width), so it is a state of this processor.
+pub may_step : (image : Image) (rights : Rights) (before : Cpu Registers)
+    → MayRun image rights before
+    → (after : Cpu Registers) × Step image rights before after
+may_step image (plain readable writable) before may =
+    let s : State.State = state_of (code_of image) readable writable before in
+    let fit : Narrow may.2 = word_keeps may.0 s may.2 before.registers.narrow may.3 in
+    (cpu_of may.2 fit, (may.0, may.1, may.2, may.3, fit, refl))
+may_step image (atomic access) before may = absurd may
+
+-- where the image's code holds a word, the code table holds it
+pub fetched : (image : Image) (a w : ℕ) → fetch image a ≡ some w → word_at (code_of image) a ≡ w
+unfolding code_of word_at
+fetched image a w e =
+    go (code_byte image a) (code_byte image (a + 1)) (code_byte image (a + 2))
+      (code_byte image (a + 3)) refl refl refl refl
+  where
+    go : (b0 b1 b2 b3 : Option ℕ)
+        → code_byte image a ≡ b0
+        → code_byte image (a + 1) ≡ b1
+        → code_byte image (a + 2) ≡ b2
+        → code_byte image (a + 3) ≡ b3
+        → word_at (code_of image) a ≡ w
+    go (some x0) (some x1) (some x2) (some x3) q0 q1 q2 q3 = grind (e, q0, q1, q2, q3)
+    go none b1 b2 b3 q0 q1 q2 q3 = absurd (grind (e, q0))
+    go (some x0) none b2 b3 q0 q1 q2 q3 = absurd (grind (e, q0, q1))
+    go (some x0) (some x1) none b3 q0 q1 q2 q3 = absurd (grind (e, q0, q1, q2))
+    go (some x0) (some x1) (some x2) none q0 q1 q2 q3 = absurd (grind (e, q0, q1, q2, q3))
+
+-- `Processor` describes these. (The same fields as upstream's x86 `Abi`.)
+pub record Abi : Type 1 where
+  pub Tables : Type 0
+  pub Passes :
+      Setting
+      → Tables
+      → Encoding
+      → (is_private : ℕ → Bool) → Routine
+      → List Value
+      → Cpu Registers
+      → Type 0
+  pub Returns :
+      Setting → Encoding → Routine → List Value → Cpu Registers → Value → Cpu Registers → Type 0
+  pub frame_top : Setting → Routine → List Value → Cpu Registers → ℕ
+  pub is_lent : Setting → Routine → List Value → Cpu Registers → ℕ → Bool
+  pub cache : Program → Image → Cache Tables
+
+abbrev pub a64 : Abi → Processor
+a64 abi = record {
+  Registers = Registers;
+  program_counter = λ registers. registers.pc;
+  MayRun = MayRun;
+  Step = Step;
+  Passes = abi.Passes;
+  Returns = abi.Returns;
+  frame_top = abi.frame_top;
+  is_lent = abi.is_lent;
+  Tables = abi.Tables;
+  cache = abi.cache;
+}

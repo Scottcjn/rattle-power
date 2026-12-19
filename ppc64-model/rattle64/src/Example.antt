@@ -1,0 +1,184 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The command and the word of the files demo/call-*.elf, and the part of `Computes` of
+-- Function.antt that is about the machine alone: in the frame of any call the command can
+-- run and the word can be computed. The function squares its argument, adds 7 and returns
+-- the remainder by 251.
+
+from PPC64.Core use Core, Profile
+from PPC64Proof.Loaded use Lies
+from PPC64Proof.Runs use len
+from PPC64Rattle.Elfv2 use HasArguments, elfv2
+from PPC64Rattle.Function use Computes, frame_at, frame_rights, function_code, implements_one
+from PPC64Rattle.R64 use
+    Plain, PlainCommand, binary_height, command_code, height, registers, word_code
+from PPC64Rattle.Target use code_of, power
+from RattleIntegers.Integer use ℤ
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Instructions use Bits64
+from Rattle.assembler.specs.Lemmas.Bytes use load-stored
+from Rattle.assembler.specs.Machine use load as read, stored, wrap
+from Rattle.x64_refinement.specs.Convention use Holds, word_bytes
+from Rattle.x64_refinement.specs.Lemmas.Values use holds_bits, holds_int
+from RattleDenotation.Operations use call
+from RattleFunction.Agreement use Encodes
+from RattleFunction.Function use CallSite, Implements, routine_of
+from RattleFunction.Operations use resumed
+from RattleFunction.Processor use Setting, program_in
+from RattleInstances.Program use enter
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use FunctionId, u64
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Value use Provenance, Value, from_bits, int, to_bits
+from RattleMachine.Thread use at_node
+from RattleMemory.Memory use Memory
+from RattleMini.Item use Item, Places
+from RattleMini.Words use
+    Command, Word, above, add, below, binary, load, multiply, number, remainder, store, then
+from RattleMiniProof.Machine.Meaning use CanCompute, CanRun, after, value
+from std.Bool use true
+from RattleTrees.Node use ret
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub example_command : Command
+example_command =
+    then
+      (store Bits64 (below 8) (binary multiply (load Bits64 (above 0)) (load Bits64 (above 0))))
+      (store Bits64 (below 16) (binary add (load Bits64 (below 8)) (number 7)))
+
+pub example_word : Word
+example_word = binary remainder (load Bits64 (below 16)) (number 251)
+
+pub example_is_plain : PlainCommand example_command × Plain example_word
+unfolding example_command example_word PlainCommand Plain
+example_is_plain = (((tt, (tt, tt)), (tt, (tt, tt))), (tt, tt))
+
+pub example_fits : (registers example_command ≤ 10) × (height example_word ≤ 10)
+unfolding example_command example_word registers height binary_height
+example_fits = (omega, omega)
+
+mod _ (p : Profile) (image : ℕ) (places : Places) (setting : Setting) where
+  pub example_can : (stack thread : ℕ) (bytes : ℕ → ℕ)
+      → 272 ≤ stack
+      → stack < 2 ^ 47
+      → CanRun (frame_at p image places setting stack thread) (frame_rights stack) bytes example_command
+        × CanCompute (frame_at p image places setting stack thread) (frame_rights stack)
+            (after (frame_at p image places setting stack thread) example_command bytes) example_word
+  unfolding example_command example_word CanRun CanCompute value after
+  example_can stack thread bytes room low = grind (room, low)
+
+-- ---- what the word computes, and that it is the answer
+
+-- The function of the doubleword that the code computes: the square, plus 7, both as
+-- doublewords, and the remainder by 251.
+pub example_result : ℕ → ℕ
+example_result x = wrap (wrap (x * x) + 7) % 251
+
+-- The value that a call with the argument `n` returns, if the code is right: a 64-bit
+-- unsigned integer, by its bits.
+pub example_answer : ℤ → Value
+example_answer n = int u64 (from_bits u64 (example_result (to_bits u64 n % 2 ^ 64)))
+
+-- the first argument of a call, if it is an integer
+pub first_integer : List Value → ℤ
+first_integer (int ty n ∷ rest) = n
+first_integer _ = pos 0
+
+mod _ (p : Profile) (image : ℕ) (places : Places) (setting : Setting) where
+  -- With the doubleword `x` in the frame's first doubleword, the word's value after the
+  -- command is `example_result x`.
+  pub example_value : (stack thread : ℕ) (bytes : ℕ → ℕ) (x : ℕ)
+      → read 8 (stack - 144) bytes ≡ x
+      → value (frame_at p image places setting stack thread)
+            (after (frame_at p image places setting stack thread) example_command bytes) example_word
+        ≡ example_result x
+  unfolding example_command example_word value after example_result
+  example_value stack thread bytes x first =
+      let base = stack - 144 in
+      let same : read 8 (base + 0) bytes ≡ x = ap (λ (a : ℕ). read 8 a bytes) omega ∙ first in
+      let square = wrap (read 8 (base + 0) bytes * read 8 (base + 0) bytes) in
+      let one = stored 8 (base - 8) square bytes in
+      let sum = wrap (read 8 (base - 8) one + wrap 7) in
+      let first_read : read 8 (base - 8) one ≡ square % 256 ^ 8 = load-stored 8 (base - 8) square bytes in
+      let second_read : read 8 (base - 16) (stored 8 (base - 16) sum one) ≡ sum % 256 ^ 8 =
+            load-stored 8 (base - 16) sum one in
+      grind (same, first_read, second_read)
+
+  -- `Computes` of Function.antt for this command and word, for a call whose one argument
+  -- is a 64-bit unsigned integer. Nothing about the answer is assumed: that register 3
+  -- holds the argument gives the doubleword (upstream's `holds_int`), and that the word's
+  -- value is held as the answer is upstream's `holds_bits`. Both are upstream's lemmas about
+  -- its layout of integers, which it proves for programs whose target is `x86_64`.
+  pub example_computes : (n : ℤ) (Describes : Provenance → Type 0) (memory : Memory)
+      (registers : Core) (stack thread : ℕ)
+      → setting.program.declarations.target ≡ x86_64
+      → 272 ≤ stack
+      → stack < 2 ^ 47
+      → HasArguments setting (Encodes Describes memory) (int u64 n ∷ []) 3 registers
+      → Computes p image places setting example_command example_word stack thread
+          (registers.gpr 3) (example_answer n)
+  unfolding example_result example_answer
+  example_computes n Describes memory registers stack thread is_for_x86 room low passed = record {
+    can_run = λ bytes small first. (example_can p image places setting stack thread bytes room low).0;
+    can_compute =
+        λ bytes small first. (example_can p image places setting stack thread bytes room low).1;
+    is_answer = λ bytes small first Describes' memory'.
+        let declarations = setting.program.declarations in
+        let held = (holds_int declarations is_for_x86 Describes memory u64 n (registers.gpr 3)).0
+              passed.0.1 in
+        let x = to_bits u64 n % 2 ^ 64 in
+        let is_x : read 8 (stack - 144) bytes ≡ x = first ∙ omega held.1 in
+        let is_value = example_value stack thread bytes x is_x in
+        (passed.0.0,
+          subst
+            (λ (word : ℕ).
+              Holds declarations (Encodes Describes' memory') (example_answer n) (word_bytes word))
+            (sym is_value)
+            (holds_bits declarations is_for_x86 Describes' memory' u64 (example_result x) omega));
+  }
+
+  -- `implements_one` of Function.antt for this command and word. Of what that theorem
+  -- assumes, the record `Computes` is proved here; what is left is listed in the README.
+  pub example_implements : (id : FunctionId)
+      → setting.program.declarations.target ≡ x86_64
+      → len (command_code places example_command) < 2 ^ 22
+      → len (word_code places example_word 3) < 2 ^ 22
+      → image < 2 ^ 64
+      → ((item : Item) (offset : ℕ)
+          → places item ≡ some offset
+          → offset < 2 ^ 31 × image + offset < 2 ^ 47)
+      → ((site : CallSite)
+          → site.callee.id ≡ id
+          → (n : ℤ) × (site.arguments ≡ int u64 n ∷ []))
+      → ((site : CallSite)
+          → site.callee.id ≡ id
+          → resumed (enter (program_in setting) (call site.callee site.arguments site.result_type))
+              site.callers
+            ≡ at_node (ret (example_answer (first_integer site.arguments))) site.callers)
+      → ((site : CallSite) (address : ℕ)
+          → site.callee.id ≡ id
+          → setting.image.entry (routine_of site) ≡ some address
+          → Lies (code_of setting.image) address
+              (function_code image places example_command example_word))
+      → Implements (power p (elfv2 image places)) setting id
+  unfolding first_integer
+  example_implements id is_for_x86 short short_w image_low fits_places typed returns placed =
+      implements_one p image places setting id example_command example_word
+        (λ site. example_answer (first_integer site.arguments))
+        example_is_plain.0 example_is_plain.1 example_fits.0 example_fits.1 short short_w image_low
+        fits_places returns placed
+        λ site Describes memory registers stack thread is_id room low thread_low passed.
+          let (n, same) = typed site is_id in
+          subst
+            (λ (arguments : List Value).
+              Computes p image places setting example_command example_word stack thread
+                (registers.gpr 3) (example_answer (first_integer arguments)))
+            (sym same)
+            (example_computes n Describes memory registers stack thread is_for_x86 room low
+              (subst
+                (λ (arguments : List Value).
+                  HasArguments setting (Encodes Describes memory) arguments 3 registers)
+                same passed))

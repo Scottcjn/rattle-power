@@ -1,0 +1,122 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- THEOREM `opening_overflows_a64`: the other branch of the A64 opening, joined to upstream's abort. At a
+-- function's own entry (upstream's `IsOwnEntry`) in a host on the A64 chip, if the image holds the A64
+-- opening at the entry and the frame does not fit above the stack limit (X25 - (size + 8) < X26), then the
+-- entry state reaches the goal, in upstream's `Reaches`: the model runs the opening's first four
+-- instructions to the overflow routine's entry, and there upstream's own `overflows`
+-- (bootstrap/proof/src/Control/Entering.antt, made public by the POWER sibling's third patch) says that MIR,
+-- which waits for its frame's reserve, runs out of stack too (`aborts`).
+--
+-- Hypotheses that upstream's `prologue_runs` does not have: the frame's size + 8 is below 4096; where the
+-- overflow routine is, in words from the opening's CBZ (`over`), agrees with where upstream's `places` puts
+-- it; the entry is at a multiple of 4.
+use A64.Frame.Open as Open
+from A64.Proc.Convention use opening_len
+from A64.Proc.Reaches use Placed, model_of, placed_loaded
+use A64.State as State
+use A64.Up.Run as Run
+from A64Slice.Chip use a64_chip, role, view
+from A64Slice.Plain use jump_runs_a64
+from A64Slice.Runs use abi_of
+from A64Slice.Seat use host_of
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Follows use core_of
+from Rattle.assembler.specs.Instructions use R15, Register, Rsp
+from Rattle.assembler.specs.Lemmas.Running use assume_valid, from_state, state_of, world_of
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Running use From, Goal, the_processor
+from Rattle.object.types use symbol-Runtime as Runtime
+from RattleFunction.Function use CallSite, IsOwnEntry
+from RattleFunction.Simulation use Reaches, State
+from RattleMini.Item use routine_item
+from RattleMiniProof.Control.Entering use overflows
+from RattleMiniProof.Host use mini_abi, runner_of
+from RattleNeutral.Seat use Seat
+from std.Option use some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {linked : Linked} {seat : Seat linked} (site : CallSite)
+    (start : State (the_processor (runner_of (host_of seat))))
+    (is_entry : IsOwnEntry (the_processor (runner_of (host_of seat))) seat.setting site start)
+    (goal : Goal (runner_of (host_of seat)))
+    (counts : (goal.steps ≤ start.steps) × (goal.instructions ≤ start.instructions)) (offset : ℕ)
+    (is_at : start.cpu.registers.pc ≡ linked.start + offset) where
+  abbrev pc : ℕ
+  pc = start.cpu.registers.pc
+
+  -- the same in upstream's `From`, given that the entry's stack pointer is below 2^47 (which a valid world
+  -- gives: what is mapped is)
+  pub overflows_from_a64 : (size quads over target : ℕ)
+      → Placed seat.setting.image pc (Open.opening size quads over)
+      → pc % 4 ≡ 0
+      → size + 8 < 4096
+      → start.cpu.registers.regs 25 - (size + 8) < start.cpu.registers.regs 26
+      → over < 2 ^ 18
+      → pc + 4 * over + 48 < 2 ^ 64
+      → seat.places (routine_item Runtime.Overflow) ≡ some target
+      → pc + 12 + 4 * over ≡ linked.start + target
+      → start.cpu.registers.regs 25 < 2 ^ 47
+      → From goal (world_of (runner_of (host_of seat)) start) pc (core_of a64_chip start.cpu)
+  unfolding view role
+  overflows_from_a64 size quads over target placed aligned small_size no_room h_over h_end found
+        lands mapped =
+      let abi = mini_abi a64_chip linked.start seat.places in
+      let host = host_of seat in
+      let first = core_of a64_chip start.cpu in
+      let passed = is_entry.is_call.passes in
+      let w = world_of (runner_of host) start in
+      let code = Open.opening size quads over in
+      let bounds : (seat.setting.stack.start + 4112 ≡ first.register R15)
+          × (first.register R15 ≤ first.register Rsp + 8) =
+        (omega passed.has_limit, passed.is_above_limit) in
+      jump_runs_a64 abi seat.setting seat.has_code goal w code pc (linked.start + target) first
+        placed aligned
+        λ registers steps count shows.
+          let m : State.State =
+            model_of (abi_of abi) seat.setting (state_of w registers first.bytes steps count) in
+          let shown : (r : Register) → view registers r ≡ first.register r =
+            λ r. ap (λ f. f r) shows.register in
+          let at : m.pc ≡ pc = shows.is_at in
+          let run =
+            Open.opening_overflows size quads over m
+              (placed_loaded seat.setting.image m.pc code
+                (subst (λ x. Placed seat.setting.image x code) (sym at) placed))
+              small_size (omega (shown Rsp, bounds, small_size)) (omega (shown Rsp, mapped))
+              (omega (shown R15, shown Rsp, bounds, mapped)) (omega (shown Rsp, shown R15, no_room))
+              h_over (omega (at, h_end)) in
+          (run.0,
+            subst (λ x. Run.Reaches pc x m run.0)
+              (ap (λ n. pc + 4 * n) (sym (opening_len size quads over)))
+              (Run.reach_wider m.pc (m.pc + 16) pc (pc + 4 * 12) m run.0 (omega at) (omega at)
+                run.1),
+            run.2 ∙ omega (at, lands),
+            λ fit. overflows host site start is_entry goal counts offset is_at target _ found)
+
+  pub opening_overflows_a64 : (size quads over target : ℕ)
+      → Placed seat.setting.image pc (Open.opening size quads over)
+      → pc % 4 ≡ 0
+      → size + 8 < 4096
+      → start.cpu.registers.regs 25 - (size + 8) < start.cpu.registers.regs 26
+      → over < 2 ^ 18
+      → pc + 4 * over + 48 < 2 ^ 64
+      → seat.places (routine_item Runtime.Overflow) ≡ some target
+      → pc + 12 + 4 * over ≡ linked.start + target
+      → Reaches (the_processor (runner_of (host_of seat))) seat.setting goal.Holds start
+  unfolding view role
+  opening_overflows_a64 size quads over target placed aligned small_size no_room h_over h_end found
+        lands =
+      let first = core_of a64_chip start.cpu in
+      let passed = is_entry.is_call.passes in
+      from_state goal start counts (
+        assume_valid λ valid.
+          let bounds : (seat.setting.stack.start + 4112 ≡ first.register R15)
+              × (first.register R15 ≤ first.register Rsp + 8) =
+            (omega passed.has_limit, passed.is_above_limit) in
+          let mapped =
+            valid.well_formed.is_mapped (first.register Rsp)
+              (grind_qf only (bounds, passed.has_result_place.is_above)) in
+          overflows_from_a64 size quads over target placed aligned small_size no_room h_over h_end
+            found lands (omega mapped))

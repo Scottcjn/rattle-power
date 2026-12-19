@@ -1,0 +1,418 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The instructions that finish an operation, once its operands are in registers.
+
+from PPC64.Bits use
+    add3, complement, is_neg, mask, ones, put, rotl, sext, shift_left64, shift_right64, test
+from PPC64.Core use Core, Profile, Rights, set_gpr
+from PPC64.Exec use
+    access_of, addends, arith, arith_sum, carries, destination, execute, imm_records, imm_value, is_sum,
+    logic, logic_value, next, no_quotient, product, record_result, rotate_value, set_carry, set_cr_field,
+    unary_value, when
+from PPC64.Insn use
+    Add, Adde, And, AndiDot, Arith, Divdu, Extsb, Extsh, Extsw, Imm, Insn, Logic, Mulhdu, Mulld, Neg, Or,
+    Popcntd, Rldicl, Rotate, Sld, Srd, Subf, Subfc, Subfe, Subfic, Unary, Xor
+from PPC64.Machine use allowed, call_level, done, perform, step_insn, wraps
+from PPC64Compiler.Compile use load_constant
+from PPC64Proof.Code use constant_ran
+from PPC64Proof.Loaded use HasCode, Lies, Text
+from PPC64Proof.Runs use Straight, go, len, stop
+from PPC64Words.Pieces use Went, len_append, went_ran
+from PPC64Words.Reaches use lies_at, lies_left, lies_right, reaches_self, reaches_then, straight_ends, straight_reaches
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use eqb, ltb
+from native.Nat use div-add-mod'
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- A straight run from s to t, with what it changed, as a piece of code that leaves a value
+-- in register r.
+pub went_straight :
+    (p : Profile) (rights : Rights) (text : Text) (is : List Insn) (r h v : ℕ) (s t : Core)
+    → Straight p rights is s t
+    → Lies text s.cia is
+    → HasCode text rights s.bytes
+    → t.gpr r ≡ v
+    → ((i : ℕ) → i < r → t.gpr i ≡ s.gpr i)
+    → ((i : ℕ) → r + h ≤ i → t.gpr i ≡ s.gpr i)
+    → t.lr ≡ s.lr
+    → t.ctr ≡ s.ctr
+    → t.bytes ≡ s.bytes
+    → Went p rights is r h v s
+went_straight p rights text is r h v s t straight lies has value below above lr ctr bytes = record {
+  last = t;
+  reaches = straight_reaches p rights text is s t straight lies has;
+  value = value;
+  below = below;
+  above = above;
+  lr = lr;
+  ctr = ctr;
+  bytes = bytes;
+  cia = straight_ends p rights text is s t s.cia straight lies refl;
+}
+
+-- no instructions: the register holds what it held
+pub went_nothing : (p : Profile) (rights : Rights) (r h v : ℕ) (s : Core)
+    → s.gpr r ≡ v → Went p rights [] r h v s
+unfolding len
+went_nothing p rights r h v s value = record {
+  last = s;
+  reaches = reaches_self p rights s;
+  value = value;
+  below = λ i low. refl;
+  above = λ i high. refl;
+  lr = refl;
+  ctr = refl;
+  bytes = refl;
+  cia = omega;
+}
+
+-- one piece after another: the first may leave its value in any register of the second's
+pub went_after :
+    (p : Profile) (rights : Rights) (xs ys : List Insn) (q hq vq r h v : ℕ) (s : Core)
+    → (a : Went p rights xs q hq vq s)
+    → (b : Went p rights ys r h v a.last)
+    → r ≤ q
+    → q + hq ≤ r + h
+    → Went p rights (xs ++ ys) r h v s
+went_after p rights xs ys q hq vq r h v s a b low high = record {
+  last = b.last;
+  reaches = reaches_then p rights s a.last b.last a.reaches b.reaches;
+  value = b.value;
+  below = λ i under. b.below i under ∙ a.below i omega;
+  above = λ i over. b.above i over ∙ a.above i omega;
+  lr = b.lr ∙ a.lr;
+  ctr = b.ctr ∙ a.ctr;
+  bytes = b.bytes ∙ a.bytes;
+  cia = omega (a.cia, b.cia, len_append xs ys);
+}
+
+-- one instruction that writes register r and nothing else that is kept
+pub one_went :
+    (p : Profile) (rights : Rights) (text : Text) (i : Insn) (r h v : ℕ) (s : Core)
+    → 0 < h
+    → step_insn p rights i s ≡ done (record (set_gpr r v s) { cia = next s })
+    → Lies text s.cia (i ∷ [])
+    → HasCode text rights s.bytes
+    → Went p rights (i ∷ []) r h v s
+unfolding set_gpr next
+one_went p rights text i r h v s pos step lies has =
+    let t : Core = record (set_gpr r v s) { cia = next s } in
+    went_straight p rights text (i ∷ []) r h v s t (go i [] s t t step refl refl (stop t)) lies has
+      grind (λ j low. grind low) (λ j high. grind (high, pos)) refl refl refl
+
+abbrev pub bit : Bool → ℕ
+bit b = cond b 1 0
+
+-- 1 if a is below b, else 0: the borrow of a - b, spread over the register, and negated
+unfoldable pub below_code : ℕ → List Insn
+below_code r =
+    Arith Subfc (suc r) (suc r) r false false
+      ∷ Arith Subfe r r r false false
+      ∷ Arith Neg r r 0 false false
+      ∷ []
+
+pub below_went :
+    (p : Profile) (rights : Rights) (text : Text) (r a b : ℕ) (s : Core)
+    → s.gpr r ≡ a
+    → s.gpr (suc r) ≡ b
+    → a < 2 ^ 64
+    → b < 2 ^ 64
+    → Lies text s.cia (below_code r)
+    → HasCode text rights s.bytes
+    → Went p rights (below_code r) r 2 (bit (ltb a b)) s
+unfolding below_code step_insn perform call_level wraps allowed access_of destination next execute arith arith_sum is_sum carries addends add3 complement when set_carry set_gpr put test
+below_went p rights text r a b s at_a at_b small_a small_b lies has =
+    let i1 : Insn = Arith Subfc (suc r) (suc r) r false false in
+    let i2 : Insn = Arith Subfe r r r false false in
+    let i3 : Insn = Arith Neg r r 0 false false in
+    let t1 : Core = record (execute p i1 s) { cia = next s } in
+    let t2 : Core = record (execute p i2 t1) { cia = next t1 } in
+    let t3 : Core = record (execute p i3 t2) { cia = next t2 } in
+    went_straight p rights text (below_code r) r 2 (bit (ltb a b)) s t3
+      (go i1 (i2 ∷ i3 ∷ []) s t1 t3 refl refl refl
+        (go i2 (i3 ∷ []) t1 t2 t3 refl refl refl (go i3 [] t2 t3 t3 refl refl refl (stop t3))))
+      lies has (grind (at_a, at_b, small_a, small_b)) (λ i low. grind low) (λ i high. grind high)
+      refl refl refl
+
+-- 1 if a is b, else 0: a - b, then the carry of 0 - (a - b), which is set only at zero
+unfoldable pub equal_code : ℕ → List Insn
+equal_code r =
+    Arith Subf r (suc r) r false false
+      ∷ Subfic (suc r) r 0
+      ∷ Arith Adde r (suc r) r false false
+      ∷ []
+
+pub equal_went :
+    (p : Profile) (rights : Rights) (text : Text) (r a b : ℕ) (s : Core)
+    → s.gpr r ≡ a
+    → s.gpr (suc r) ≡ b
+    → a < 2 ^ 64
+    → b < 2 ^ 64
+    → Lies text s.cia (equal_code r)
+    → HasCode text rights s.bytes
+    → Went p rights (equal_code r) r 2 (bit (eqb a b)) s
+unfolding equal_code step_insn perform call_level wraps allowed access_of destination next execute arith arith_sum is_sum carries addends add3 complement when set_carry set_gpr put test sext
+equal_went p rights text r a b s at_a at_b small_a small_b lies has =
+    let i1 : Insn = Arith Subf r (suc r) r false false in
+    let i2 : Insn = Subfic (suc r) r 0 in
+    let i3 : Insn = Arith Adde r (suc r) r false false in
+    let t1 : Core = record (execute p i1 s) { cia = next s } in
+    let t2 : Core = record (execute p i2 t1) { cia = next t1 } in
+    let t3 : Core = record (execute p i3 t2) { cia = next t2 } in
+    went_straight p rights text (equal_code r) r 2 (bit (eqb a b)) s t3
+      (go i1 (i2 ∷ i3 ∷ []) s t1 t3 refl refl refl
+        (go i2 (i3 ∷ []) t1 t2 t3 refl refl refl (go i3 [] t2 t3 t3 refl refl refl (stop t3))))
+      lies has (grind (at_a, at_b, small_a, small_b)) (λ i low. grind low) (λ i high. grind high)
+      refl refl refl
+
+-- signed order: both operands with their sign digits flipped, then the unsigned order
+unfoldable pub less_code : ℕ → List Insn
+less_code r =
+    load_constant (suc (suc r)) (2 ^ 63)
+      ++ (Arith Add r r (suc (suc r)) false false
+        ∷ Arith Add (suc r) (suc r) (suc (suc r)) false false
+        ∷ below_code r)
+
+less_tail :
+    (p : Profile) (rights : Rights) (text : Text) (r a b : ℕ) (s : Core)
+    → s.gpr r ≡ a
+    → s.gpr (suc r) ≡ b
+    → s.gpr (suc (suc r)) ≡ 2 ^ 63
+    → a < 2 ^ 64
+    → b < 2 ^ 64
+    → Lies text s.cia
+        (Arith Add r r (suc (suc r)) false false
+          ∷ Arith Add (suc r) (suc r) (suc (suc r)) false false
+          ∷ below_code r)
+    → HasCode text rights s.bytes
+    → Went p rights
+        (Arith Add r r (suc (suc r)) false false
+          ∷ Arith Add (suc r) (suc r) (suc (suc r)) false false
+          ∷ below_code r)
+        r 3 (bit (ltb ((a + 2 ^ 63) % 2 ^ 64) ((b + 2 ^ 63) % 2 ^ 64))) s
+unfolding below_code step_insn perform call_level wraps allowed access_of destination next execute arith arith_sum is_sum carries addends add3 complement when set_carry set_gpr put test
+less_tail p rights text r a b s at_a at_b at_c small_a small_b lies has =
+    let i1 : Insn = Arith Add r r (suc (suc r)) false false in
+    let i2 : Insn = Arith Add (suc r) (suc r) (suc (suc r)) false false in
+    let i3 : Insn = Arith Subfc (suc r) (suc r) r false false in
+    let i4 : Insn = Arith Subfe r r r false false in
+    let i5 : Insn = Arith Neg r r 0 false false in
+    let t1 : Core = record (execute p i1 s) { cia = next s } in
+    let t2 : Core = record (execute p i2 t1) { cia = next t1 } in
+    let t3 : Core = record (execute p i3 t2) { cia = next t2 } in
+    let t4 : Core = record (execute p i4 t3) { cia = next t3 } in
+    let t5 : Core = record (execute p i5 t4) { cia = next t4 } in
+    went_straight p rights text (i1 ∷ i2 ∷ i3 ∷ i4 ∷ i5 ∷ []) r 3
+      (bit (ltb ((a + 2 ^ 63) % 2 ^ 64) ((b + 2 ^ 63) % 2 ^ 64))) s t5
+      (go i1 (i2 ∷ i3 ∷ i4 ∷ i5 ∷ []) s t1 t5 refl refl refl
+        (go i2 (i3 ∷ i4 ∷ i5 ∷ []) t1 t2 t5 refl refl refl
+          (go i3 (i4 ∷ i5 ∷ []) t2 t3 t5 refl refl refl
+            (go i4 (i5 ∷ []) t3 t4 t5 refl refl refl (go i5 [] t4 t5 t5 refl refl refl (stop t5))))))
+      lies has (grind (at_a, at_b, at_c, small_a, small_b)) (λ i low. grind low)
+      (λ i high. grind high) refl refl refl
+
+pub less_went :
+    (p : Profile) (rights : Rights) (text : Text) (r a b : ℕ) (s : Core)
+    → s.gpr r ≡ a
+    → s.gpr (suc r) ≡ b
+    → a < 2 ^ 64
+    → b < 2 ^ 64
+    → Lies text s.cia (less_code r)
+    → HasCode text rights s.bytes
+    → Went p rights (less_code r) r 3 (bit (ltb ((a + 2 ^ 63) % 2 ^ 64) ((b + 2 ^ 63) % 2 ^ 64))) s
+unfolding less_code
+less_went p rights text r a b s at_a at_b small_a small_b lies has =
+    let rest =
+          Arith Add r r (suc (suc r)) false false
+            ∷ Arith Add (suc r) (suc r) (suc (suc r)) false false
+            ∷ below_code r in
+    let c : Went p rights (load_constant (suc (suc r)) (2 ^ 63)) (suc (suc r)) 1 (2 ^ 63 % 2 ^ 64) s =
+          went_ran p rights text (load_constant (suc (suc r)) (2 ^ 63)) (suc (suc r)) 1 (2 ^ 63 % 2 ^ 64) 5
+            s (constant_ran p rights (2 ^ 63) (suc (suc r)) s)
+            (lies_left text (load_constant (suc (suc r)) (2 ^ 63)) rest s.cia lies) has in
+    went_after p rights (load_constant (suc (suc r)) (2 ^ 63)) rest (suc (suc r)) 1 (2 ^ 63 % 2 ^ 64) r 3
+      (bit (ltb ((a + 2 ^ 63) % 2 ^ 64) ((b + 2 ^ 63) % 2 ^ 64))) s c
+      (less_tail p rights text r a b c.last (c.below r omega ∙ at_a) (c.below (suc r) omega ∙ at_b)
+        (omega c.value) small_a small_b
+        (lies_at text rest (s.cia + 4 * len (load_constant (suc (suc r)) (2 ^ 63))) c.last.cia c.cia
+          (lies_right text (load_constant (suc (suc r)) (2 ^ 63)) rest s.cia lies))
+        (rw c.bytes has))
+      omega omega
+
+-- a % b: the quotient, times b, taken from a
+unfoldable pub remainder_code : ℕ → List Insn
+remainder_code r =
+    Arith Divdu (suc (suc r)) r (suc r) false false
+      ∷ Arith Mulld (suc (suc r)) (suc (suc r)) (suc r) false false
+      ∷ Arith Subf r (suc (suc r)) r false false
+      ∷ []
+
+pub remainder_went :
+    (p : Profile) (rights : Rights) (text : Text) (r a b : ℕ) (s : Core)
+    → s.gpr r ≡ a
+    → s.gpr (suc r) ≡ b
+    → a < 2 ^ 64
+    → 0 < b
+    → Lies text s.cia (remainder_code r)
+    → HasCode text rights s.bytes
+    → Went p rights (remainder_code r) r 3 (a % b) s
+unfolding remainder_code step_insn perform call_level wraps allowed access_of destination next execute arith arith_sum is_sum carries addends add3 complement when set_gpr product no_quotient
+remainder_went p rights text r a b s at_a at_b small_a pos lies has =
+    let i1 : Insn = Arith Divdu (suc (suc r)) r (suc r) false false in
+    let i2 : Insn = Arith Mulld (suc (suc r)) (suc (suc r)) (suc r) false false in
+    let i3 : Insn = Arith Subf r (suc (suc r)) r false false in
+    let t1 : Core = record (execute p i1 s) { cia = next s } in
+    let t2 : Core = record (execute p i2 t1) { cia = next t1 } in
+    let t3 : Core = record (execute p i3 t2) { cia = next t2 } in
+    went_straight p rights text (remainder_code r) r 3 (a % b) s t3
+      (go i1 (i2 ∷ i3 ∷ []) s t1 t3 refl refl refl
+        (go i2 (i3 ∷ []) t1 t2 t3 refl refl refl (go i3 [] t2 t3 t3 refl refl refl (stop t3))))
+      lies has (grind (at_a, at_b, small_a, pos, div-add-mod' a b)) (λ i low. grind low)
+      (λ i high. grind high) refl refl refl
+
+-- the shifts take their amount modulo 64
+unfoldable pub shift_code : Bool → ℕ → List Insn
+shift_code left r =
+    Imm AndiDot (suc r) (suc r) 63 ∷ Logic (cond left Sld Srd) r r (suc r) false ∷ []
+
+pub shift_left_went :
+    (p : Profile) (rights : Rights) (text : Text) (r a b : ℕ) (s : Core)
+    → s.gpr r ≡ a
+    → s.gpr (suc r) ≡ b
+    → Lies text s.cia (shift_code true r)
+    → HasCode text rights s.bytes
+    → Went p rights (shift_code true r) r 2 (a * 2 ^ (b % 64) % 2 ^ 64) s
+unfolding shift_code step_insn perform call_level wraps allowed access_of destination next execute when set_gpr imm_records imm_value record_result set_cr_field logic logic_value shift_left64
+shift_left_went p rights text r a b s at_a at_b lies has =
+    let i1 : Insn = Imm AndiDot (suc r) (suc r) 63 in
+    let i2 : Insn = Logic Sld r r (suc r) false in
+    let t1 : Core = record (execute p i1 s) { cia = next s } in
+    let t2 : Core = record (execute p i2 t1) { cia = next t1 } in
+    went_straight p rights text (shift_code true r) r 2 (a * 2 ^ (b % 64) % 2 ^ 64) s t2
+      (go i1 (i2 ∷ []) s t1 t2 refl refl refl (go i2 [] t1 t2 t2 refl refl refl (stop t2)))
+      lies has (grind (at_a, at_b, bit_and-two-pow-sub-one 6 b)) (λ i low. grind low)
+      (λ i high. grind high) refl refl refl
+
+pub shift_right_went :
+    (p : Profile) (rights : Rights) (text : Text) (r a b : ℕ) (s : Core)
+    → s.gpr r ≡ a
+    → s.gpr (suc r) ≡ b
+    → Lies text s.cia (shift_code false r)
+    → HasCode text rights s.bytes
+    → Went p rights (shift_code false r) r 2 (a / 2 ^ (b % 64)) s
+unfolding shift_code step_insn perform call_level wraps allowed access_of destination next execute when set_gpr imm_records imm_value record_result set_cr_field logic logic_value shift_right64
+shift_right_went p rights text r a b s at_a at_b lies has =
+    let i1 : Insn = Imm AndiDot (suc r) (suc r) 63 in
+    let i2 : Insn = Logic Srd r r (suc r) false in
+    let t1 : Core = record (execute p i1 s) { cia = next s } in
+    let t2 : Core = record (execute p i2 t1) { cia = next t1 } in
+    went_straight p rights text (shift_code false r) r 2 (a / 2 ^ (b % 64)) s t2
+      (go i1 (i2 ∷ []) s t1 t2 refl refl refl (go i2 [] t1 t2 t2 refl refl refl (stop t2)))
+      lies has (grind (at_a, at_b, bit_and-two-pow-sub-one 6 b)) (λ i low. grind low)
+      (λ i high. grind high) refl refl refl
+
+-- ---- single instructions on registers r and r + 1
+
+pub step_subtract : (p : Profile) (rights : Rights) (r : ℕ) (s : Core)
+    → step_insn p rights (Arith Subf r (suc r) r false false) s
+      ≡ done (record (set_gpr r ((s.gpr r + (2 ^ 64 - s.gpr (suc r) % 2 ^ 64)) % 2 ^ 64) s) { cia = next s })
+unfolding step_insn perform call_level wraps allowed access_of destination next set_gpr execute arith arith_sum is_sum carries addends add3 product complement when
+step_subtract p rights r s = ap (λ v. done (record (set_gpr r v s) { cia = next s })) omega
+
+pub step_sum : (p : Profile) (rights : Rights) (r t : ℕ) (s : Core)
+    → step_insn p rights (Arith Add r r t false false) s
+      ≡ done (record (set_gpr r ((s.gpr r + s.gpr t) % 2 ^ 64) s) { cia = next s })
+unfolding step_insn perform call_level wraps allowed access_of destination next set_gpr execute arith arith_sum is_sum carries addends add3 product complement when
+step_sum p rights r t s = ap (λ v. done (record (set_gpr r v s) { cia = next s })) omega
+
+pub step_multiply : (p : Profile) (rights : Rights) (r : ℕ) (s : Core)
+    → step_insn p rights (Arith Mulld r r (suc r) false false) s
+      ≡ done (record (set_gpr r (s.gpr r * s.gpr (suc r) % 2 ^ 64) s) { cia = next s })
+unfolding step_insn perform call_level wraps allowed access_of destination next set_gpr execute arith arith_sum is_sum carries addends add3 product complement when
+step_multiply p rights r s = refl
+
+pub step_multiply_high : (p : Profile) (rights : Rights) (r : ℕ) (s : Core)
+    → step_insn p rights (Arith Mulhdu r r (suc r) false false) s
+      ≡ done (record (set_gpr r (s.gpr r * s.gpr (suc r) / 2 ^ 64) s) { cia = next s })
+unfolding step_insn perform call_level wraps allowed access_of destination next set_gpr execute arith arith_sum is_sum carries addends add3 product complement when
+step_multiply_high p rights r s = refl
+
+-- the quotient, whatever the profile says of a zero divisor: there is none here
+pub step_divide : (p : Profile) (rights : Rights) (r : ℕ) (s : Core)
+    → 0 < s.gpr (suc r)
+    → step_insn p rights (Arith Divdu r r (suc r) false false) s
+      ≡ done (record (set_gpr r (s.gpr r / s.gpr (suc r)) s) { cia = next s })
+unfolding step_insn perform call_level wraps allowed access_of destination next set_gpr execute arith arith_sum is_sum carries addends add3 product complement when no_quotient
+step_divide p rights r s pos = grind pos
+
+pub step_and : (p : Profile) (rights : Rights) (r : ℕ) (s : Core)
+    → step_insn p rights (Logic And r r (suc r) false) s
+      ≡ done (record (set_gpr r (bit_and (s.gpr r) (s.gpr (suc r))) s) { cia = next s })
+unfolding step_insn perform call_level wraps allowed access_of destination next set_gpr execute logic logic_value when
+step_and p rights r s = refl
+
+pub step_or : (p : Profile) (rights : Rights) (r : ℕ) (s : Core)
+    → step_insn p rights (Logic Or r r (suc r) false) s
+      ≡ done (record (set_gpr r (bit_or (s.gpr r) (s.gpr (suc r))) s) { cia = next s })
+unfolding step_insn perform call_level wraps allowed access_of destination next set_gpr execute logic logic_value when
+step_or p rights r s = refl
+
+pub step_xor : (p : Profile) (rights : Rights) (r : ℕ) (s : Core)
+    → step_insn p rights (Logic Xor r r (suc r) false) s
+      ≡ done (record (set_gpr r (bit_xor (s.gpr r) (s.gpr (suc r))) s) { cia = next s })
+unfolding step_insn perform call_level wraps allowed access_of destination next set_gpr execute logic logic_value when
+step_xor p rights r s = refl
+
+-- ---- one operand
+
+-- the low 8 or 16 digits
+pub step_low : (p : Profile) (rights : Rights) (r k : ℕ) (s : Core)
+    → step_insn p rights (Imm AndiDot r r (2 ^ k - 1)) s
+      ≡ done (record (execute p (Imm AndiDot r r (2 ^ k - 1)) s) { cia = next s })
+unfolding step_insn perform call_level wraps allowed access_of destination
+step_low p rights r k s = refl
+
+pub low_went :
+    (p : Profile) (rights : Rights) (text : Text) (r k a : ℕ) (s : Core)
+    → s.gpr r ≡ a
+    → Lies text s.cia (Imm AndiDot r r (2 ^ k - 1) ∷ [])
+    → HasCode text rights s.bytes
+    → Went p rights (Imm AndiDot r r (2 ^ k - 1) ∷ []) r 1 (a % 2 ^ k) s
+unfolding next execute when set_gpr imm_records imm_value record_result set_cr_field
+low_went p rights text r k a s at_a lies has =
+    let i : Insn = Imm AndiDot r r (2 ^ k - 1) in
+    let t : Core = record (execute p i s) { cia = next s } in
+    went_straight p rights text (i ∷ []) r 1 (a % 2 ^ k) s t
+      (go i [] s t t (step_low p rights r k s) refl refl (stop t)) lies has
+      (grind (at_a, bit_and-two-pow-sub-one k a)) (λ j low. grind low) (λ j high. grind high)
+      refl refl refl
+
+-- the low 32 digits
+pub step_low32 : (p : Profile) (rights : Rights) (r : ℕ) (s : Core)
+    → s.gpr r < 2 ^ 64
+    → step_insn p rights (Rotate Rldicl r r 0 32 false) s
+      ≡ done (record (set_gpr r (s.gpr r % 2 ^ 32) s) { cia = next s })
+unfolding step_insn perform call_level wraps allowed access_of destination next set_gpr execute when rotate_value rotl mask
+step_low32 p rights r s small =
+    ap (λ v. done (record (set_gpr r v s) { cia = next s }))
+      (ap (λ x. bit_and x (2 ^ 32 - 1)) (omega small) ∙ bit_and-two-pow-sub-one 32 (s.gpr r))
+
+pub step_sign : (p : Profile) (rights : Rights) (r : ℕ) (s : Core)
+    → (step_insn p rights (Unary Extsb r r false) s
+        ≡ done (record (set_gpr r (sext 8 (s.gpr r)) s) { cia = next s }))
+      × (step_insn p rights (Unary Extsh r r false) s
+        ≡ done (record (set_gpr r (sext 16 (s.gpr r)) s) { cia = next s }))
+      × (step_insn p rights (Unary Extsw r r false) s
+        ≡ done (record (set_gpr r (sext 32 (s.gpr r)) s) { cia = next s }))
+unfolding step_insn perform call_level wraps allowed access_of destination next set_gpr execute when unary_value
+step_sign p rights r s = (refl, refl, refl)
+
+pub step_ones : (p : Profile) (rights : Rights) (r : ℕ) (s : Core)
+    → step_insn p rights (Unary Popcntd r r false) s
+      ≡ done (record (set_gpr r (ones 64 (s.gpr r)) s) { cia = next s })
+unfolding step_insn perform call_level wraps allowed access_of destination next set_gpr execute when unary_value
+step_ones p rights r s = refl

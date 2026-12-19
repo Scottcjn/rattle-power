@@ -1,0 +1,6 @@
+mutant 1 (Arith Subfc (suc r) r (suc r) false false): check exit 1; commands whose bytes differ: 30; exit programs whose status differs: 0
+mutant 2 (Imm AndiDot (suc r) (suc r) 127 ∷ Logic (cond left Sld Srd)): check exit 1; commands whose bytes differ: 9; exit programs whose status differs: 0
+mutant 3 (unary_code (sign_extend_from Bits16) r = Count Extsb r r false): check exit 1; commands whose bytes differ: 6; exit programs whose status differs: 0
+mutant 4 (binary_code subtract r = Arith Subf r r (suc r) false false): check exit 1; commands whose bytes differ: 21; exit programs whose status differs: 0
+mutant 5 ((load_constant 4 status ++ (Sc 0 ∷ []))): check exit 1; commands whose bytes differ: 0; exit programs whose status differs: 497
+mutant 6 ((Store Eight 5 3 0 ∷ Store Eight 4 3 8 ∷ [])): check exit 1; commands whose bytes differ: 152; exit programs whose status differs: 0

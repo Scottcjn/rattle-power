@@ -1,0 +1,14 @@
+// Copyright 2026 Elyan Labs
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Lab-written: an explicit panic. It prints "panicked" and its text, and ends with the signal of
+// the runtime's `Panic` routine.
+#![dialect(Rust)]
+
+fn check(n: u8) -> u8 {
+    if n > 3 {
+        panic!("lab control: n is over 3");
+    }
+    n
+}
+
+fn main() -> u8 { check(7) }

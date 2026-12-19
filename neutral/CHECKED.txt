@@ -1,0 +1,21 @@
+$ tools/check.sh antt <unmodified upstream copy>/rattle <work> --no-cache
+2026-12-19T09:43:15Z
+./src/Neutral.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Joins.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Lib.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+./src/LongDivision.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Owed.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Seat.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+./antt-project.json: 69 libraries checked together: 2761 module(s), 51480 declaration(s) admitted, 0 not, in 38.64 s
+exit status: 0
+
+$ tools/check.sh antt <upstream copy + neutral-follows.RunsX86.patch + executes-threaded.RunsX86.patch + public-helpers.RunsX86.patch + in-frame-pub.RunsX86.patch>/rattle <work> --no-cache
+2026-12-19T09:43:54Z
+./src/Neutral.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Joins.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Lib.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+./src/LongDivision.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Owed.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Seat.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+./antt-project.json: 69 libraries checked together: 2761 module(s), 51482 declaration(s) admitted, 0 not, in 40.75 s
+exit status: 0

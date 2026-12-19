@@ -1,0 +1,73 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- THEOREM `enters_a64`: upstream's `prologue_runs` after its test against the stack limit, for the A64
+-- code. From the state at a function's entry, where the image holds the A64 opening, then the spills, then
+-- the framed code of upstream's `receive_all` command, the goal is reached, in upstream's `Reaches`, if it
+-- is reached from every core at the end of that code that is upstream's `Ready` for the function's body,
+-- with the arguments as its locals. It joins `entering_reaches_a64` (A64Slice.Opens) and `receives_a64`
+-- (A64Slice.Receive); their hypotheses are listed there.
+use A64.Frame.Open as Open
+use A64.Frame.Rest as Rest
+from A64.Proc.Backend use IsPlaced
+from A64.Proc.Framed use framed_code
+from A64.Proc.Reaches use Placed
+from A64.Theorem use len
+from A64Slice.Opens use entering_reaches_a64
+from A64Slice.Receive use receives_a64
+from A64Slice.Seat use Call, activation_of
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Lemmas.Running use From, Goal, the_processor
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Machine use Core
+from RattleDenotation.Context use have_types
+from RattleFunction.Simulation use Reaches
+from RattleMini.Statements.Calls use receive_all
+from RattleMini.Words use Command
+from RattleMiniProof.Activation.Trees use world_on
+from RattleMiniProof.Control.Entering.Opening use first_heap
+from RattleMiniProof.Control.Entering.Start use outermost
+from RattleMiniProof.Host use runner_of
+from RattleMiniProof.Invariant use Activation, Ready
+from RattleNeutral.Seat use Seat
+from native.List use get_elem?, length
+from std.Bool use true
+from std.Option use some
+from std.Path use ◌≡◌
+
+mod _ {linked : Linked} {seat : Seat linked} (call : Call seat)
+    {goal : Goal (runner_of (activation_of call).host)} where
+  abbrev this : Activation linked
+  this = activation_of call
+
+  abbrev pc : ℕ
+  pc = call.start.cpu.registers.pc
+
+  pub enters_a64 : (command : Command) (quads over : ℕ)
+      → have_types this.context this.site.arguments this.f.parameters ≡ true
+      → receive_all this.plan (length this.f.parameters) ≡ some command
+      → Placed seat.setting.image pc (Open.opening call.plan.size quads over)
+      → Placed seat.setting.image (pc + 48) Rest.spills
+      → IsPlaced seat.setting.image (framed_code seat.places command) (pc + 76)
+      → pc % 4 ≡ 0
+      → call.plan.size + 8 < 4096
+      → pc - 4 * quads ≡ linked.start
+      → linked.start < 2 ^ 64
+      → quads + 8 ≤ 2 ^ 18
+      → over < 2 ^ 18
+      → 4 * quads ≤ pc
+      → pc + 4 * over + 76 < 2 ^ 64
+      → (goal.steps ≤ call.start.steps) × (goal.instructions ≤ call.start.instructions)
+      → ((t : Core)
+          → Ready this (outermost this) (get_elem? this.site.arguments) this.start.memory t
+          → From goal
+              (world_on this call.start.frames call.start.thread (first_heap this))
+              (pc + 76 + 4 * len (framed_code seat.places command))
+              t)
+      → Reaches (the_processor (runner_of this.host)) seat.setting goal.Holds call.start
+  enters_a64 command quads over typed found placed at_spills at_command aligned small_size at
+        small_start h_quads h_over h_back h_end counts rest =
+      entering_reaches_a64 call (length this.f.parameters) quads over placed at_spills aligned
+        small_size at small_start h_quads h_over h_back h_end counts
+        λ t opened. receives_a64 command (pc + 76) t typed found at_command opened rest

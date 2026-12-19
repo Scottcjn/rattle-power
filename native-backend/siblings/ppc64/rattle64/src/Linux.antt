@@ -1,0 +1,112 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The system call convention of Linux on 64-bit POWER, for the `sc` instruction with LEV 0,
+-- far enough to say what a program asks of the kernel when it ends itself.
+--
+-- The model stops at `sc`: `step` gives `system_call lev s`, where s is the state at the
+-- instruction, with `cia` after it. What follows is how that state is read as a request,
+-- and what a kernel that keeps the convention answers. The kernel is no part of the model:
+-- `Kernel` is a record of what is assumed about it, and a theorem that takes one says so in
+-- its statement. Nothing here is an axiom.
+
+from PPC64.Bits use put, test
+from PPC64.Core use Core
+from PPC64.Machine use Outcome, done, fault, stuck, system_call
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from native.Bool use eqb
+from std.Bool use Bool, false, true
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- What the program asks for: the call's number is in register 0 and its arguments are in
+-- registers 3 to 8.
+pub record Request : Type 0 where
+  pub number : ℕ
+  pub first : ℕ
+  pub second : ℕ
+  pub third : ℕ
+  pub fourth : ℕ
+  pub fifth : ℕ
+  pub sixth : ℕ
+
+unfoldable pub request : Core → Request
+request s = record {
+  number = s.gpr 0;
+  first = s.gpr 3;
+  second = s.gpr 4;
+  third = s.gpr 5;
+  fourth = s.gpr 6;
+  fifth = s.gpr 7;
+  sixth = s.gpr 8;
+}
+
+-- What the kernel does with a request.
+pub data Answer : Type 0 where
+  -- the call gave this value
+  gives : (value : ℕ) → Answer
+  -- the call failed; the number is the error's, and is positive
+  fails : (error : ℕ) → Answer
+  -- the process is over, and this is the status that its parent is told
+  ends : (status : ℕ) → Answer
+
+-- digit 28 of CR is the summary overflow digit of field 0
+abbrev pub failed_digit : ℕ
+failed_digit = 28
+
+-- The state in which the program goes on after a call that came back. Register 3 holds the
+-- value, or the error's number; the summary overflow digit of CR field 0 says which. The
+-- convention lets the kernel change registers 0 and 4 to 12, CTR, XER and the other digits
+-- of CR fields 0, 1 and 5 to 7: `changed` is the state with whatever it left there, and
+-- only what the convention fixes is taken from here.
+unfoldable pub resumed : (at_call changed : Core) → Answer → Option Core
+resumed s changed (gives value) =
+    some (record changed { gpr = λ i. elim (eqb i 3) [ true ↦ value | false ↦ changed.gpr i ];
+                           cr = put failed_digit false changed.cr; cia = s.cia; bytes = changed.bytes })
+resumed s changed (fails error) =
+    some (record changed { gpr = λ i. elim (eqb i 3) [ true ↦ error | false ↦ changed.gpr i ];
+                           cr = put failed_digit true changed.cr; cia = s.cia; bytes = changed.bytes })
+resumed s changed (ends status) = none
+
+pub resumed_gives : (s changed : Core) (value : ℕ) (t : Core)
+    → resumed s changed (gives value) ≡ some t
+    → changed.cr < 2 ^ 32
+    → (t.gpr 3 ≡ value) × (test failed_digit t.cr ≡ false) × (t.cia ≡ s.cia)
+unfolding resumed put test
+resumed_gives s changed value t e small = grind (e, small)
+
+pub resumed_fails : (s changed : Core) (error : ℕ) (t : Core)
+    → resumed s changed (fails error) ≡ some t
+    → changed.cr < 2 ^ 32
+    → (t.gpr 3 ≡ error) × (test failed_digit t.cr ≡ true) × (t.cia ≡ s.cia)
+unfolding resumed put test
+resumed_fails s changed error t e small = grind (e, small)
+
+-- `exit_group` on 64-bit POWER
+abbrev pub exit_group : ℕ
+exit_group = 234
+
+-- What is assumed of the kernel: it answers each request, and it answers `exit_group` by
+-- ending the process with the low eight digits of the first argument as the status.
+pub record Kernel : Type 0 where
+  pub answer : Core → Answer
+  pub exit_ends : (s : Core) → s.gpr 0 ≡ exit_group → answer s ≡ ends (s.gpr 3 % 256)
+
+-- How a run that stopped is over, if it is: only a system call can end the process here.
+unfoldable pub ending : Kernel → Outcome → Option ℕ
+ending kernel (system_call lev s) =
+    elim (eqb lev 0) [
+    | true ↦ elim (kernel.answer s) [ gives value ↦ none | fails error ↦ none | ends status ↦ some status ]
+    | false ↦ none
+    ]
+ending kernel (done s) = none
+ending kernel (fault s) = none
+ending kernel (stuck s) = none
+
+pub exit_group_ends : (kernel : Kernel) (s : Core) (status : ℕ)
+    → s.gpr 0 ≡ exit_group
+    → s.gpr 3 ≡ status
+    → ending kernel (system_call 0 s) ≡ some (status % 256)
+unfolding ending
+exit_group_ends kernel s status number first =
+    rw (kernel.exit_ends s number, first) refl

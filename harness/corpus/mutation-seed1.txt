@@ -1,0 +1,23 @@
+CA32 computed as CA                        3393 disagreements
+OV32 computed as OV                        1981 disagreements
+overflow does not set SO                   1001 disagreements
+CR0 SO bit not copied from XER            17519 disagreements
+Rc compares unsigned                      11555 disagreements
+addi/addis: r0 not special                   80 disagreements
+isel: r0 not special                         32 disagreements
+shift count uses 6 bits not 7               997 disagreements
+srad: CA ignores shifted-out bits           123 disagreements
+sradi: CA32 not set with CA                 502 disagreements
+mask does not wrap                         1057 disagreements
+rldic mask end ignores shift                854 disagreements
+cmp ignores L                               178 disagreements
+cmpli sign-extends immediate                218 disagreements
+mulld overflow from 32-bit range            301 disagreements
+mulhd as unsigned                           723 disagreements
+divd rounds toward minus infinity           950 disagreements
+subfe uses RA not ~RA                      3440 disagreements
+mtcrf writes all fields                     590 disagreements
+cnttzd of zero gives 63                       8 disagreements
+extsw as extsh                              509 disagreements
+andis. does not record                      394 disagreements
+22 mutations, 0 not detected

@@ -1,0 +1,4 @@
+GNU assembler (GNU Binutils for Ubuntu) 2.46
+78738 list rows, 76246 distinct instruction words, 118 table rows
+check 1 (objdump -M no-aliases of the harness's words): 0 mismatches
+check 2 (as of the harness's text): 0 mismatches; plus 1280 bitmask immediates with ignored rotate bits set, which as encodes with those bits clear (expected, see docstring)

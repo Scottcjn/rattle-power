@@ -1,0 +1,2 @@
+./antt-project.json: 73 libraries checked together: 2805 module(s), 65 with errors, 51527 declaration(s) admitted, 430 not, in 3.61 s
+43

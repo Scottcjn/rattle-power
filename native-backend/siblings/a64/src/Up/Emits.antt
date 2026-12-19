@@ -1,0 +1,593 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Every word that the compiler of Up.Code emits is the word of an instruction of the small machine
+-- (A64.Small.Instructions), with its fields in range: so `decodes`, `executes`, `not_stuck` and `runs` of
+-- A64.Small speak of all the code the compiler produces.
+from A64.Compile use compile, enc_bin, enc_movk, enc_movz
+use A64.Expr
+from A64.Expr use Op, const
+use A64.Small.Instructions
+from A64.Small.Instructions use
+    AddImm, Alu, Compare, Divide, Extend, Half, Instruction, IsValid, Jump, JumpIfZero,
+    LeadingZeros, LowBit, Movk, Movz, Mul, MulHigh, MulSub, Q0, Q1, Q2, Q3, Reverse, Set, ShiftLeft,
+    ShiftRight, ShiftRightSigned, SignExtend, SubImm, alu_word, encode, extend_word, load_word,
+    sign_extend_word, store_word
+from A64.Theorem use len, len_append
+from A64.Up.Code use
+    Compiles, Covered, backward_body, backward_part, binary_code, command_code, compare_body,
+    compare_post, compare_step, compare_tail, enc_addi, enc_b, enc_back, enc_cbz, enc_cmp, enc_cset,
+    enc_load, enc_msub, enc_one, enc_sbfm, enc_store, enc_subi, enc_two, enc_ubfm, enc_umulh,
+    fill_body, fork, forward_body, height, log_size, loop, move_tail, ones_loop, unary_code,
+    word_code
+from A64.Up.Run use len_fork
+from A64.Up.Words use height_pos
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Instructions use Bits16, Bits32, Bits64, Bits8, Width
+from Rattle.assembler.specs.Machine use bit_count
+from RattleMini.Item use Places
+from RattleMini.Words use
+    Binary, Command, Unary, Word, above, add, address_of, and, below, binary, branch, choose,
+    compare_bytes, copy, count_ones, divide, fill_bytes, is_below, is_equal, is_less, leading_zeros,
+    load, long_quotient, long_remainder, move_bytes, multiply, multiply_high, number, or, remainder,
+    shift_left, shift_right, shift_right_signed, sign_extend_from, skip, spread, store, store_long,
+    subtract, then, thread_pointer, trailing_zeros, unary, xor, zero_extend
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- the word w is the word of a small-machine instruction whose fields are in range
+pub record IsInstruction (w : ℕ) : Type 0 where
+  pub instruction : Instruction
+  pub is_valid : IsValid instruction
+  pub word : w ≡ encode instruction
+
+pub Emitted : List ℕ → Type 0
+Emitted [] = Unit {0}
+Emitted (w ∷ ws) = IsInstruction w × Emitted ws
+
+nil : Emitted []
+unfolding Emitted
+nil = tt
+
+cons : {w : ℕ} {ws : List ℕ} → IsInstruction w → Emitted ws → Emitted (w ∷ ws)
+unfolding Emitted
+cons i rest = (i, rest)
+
+pub emit_append : (xs ys : List ℕ) → Emitted xs → Emitted ys → Emitted (xs ++ ys)
+unfolding Emitted
+emit_append [] ys a b = b
+emit_append (x ∷ xs) ys a b = (a.0, emit_append xs ys a.1 b)
+
+one : (w : ℕ) → IsInstruction w → Emitted [ w ]
+one w i = cons i nil
+
+is_bin : (o : Op) (rd rn rm : ℕ) → rd ≤ 30 → rn ≤ 30 → rm ≤ 30 → IsInstruction (enc_bin o rd rn rm)
+unfolding enc_bin encode alu_word
+is_bin Expr.add rd rn rm h1 h2 h3 = record {
+  instruction = Alu Instructions.Add rd rn rm;
+  is_valid = (h1, h2, h3);
+  word = grind;
+}
+is_bin Expr.sub rd rn rm h1 h2 h3 = record {
+  instruction = Alu Instructions.Sub rd rn rm;
+  is_valid = (h1, h2, h3);
+  word = grind;
+}
+is_bin Expr.mul rd rn rm h1 h2 h3 = record {
+  instruction = Mul rd rn rm;
+  is_valid = (h1, h2, h3);
+  word = grind;
+}
+is_bin Expr.and rd rn rm h1 h2 h3 = record {
+  instruction = Alu Instructions.And rd rn rm;
+  is_valid = (h1, h2, h3);
+  word = grind;
+}
+is_bin Expr.or rd rn rm h1 h2 h3 = record {
+  instruction = Alu Instructions.Orr rd rn rm;
+  is_valid = (h1, h2, h3);
+  word = grind;
+}
+is_bin Expr.xor rd rn rm h1 h2 h3 = record {
+  instruction = Alu Instructions.Eor rd rn rm;
+  is_valid = (h1, h2, h3);
+  word = grind;
+}
+
+const_emits : (n d : ℕ) → d ≤ 29 → Emitted (compile (const n) d)
+unfolding compile enc_movz enc_movk encode
+const_emits n d h =
+    cons
+      (record {
+        instruction = Movz (suc d) (n % 65536) Q0;
+        is_valid = (omega, omega);
+        word = grind;
+      })
+      (cons
+        (record {
+          instruction = Movk (suc d) (n / 65536 % 65536) Q1;
+          is_valid = (omega, omega);
+          word = grind;
+        })
+        (cons
+          (record {
+            instruction = Movk (suc d) (n / 4294967296 % 65536) Q2;
+            is_valid = (omega, omega);
+            word = grind;
+          })
+          (cons
+            (record {
+              instruction = Movk (suc d) (n / 281474976710656 % 65536) Q3;
+              is_valid = (omega, omega);
+              word = grind;
+            })
+            nil)))
+
+is_two : (rd rn rm : ℕ)
+    → rd ≤ 30
+    → rn ≤ 30
+    → rm ≤ 30
+    → IsInstruction (enc_two 2 rd rn rm)
+      × IsInstruction (enc_two 8 rd rn rm)
+      × IsInstruction (enc_two 9 rd rn rm)
+      × IsInstruction (enc_two 10 rd rn rm)
+      × IsInstruction (enc_umulh rd rn rm)
+unfolding enc_two enc_umulh encode
+is_two rd rn rm h1 h2 h3 =
+    (record { instruction = Divide rd rn rm; is_valid = (h1, h2, h3); word = grind },
+      record { instruction = ShiftLeft rd rn rm; is_valid = (h1, h2, h3); word = grind },
+      record { instruction = ShiftRight rd rn rm; is_valid = (h1, h2, h3); word = grind },
+      record { instruction = ShiftRightSigned rd rn rm; is_valid = (h1, h2, h3); word = grind },
+      record { instruction = MulHigh rd rn rm; is_valid = (h1, h2, h3); word = grind })
+
+is_one : (rd rn : ℕ)
+    → rd ≤ 30
+    → rn ≤ 30
+    → IsInstruction (enc_one 0 rd rn)
+      × IsInstruction (enc_one 4 rd rn)
+      × IsInstruction (enc_ubfm rd rn 0 0)
+      × IsInstruction (enc_ubfm rd rn 1 63)
+      × IsInstruction (enc_cmp rd rn)
+unfolding enc_one enc_ubfm enc_cmp encode
+is_one rd rn h1 h2 = (record { instruction = Reverse rd rn; is_valid = (h1, h2); word = grind },
+    record { instruction = LeadingZeros rd rn; is_valid = (h1, h2); word = grind },
+    record { instruction = LowBit rd rn; is_valid = (h1, h2); word = grind },
+    record { instruction = Half rd rn; is_valid = (h1, h2); word = grind },
+    record { instruction = Compare rd rn; is_valid = (h1, h2); word = grind })
+
+is_msub :
+    (rd rn rm ra : ℕ) → rd ≤ 30 → rn ≤ 30 → rm ≤ 30 → ra ≤ 30 → IsInstruction (enc_msub rd rn rm ra)
+unfolding enc_msub encode
+is_msub rd rn rm ra h1 h2 h3 h4 = record {
+  instruction = MulSub rd rn rm ra;
+  is_valid = (h1, h2, h3, h4);
+  word = grind;
+}
+
+is_extend : (w : Width) (rd rn : ℕ)
+    → rd ≤ 30
+    → rn ≤ 30
+    → IsInstruction (enc_ubfm rd rn 0 (bit_count w - 1))
+      × IsInstruction (enc_sbfm rd rn 0 (bit_count w - 1))
+unfolding enc_ubfm enc_sbfm encode extend_word sign_extend_word
+is_extend Bits8 rd rn h1 h2 =
+    (record { instruction = Extend Instructions.Bits8 rd rn; is_valid = (h1, h2); word = grind },
+      record {
+        instruction = SignExtend Instructions.Bits8 rd rn;
+        is_valid = (h1, h2);
+        word = grind;
+      })
+is_extend Bits16 rd rn h1 h2 =
+    (record { instruction = Extend Instructions.Bits16 rd rn; is_valid = (h1, h2); word = grind },
+      record {
+        instruction = SignExtend Instructions.Bits16 rd rn;
+        is_valid = (h1, h2);
+        word = grind;
+      })
+is_extend Bits32 rd rn h1 h2 =
+    (record { instruction = Extend Instructions.Bits32 rd rn; is_valid = (h1, h2); word = grind },
+      record {
+        instruction = SignExtend Instructions.Bits32 rd rn;
+        is_valid = (h1, h2);
+        word = grind;
+      })
+is_extend Bits64 rd rn h1 h2 =
+    (record { instruction = Extend Instructions.Bits64 rd rn; is_valid = (h1, h2); word = grind },
+      record {
+        instruction = SignExtend Instructions.Bits64 rd rn;
+        is_valid = (h1, h2);
+        word = grind;
+      })
+
+is_cset : (rd c : ℕ) → rd ≤ 30 → c < 16 → IsInstruction (enc_cset rd c)
+unfolding enc_cset encode
+is_cset rd c h1 h2 = record { instruction = Set rd c; is_valid = (h1, h2); word = grind }
+
+is_cbz : (rt over : ℕ) → rt ≤ 30 → over < 524288 → IsInstruction (enc_cbz rt over)
+unfolding enc_cbz encode
+is_cbz rt over h1 h2 = record {
+  instruction = JumpIfZero rt over;
+  is_valid = (h1, h2);
+  word = grind;
+}
+
+is_b : (over : ℕ) → over < 67108864 → IsInstruction (enc_b over)
+unfolding enc_b encode
+is_b over h = record { instruction = Jump over; is_valid = h; word = grind }
+
+-- a jump backward is the jump whose 26-bit field is the two's complement of the distance
+is_back : (back : ℕ) → 1 ≤ back → back ≤ 67108864 → IsInstruction (enc_back back)
+unfolding enc_back encode
+is_back back h1 h2 = record { instruction = Jump (67108864 - back); is_valid = omega; word = omega }
+
+is_addi : (rd rn imm : ℕ)
+    → rd ≤ 31
+    → rn ≤ 31
+    → imm < 4096
+    → IsInstruction (enc_addi rd rn imm) × IsInstruction (enc_subi rd rn imm)
+unfolding enc_addi enc_subi encode
+is_addi rd rn imm h1 h2 h3 =
+    (record { instruction = AddImm rd rn imm; is_valid = (h1, h2, h3); word = grind },
+      record { instruction = SubImm rd rn imm; is_valid = (h1, h2, h3); word = grind })
+
+is_load : (w : Width) (rt rn : ℕ) → rt ≤ 30 → rn ≤ 31 → IsInstruction (enc_load w rt rn)
+unfolding enc_load log_size encode load_word
+is_load Bits8 rt rn h1 h2 = record {
+  instruction = Instructions.Load Instructions.Bits8 rt rn 0;
+  is_valid = (h1, h2, omega);
+  word = grind;
+}
+is_load Bits16 rt rn h1 h2 = record {
+  instruction = Instructions.Load Instructions.Bits16 rt rn 0;
+  is_valid = (h1, h2, omega);
+  word = grind;
+}
+is_load Bits32 rt rn h1 h2 = record {
+  instruction = Instructions.Load Instructions.Bits32 rt rn 0;
+  is_valid = (h1, h2, omega);
+  word = grind;
+}
+is_load Bits64 rt rn h1 h2 = record {
+  instruction = Instructions.Load Instructions.Bits64 rt rn 0;
+  is_valid = (h1, h2, omega);
+  word = grind;
+}
+
+is_store : (w : Width) (rt rn index : ℕ)
+    → rt ≤ 30
+    → rn ≤ 31
+    → index < 4096
+    → IsInstruction (enc_store w rt rn index)
+unfolding enc_store log_size encode store_word
+is_store Bits8 rt rn index h1 h2 h3 = record {
+  instruction = Instructions.Store Instructions.Bits8 rt rn index;
+  is_valid = (h1, h2, h3);
+  word = grind;
+}
+is_store Bits16 rt rn index h1 h2 h3 = record {
+  instruction = Instructions.Store Instructions.Bits16 rt rn index;
+  is_valid = (h1, h2, h3);
+  word = grind;
+}
+is_store Bits32 rt rn index h1 h2 h3 = record {
+  instruction = Instructions.Store Instructions.Bits32 rt rn index;
+  is_valid = (h1, h2, h3);
+  word = grind;
+}
+is_store Bits64 rt rn index h1 h2 h3 = record {
+  instruction = Instructions.Store Instructions.Bits64 rt rn index;
+  is_valid = (h1, h2, h3);
+  word = grind;
+}
+
+ones_emit : (n r : ℕ) → r ≤ 15 → Emitted (ones_loop n r)
+unfolding ones_loop
+ones_emit zero r h = nil
+ones_emit (suc n) r h = cons ((is_one 17 r omega omega).2) (
+    cons (is_bin Expr.add 16 16 17 omega omega omega)
+      (cons ((is_one r r omega omega).3) (ones_emit n r h)))
+
+unary_emits : (op : Unary) (r : ℕ) → r ≤ 15 → Emitted (unary_code op r)
+unfolding unary_code
+unary_emits (zero_extend w) r h = one _ (is_extend w r r omega omega).0
+unary_emits (sign_extend_from w) r h = one _ (is_extend w r r omega omega).1
+unary_emits leading_zeros r h = one _ (is_one r r omega omega).1
+unary_emits trailing_zeros r h =
+    cons ((is_one r r omega omega).0) (cons ((is_one r r omega omega).1) nil)
+unary_emits count_ones r h = cons (is_bin Expr.sub 16 r r omega omega omega) (
+    emit_append (ones_loop 64 r) [ enc_ubfm r 16 0 63 ] (ones_emit 64 r h)
+      (one _ (is_extend Bits64 r 16 omega omega).0))
+
+binary_emits : (op : Binary) (r : ℕ) → r ≤ 14 → Emitted (binary_code op r)
+unfolding binary_code
+binary_emits add r h = one _ (is_bin Expr.add r r (suc r) omega omega omega)
+binary_emits subtract r h = one _ (is_bin Expr.sub r r (suc r) omega omega omega)
+binary_emits multiply r h = one _ (is_bin Expr.mul r r (suc r) omega omega omega)
+binary_emits multiply_high r h = one _ (is_two r r (suc r) omega omega omega).4
+binary_emits divide r h = one _ (is_two r r (suc r) omega omega omega).0
+binary_emits remainder r h =
+    cons ((is_two 16 r (suc r) omega omega omega).0)
+      (cons (is_msub r 16 (suc r) r omega omega omega omega) nil)
+binary_emits and r h = one _ (is_bin Expr.and r r (suc r) omega omega omega)
+binary_emits or r h = one _ (is_bin Expr.or r r (suc r) omega omega omega)
+binary_emits xor r h = one _ (is_bin Expr.xor r r (suc r) omega omega omega)
+binary_emits shift_left r h = one _ (is_two r r (suc r) omega omega omega).1
+binary_emits shift_right r h = one _ (is_two r r (suc r) omega omega omega).2
+binary_emits shift_right_signed r h = one _ (is_two r r (suc r) omega omega omega).3
+binary_emits is_equal r h =
+    cons ((is_one r (suc r) omega omega).4) (cons (is_cset r 1 omega omega) nil)
+binary_emits is_below r h =
+    cons ((is_one r (suc r) omega omega).4) (cons (is_cset r 2 omega omega) nil)
+binary_emits is_less r h =
+    cons ((is_one r (suc r) omega omega).4) (cons (is_cset r 10 omega omega) nil)
+
+fork_emits : (r : ℕ) (first second : List ℕ)
+    → r ≤ 30
+    → len first + len second < 262144
+    → Emitted first
+    → Emitted second
+    → Emitted (fork r first second)
+unfolding fork
+fork_emits r first second h small a b =
+    cons (is_cbz r (len first + 2) h omega)
+      (emit_append first (enc_b (len second + 1) ∷ second) a (cons (is_b (len second + 1) omega) b))
+
+loop_emits :
+    (r : ℕ) (body : List ℕ) → r ≤ 30 → len body < 262144 → Emitted body → Emitted (loop r body)
+unfolding loop
+loop_emits r body h small a =
+    cons (is_cbz r (len body + 2) h omega)
+      (emit_append body [ enc_back (len body + 1) ] a (one _ (is_back (len body + 1) omega omega)))
+
+forward_emits : Emitted (loop 3 forward_body)
+forward_emits =
+    loop_emits 3 forward_body omega (unfold forward_body in unfold len in omega)
+      unfold forward_body in
+        cons (is_load Bits8 16 2 omega omega) (
+          cons (is_store Bits8 16 1 0 omega omega omega) (
+            cons ((is_addi 1 1 1 omega omega omega).0) (
+              cons ((is_addi 2 2 1 omega omega omega).0)
+                (cons ((is_addi 3 3 1 omega omega omega).1) nil))))
+
+backward_emits : Emitted (loop 3 backward_body)
+backward_emits =
+    loop_emits 3 backward_body omega (unfold backward_body in unfold len in omega)
+      unfold backward_body in
+        cons ((is_addi 1 1 1 omega omega omega).1) (
+          cons ((is_addi 2 2 1 omega omega omega).1) (
+            cons (is_load Bits8 16 2 omega omega) (
+              cons (is_store Bits8 16 1 0 omega omega omega)
+                (cons ((is_addi 3 3 1 omega omega omega).1) nil))))
+
+fill_emits : Emitted (loop 3 fill_body)
+fill_emits =
+    loop_emits 3 fill_body omega (unfold fill_body in unfold len in omega)
+      unfold fill_body in
+        cons (is_store Bits8 2 1 0 omega omega omega) (
+          cons ((is_addi 1 1 1 omega omega omega).0)
+            (cons ((is_addi 3 3 1 omega omega omega).1) nil))
+
+move_emits : Emitted move_tail
+unfolding move_tail backward_part
+move_emits = cons ((is_addi 4 2 0 omega omega omega).0) (
+    cons ((is_addi 5 1 0 omega omega omega).0) (
+      emit_append (binary_code is_below 4) (fork 4 backward_part (loop 3 forward_body))
+        (binary_emits is_below 4 omega)
+        (fork_emits 4 backward_part (loop 3 forward_body) omega
+          (unfold backward_part in
+            unfold loop in unfold backward_body in unfold forward_body in unfold len in omega)
+          (cons (is_bin Expr.add 1 1 3 omega omega omega)
+            (cons (is_bin Expr.add 2 2 3 omega omega omega) backward_emits))
+          forward_emits)))
+
+compare_emits : (p : ℕ) → p ≤ 12 → Emitted (compare_tail p)
+unfolding compare_tail compare_body compare_step compare_post
+compare_emits p h =
+    let step : Emitted (compare_step p) = cons (is_load Bits8 (suc (suc (suc p))) p omega omega) (
+      cons (is_load Bits8 17 (suc p) omega omega)
+        (cons (is_bin Expr.sub 16 (suc (suc (suc p))) 17 omega omega omega) nil)) in
+    let body : Emitted (compare_body p) =
+      emit_append (fork 16 [] (compare_step p))
+        [ enc_addi p p 1, enc_addi (suc p) (suc p) 1, enc_subi (suc (suc p)) (suc (suc p)) 1 ]
+        (fork_emits 16 [] (compare_step p) omega (unfold len in omega) nil step)
+        (cons ((is_addi p p 1 omega omega omega).0) (
+          cons ((is_addi (suc p) (suc p) 1 omega omega omega).0)
+            (cons ((is_addi (suc (suc p)) (suc (suc p)) 1 omega omega omega).1) nil))) in
+    let post : Emitted (compare_post p) = cons ((is_addi p 16 0 omega omega omega).0) (
+      cons ((is_addi (suc p) p 0 omega omega omega).0) (
+        emit_append (compile (const 63) (suc p))
+          (binary_code shift_right (suc p)
+            ++ ([ enc_addi (suc (suc p)) p 0 ]
+                ++ ([ enc_bin Expr.add p (suc p) (suc p) ]
+                    ++ (binary_code is_below (suc p) ++ [ enc_bin Expr.sub p (suc p) p ]))))
+          (const_emits 63 (suc p) omega)
+          (emit_append (binary_code shift_right (suc p))
+            ([ enc_addi (suc (suc p)) p 0 ]
+              ++ ([ enc_bin Expr.add p (suc p) (suc p) ]
+                  ++ (binary_code is_below (suc p) ++ [ enc_bin Expr.sub p (suc p) p ])))
+            (binary_emits shift_right (suc p) omega)
+            (cons ((is_addi (suc (suc p)) p 0 omega omega omega).0) (
+              cons (is_bin Expr.add p (suc p) (suc p) omega omega omega) (
+                emit_append (binary_code is_below (suc p)) [ enc_bin Expr.sub p (suc p) p ]
+                  (binary_emits is_below (suc p) omega)
+                  (one _ (is_bin Expr.sub p (suc p) p omega omega omega)))))))) in
+    cons (is_bin Expr.sub 16 (suc (suc p)) (suc (suc p)) omega omega omega) (
+      emit_append (loop (suc (suc p)) (compare_body p)) (compare_post p)
+        (loop_emits (suc (suc p)) (compare_body p) omega (unfold fork in unfold len in omega) body)
+        post)
+
+address_emits : (found : Option ℕ) (d : ℕ)
+    → d ≤ 14
+    → Emitted (elim found [
+      | some offset ↦ compile (const offset) d ++ [ enc_bin Expr.add (suc d) 27 (suc d) ]
+      | none ↦ compile (const 0) d
+    ])
+address_emits (some offset) d h =
+    emit_append (compile (const offset) d) [ enc_bin Expr.add (suc d) 27 (suc d) ]
+      (const_emits offset d omega) (one _ (is_bin Expr.add (suc d) 27 (suc d) omega omega omega))
+address_emits none d h = const_emits 0 d omega
+
+-- THEOREM. The code of a covered word is made of small-machine instructions.
+pub word_emits : (places : Places) (w : Word) (d : ℕ)
+    → Covered w
+    → d + height w ≤ 15
+    → len (word_code places w d) < 262144
+    → Emitted (word_code places w d)
+unfolding word_code Covered height
+word_emits places (number n) d cov h small = const_emits n d omega
+word_emits places (below offset) d cov h small =
+    emit_append (compile (const offset) d) [ enc_bin Expr.sub (suc d) 29 (suc d) ]
+      (const_emits offset d omega) (one _ (is_bin Expr.sub (suc d) 29 (suc d) omega omega omega))
+word_emits places (above offset) d cov h small =
+    emit_append (compile (const offset) d) [ enc_bin Expr.add (suc d) 29 (suc d) ]
+      (const_emits offset d omega) (one _ (is_bin Expr.add (suc d) 29 (suc d) omega omega omega))
+word_emits places (address_of item) d cov h small = address_emits (places item) d omega
+word_emits places thread_pointer d cov h small =
+    emit_append (compile (const 0) d) [ enc_bin Expr.add (suc d) 28 (suc d) ]
+      (const_emits 0 d omega) (one _ (is_bin Expr.add (suc d) 28 (suc d) omega omega omega))
+word_emits places (load w a) d cov h small =
+    let A : List ℕ = word_code places a d in
+    let e : len (A ++ [ enc_load w (suc d) (suc d) ]) ≡ len A + len [ enc_load w (suc d) (suc d) ] =
+      len_append A [ enc_load w (suc d) (suc d) ] in
+    emit_append A [ enc_load w (suc d) (suc d) ] (word_emits places a d cov h (omega (e, small)))
+      (one _ (is_load w (suc d) (suc d) omega omega))
+word_emits places (unary op a) d cov h small =
+    let A : List ℕ = word_code places a d in
+    let e : len (A ++ unary_code op (suc d)) ≡ len A + len (unary_code op (suc d)) =
+      len_append A (unary_code op (suc d)) in
+    emit_append A (unary_code op (suc d)) (word_emits places a d cov h (omega (e, small)))
+      (unary_emits op (suc d) (omega (h, height_pos a cov)))
+word_emits places (binary op a b) d cov h small =
+    let A : List ℕ = word_code places a d in
+    let B : List ℕ = word_code places b (suc d) in
+    let e1 : len (A ++ (B ++ binary_code op (suc d))) ≡ len A + len (B ++ binary_code op (suc d)) =
+      len_append A (B ++ binary_code op (suc d)) in
+    let e2 : len (B ++ binary_code op (suc d)) ≡ len B + len (binary_code op (suc d)) =
+      len_append B (binary_code op (suc d)) in
+    emit_append A (B ++ binary_code op (suc d))
+      (word_emits places a d cov.0 (omega h) (omega (e1, e2, small)))
+      (emit_append B (binary_code op (suc d))
+        (word_emits places b (suc d) cov.1 (omega h) (omega (e1, e2, small)))
+        (binary_emits op (suc d) (omega (h, height_pos b cov.1))))
+word_emits places (choose test a b) d cov h small =
+    let T : List ℕ = word_code places test d in
+    let A : List ℕ = word_code places a d in
+    let B : List ℕ = word_code places b d in
+    let e1 : len (T ++ fork (suc d) A B) ≡ len T + len (fork (suc d) A B) =
+      len_append T (fork (suc d) A B) in
+    let e2 : len (fork (suc d) A B) ≡ len A + len B + 2 = len_fork (suc d) A B in
+    emit_append T (fork (suc d) A B)
+      (word_emits places test d cov.0 (omega h) (omega (e1, e2, small)))
+      (fork_emits (suc d) A B omega (omega (e1, e2, small))
+        (word_emits places a d cov.1 (omega h) (omega (e1, e2, small)))
+        (word_emits places b d cov.2 (omega h) (omega (e1, e2, small))))
+word_emits places (long_quotient half a b c e) d cov h small = absurd cov
+word_emits places (long_remainder half a b c e) d cov h small = absurd cov
+word_emits places (compare_bytes left right count) d cov h small =
+    let L : List ℕ = word_code places left d in
+    let R : List ℕ = word_code places right (suc d) in
+    let C : List ℕ = word_code places count (suc (suc d)) in
+    let X : List ℕ = compare_tail (suc d) in
+    let e1 : len (L ++ (R ++ (C ++ X))) ≡ len L + len (R ++ (C ++ X)) =
+      len_append L (R ++ (C ++ X)) in
+    let e2 : len (R ++ (C ++ X)) ≡ len R + len (C ++ X) = len_append R (C ++ X) in
+    let e3 : len (C ++ X) ≡ len C + len X = len_append C X in
+    emit_append L (R ++ (C ++ X))
+      (word_emits places left d cov.0 (omega h) (omega (e1, e2, e3, small)))
+      (emit_append R (C ++ X)
+        (word_emits places right (suc d) cov.1 (omega h) (omega (e1, e2, e3, small)))
+        (emit_append C X
+          (word_emits places count (suc (suc d)) cov.2 (omega h) (omega (e1, e2, e3, small)))
+          (compare_emits (suc d) (omega h))))
+
+app : (xs ys : List ℕ)
+    → (len xs < 262144 → Emitted xs)
+    → (len ys < 262144 → Emitted ys)
+    → len (xs ++ ys) < 262144
+    → Emitted (xs ++ ys)
+app xs ys f g small =
+    emit_append xs ys (f (omega (len_append xs ys, small))) (g (omega (len_append xs ys, small)))
+
+-- THEOREM. The code of a compiled command is made of small-machine instructions.
+pub command_emits : (places : Places) (c : Command)
+    → Compiles c
+    → len (command_code places c) < 262144
+    → Emitted (command_code places c)
+unfolding command_code Compiles
+command_emits places skip cov small = nil
+command_emits places (then first rest) cov small =
+    app (command_code places first) (command_code places rest) (command_emits places first cov.0)
+      (command_emits places rest cov.1) small
+command_emits places (branch test a b) cov small =
+    let A : List ℕ = command_code places a in
+    let B : List ℕ = command_code places b in
+    app (word_code places test 0) (fork 1 A B) (word_emits places test 0 cov.0 (omega cov.1))
+      (λ k.
+        fork_emits 1 A B omega (omega (len_fork 1 A B, k))
+          (command_emits places a cov.2 (omega (len_fork 1 A B, k)))
+          (command_emits places b cov.3 (omega (len_fork 1 A B, k))))
+      small
+command_emits places (store w to a) cov small =
+    app (word_code places to 0) (word_code places a 1 ++ [ enc_store w 2 1 0 ])
+      (word_emits places to 0 cov.0 (omega cov.2))
+      (app (word_code places a 1) [ enc_store w 2 1 0 ] (word_emits places a 1 cov.1 (omega cov.3))
+        λ k. one _ (is_store w 2 1 0 omega omega omega))
+      small
+command_emits places (store_long to a b) cov small =
+    app (word_code places to 0)
+      (word_code places a 1
+        ++ (word_code places b 2 ++ [ enc_store Bits64 2 1 0, enc_store Bits64 3 1 1 ]))
+      (word_emits places to 0 cov.0 (omega cov.3))
+      (app (word_code places a 1)
+        (word_code places b 2 ++ [ enc_store Bits64 2 1 0, enc_store Bits64 3 1 1 ])
+        (word_emits places a 1 cov.1 (omega cov.4))
+        (app (word_code places b 2) [ enc_store Bits64 2 1 0, enc_store Bits64 3 1 1 ]
+          (word_emits places b 2 cov.2 (omega cov.5))
+          λ k.
+            cons (is_store Bits64 2 1 0 omega omega omega)
+              (cons (is_store Bits64 3 1 1 omega omega omega) nil)))
+      small
+command_emits places (copy size to from) cov small =
+    let u : Covered (number size) = unfold Covered in tt in
+    let hn : 2 + height (number size) ≤ 15 = unfold height in omega in
+    app (word_code places to 0)
+      (word_code places from 1 ++ (word_code places (number size) 2 ++ loop 3 forward_body))
+      (word_emits places to 0 cov.0 (omega cov.2))
+      (app (word_code places from 1) (word_code places (number size) 2 ++ loop 3 forward_body)
+        (word_emits places from 1 cov.1 (omega cov.3))
+        (app (word_code places (number size) 2) (loop 3 forward_body)
+          (word_emits places (number size) 2 u hn) λ k. forward_emits))
+      small
+command_emits places (move_bytes to from count) cov small =
+    app (word_code places to 0) (word_code places from 1 ++ (word_code places count 2 ++ move_tail))
+      (word_emits places to 0 cov.0 (omega cov.3))
+      (app (word_code places from 1) (word_code places count 2 ++ move_tail)
+        (word_emits places from 1 cov.1 (omega cov.4))
+        (app (word_code places count 2) move_tail (word_emits places count 2 cov.2 (omega cov.5))
+          λ k. move_emits))
+      small
+command_emits places (fill_bytes to byte count) cov small =
+    app (word_code places to 0)
+      (word_code places byte 1 ++ (word_code places count 2 ++ loop 3 fill_body))
+      (word_emits places to 0 cov.0 (omega cov.3))
+      (app (word_code places byte 1) (word_code places count 2 ++ loop 3 fill_body)
+        (word_emits places byte 1 cov.1 (omega cov.4))
+        (app (word_code places count 2) (loop 3 fill_body)
+          (word_emits places count 2 cov.2 (omega cov.5)) λ k. fill_emits))
+      small
+command_emits places (spread to size count) cov small =
+    let n : Word = number (size * (count - 1)) in
+    let first : Word = binary add to (number size) in
+    let u : Covered n = unfold Covered in tt in
+    let hn : 2 + height n ≤ 15 = unfold height in omega in
+    let cf : Covered first = unfold Covered in (cov.0, tt) in
+    let hf : 0 + height first ≤ 15 = unfold height in omega cov.1 in
+    app (word_code places first 0)
+      (word_code places to 1 ++ (word_code places n 2 ++ loop 3 forward_body))
+      (word_emits places first 0 cf hf)
+      (app (word_code places to 1) (word_code places n 2 ++ loop 3 forward_body)
+        (word_emits places to 1 cov.0 (omega cov.1))
+        (app (word_code places n 2) (loop 3 forward_body) (word_emits places n 2 u hn)
+          λ k. forward_emits))
+      small

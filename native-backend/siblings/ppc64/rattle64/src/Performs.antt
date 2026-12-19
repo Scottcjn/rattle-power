@@ -1,0 +1,175 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- The target-neutral statement `Performs` of Neutral.antt, for POWER: from any state of
+-- Rattle's simulation in which the processor is at the start of a command's code, Rattle's
+-- `Reaches` holds if it holds of every state at the code's end in which memory is what the
+-- command means.
+
+from PPC64.Core use Core, Profile, Rights
+from PPC64.Insn use Insn
+from PPC64Proof.Loaded use HasCode, Lies
+from PPC64Proof.Runs use len
+from PPC64Rattle.CommandRuns use Performed, command_runs
+from PPC64Rattle.Neutral use Backend, Performs
+from PPC64Rattle.Protect use Protected
+from PPC64Rattle.R64 use PlainCommand, command_code, registers
+from PPC64Rattle.Target use Abi, Grows, code_of, core_of, many_steps, power, rights_at
+use PPC64Rattle.WordRuns as Words
+from PPC64Rattle.WordRuns use Bounded
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Agreement use IsWellFormed, has_byte
+use RattleFunction.Processor as Function
+from RattleFunction.Processor use Cpu, Image, Processor, Setting, atomic, plain
+from RattleFunction.Proofs.Blocks use any_at, any_found, by_test
+from RattleFunction.Simulation use Reaches, State, assumes, plain_rights
+from RattleLanguage.Bytes use in_range
+from RattleLanguage.Options use any
+from RattleMemory.Memory use Block
+from RattleMini.Words use Command
+use RattleMiniProof.Machine.Meaning as Meaning
+from RattleMiniProof.Machine.Meaning use CanRun, Frame, after
+from RattleMiniProof.Machine.Scene use Fits
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The registers that a command's code may not use are as they were.
+pub record Kept (before after : Cpu Core) : Type 0 where
+  pub low : (i : ℕ) → i < 3 → after.registers.gpr i ≡ before.registers.gpr i
+  pub high : (i : ℕ) → 13 ≤ i → after.registers.gpr i ≡ before.registers.gpr i
+  pub lr : after.registers.lr ≡ before.registers.lr
+  pub ctr : after.registers.ctr ≡ before.registers.ctr
+
+-- what a plain instruction may read and write under these rights
+abbrev pub readable_under : Function.Rights → ℕ → Bool
+readable_under (plain readable writable) = readable
+readable_under (atomic access) = λ address. false
+
+abbrev pub writable_under : Function.Rights → ℕ → Bool
+writable_under (plain readable writable) = writable
+writable_under (atomic access) = λ address. false
+
+-- No byte of the image's code may be written by the command.
+abbrev pub Avoids : Image → Meaning.Rights → Type 0
+Avoids image rights =
+    (address n : ℕ) → code_of image address ≡ some n → rights.may_write address ≡ false
+
+-- What the backend asks of a state: the frame fits the address space, the command's rights
+-- are within what Rattle gives a plain instruction in this state, and they let no byte of
+-- the image's code be written.
+abbrev pub Suited : (p : Profile) (abi : Abi) → Setting → Frame → Meaning.Rights → State (power p abi) → Type 0
+Suited p abi setting frame rights now =
+    Fits frame
+    × ((address : ℕ)
+        → rights.may_read address ≡ true
+        → readable_under (plain_rights (power p abi) setting now) address ≡ true)
+    × ((address : ℕ)
+        → rights.may_write address ≡ true
+        → writable_under (plain_rights (power p abi) setting now) address ≡ true)
+    × Avoids setting.image rights
+
+-- What the POWER backend gives the neutral statement. The code is a list of instructions.
+-- It is placed when it lies in the image's code and is short enough for its jumps. There
+-- are no temporaries in memory, so memory is the bytes; registers 31, 13 and 30 hold the
+-- frame.
+abbrev pub backend : (p : Profile) (abi : Abi) → Backend (power p abi)
+backend p abi = record {
+  Code = List Insn;
+  code = command_code;
+  Placed = λ image code from. (len code < 2 ^ 22) × Lies (code_of image) from code;
+  past = λ code from. from + 4 * len code;
+  Suits = Suited p abi;
+  IsAt = λ setting frame bytes cpu. (cpu.bytes ≡ bytes) × Words.IsAt frame (core_of cpu);
+  KeepsSaved = Kept;
+}
+
+-- a byte of the image's code is a byte of the image, in its code
+in_image : (inside : Bool) (byte : Option ℕ) (n : ℕ)
+    → cond inside byte none ≡ some n
+    → (inside ≡ true) × (byte ≡ some n)
+in_image true byte n e = (refl, e)
+in_image false byte n e = absurd (cc e)
+
+mod _ (p : Profile) (abi : Abi) (setting : Setting) where
+  abbrev machine : Processor
+  machine = power p abi
+
+  -- the model's rights for a command that has these
+  abbrev rights_for : Meaning.Rights → Rights
+  rights_for rights = record {
+    readable = rights.may_read;
+    writable = rights.may_write;
+    executable = in_range setting.image.code;
+  }
+
+  -- what a command may read or write within a well-formed state's rights lies low
+  is_bounded : (frame : Frame) (rights : Meaning.Rights) (now : State machine) {bytes : ℕ → ℕ}
+      → IsWellFormed setting now.memory bytes
+      → Suited p abi setting frame rights now
+      → Bounded (rights_for rights)
+  is_bounded frame rights now well_formed suits = record {
+    read = λ address can.
+        let can_read = suits.1 address can in
+        let low =
+              well_formed.is_mapped address (
+                by_test (any_constant address)
+                  (λ is_constant.
+                    let (id, it, is_at, has_it) = any_found _ now.memory is_constant in
+                    grind_qf only (any_at (has_byte address) now.memory id it is_at (grind_qf only has_it)))
+                  λ is_not. grind_qf only (is_not, can_read)) in
+        omega low.1;
+    write = λ address can.
+        let low = well_formed.is_mapped address (grind_qf only (suits.2 address can)) in
+        omega low.1;
+  }
+    where
+      any_constant : ℕ → Bool
+      any_constant address = any (λ (it : Block). has_byte address it && not it.writable) now.memory
+
+  -- Every command, with words that fit the ten working registers and sizes below 2 ^ 64.
+  pub command_performs : (frame : Frame) (rights : Meaning.Rights) (command : Command)
+      → PlainCommand command
+      → registers command ≤ 10
+      → Performs machine setting (backend p abi) frame rights command
+  command_performs frame rights command is_plain room Goal now bytes can suits placed at rest =
+      assumes λ valid.
+        let s : Core = core_of now.cpu in
+        let model : Rights = rights_for rights in
+        let has : HasCode (code_of setting.image) model s.bytes = record {
+              byte = λ address n is_code.
+                  valid.0.has_image address n (in_image _ _ n is_code).1;
+              may_run = λ address n is_code. (in_image _ _ n is_code).0;
+            } in
+        let done : Performed p model (code_of setting.image) frame command s =
+              command_runs p model (code_of setting.image) frame suits.0
+                (is_bounded frame rights now valid.0 suits) suits.3 command is_plain room placed.0 s placed.1
+                has at.1 (subst (λ (b : ℕ → ℕ). CanRun frame rights b command) (sym at.0) can)
+                valid.0.has_bytes in
+        many_steps p abi setting Goal done.reaches.count now model s done.last refl
+          (record {
+            readable = suits.1;
+            writable = suits.2;
+            executable = λ _ is_code. is_code;
+          })
+          done.reaches.runs
+          λ cpu instructions same least.
+            rest cpu now.steps instructions
+              (ap (λ (x : Core). x.bytes) same ∙ done.bytes
+                  ∙ ap (after frame command) at.0,
+                subst (Words.IsAt frame) (sym same) (record {
+                  pointer = done.high 31 (omega room) ∙ at.1.pointer;
+                  thread = done.high 13 (omega room) ∙ at.1.thread;
+                  image = done.high 30 (omega room) ∙ at.1.image;
+                }))
+              (record {
+                low = λ i far. ap (λ (x : Core). x.gpr i) same ∙ done.low i far;
+                high = λ i far. ap (λ (x : Core). x.gpr i) same ∙ done.high i (omega (far, room));
+                lr = ap (λ (x : Core). x.lr) same ∙ done.lr;
+                ctr = ap (λ (x : Core). x.ctr) same ∙ done.ctr;
+              })
+              (ap (λ (x : Core). x.cia) same ∙ done.cia)
+              omega
+              least

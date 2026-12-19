@@ -1,0 +1,11 @@
+--- a/rattle/bootstrap/proof/src/Control/Entering/Opening.antt
++++ b/rattle/bootstrap/proof/src/Control/Entering/Opening.antt
+@@ -84,7 +84,7 @@
+         this.is_valid address inside.1 (grind_qf only (inside, (is_ordered this).is_inside))
+         λ _ _ never. absurd (cc only never)
+ 
+-  in_frame : (bytes : ℕ → ℕ)
++  pub in_frame : (bytes : ℕ → ℕ)
+       → KeepsRest bytes
+       → InFrame (the_start this) (Described this) no_slots this.start.memory bytes
+   in_frame bytes keeps =

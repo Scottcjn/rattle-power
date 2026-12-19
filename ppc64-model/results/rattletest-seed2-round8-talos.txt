@@ -1,0 +1,4 @@
+machine: ppc64le; cpu		: POWER9 (raw), altivec supported; revision	: 2.3 (pvr 004e 1203)
+commands: 500; machine's bytes equal AnTT's `after` and exit status 0: 500; differ: 0
+exit programs: 500; exit status is the low eight digits of the status: 500; differ: 0
+AnTT's `after` against the separate Python evaluator: 0 differ of 500

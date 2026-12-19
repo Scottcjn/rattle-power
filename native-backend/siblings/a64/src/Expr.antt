@@ -1,0 +1,41 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The source language: expressions over unsigned 64-bit numbers with one input.
+from A64.Word use trunc, wadd, wand, wmul, wor, wsub, wxor
+from Prim.Native.Nat use max, suc, ℕ, ◌+◌
+
+pub data Op : Type 0 where
+  add sub mul and or xor : Op
+
+pub data Expr : Type 0 where
+  const : ℕ → Expr
+  var : Expr
+  bin : Op → Expr → Expr → Expr
+
+-- wrapping at 64 bits
+unfoldable pub apply : Op → ℕ → ℕ → ℕ
+apply add a b = wadd 64 a b
+apply sub a b = wsub 64 a b
+apply mul a b = wmul 64 a b
+apply and a b = wand 64 a b
+apply or a b = wor 64 a b
+apply xor a b = wxor 64 a b
+
+-- the value of e at input x; a constant or an input of 2 ^ 64 or more counts modulo 2 ^ 64
+unfoldable pub eval : Expr → ℕ → ℕ
+eval (const c) x = trunc 64 c
+eval var x = trunc 64 x
+eval (bin o a b) x = apply o (eval a x) (eval b x)
+
+-- registers the compiled code needs for e, beyond those it is told to keep
+unfoldable pub height : Expr → ℕ
+height (const c) = 1
+height var = 1
+height (bin o a b) = max (height a) (suc (height b))
+
+-- instructions in the compiled code for e
+unfoldable pub size : Expr → ℕ
+size (const c) = 4
+size var = 1
+size (bin o a b) = suc (size a + size b)

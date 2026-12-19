@@ -1,0 +1,555 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- The A64 model does as the small machine says: one theorem, `executes`, in the shape of the rule
+-- `Follows.executes` of upstream's x86 assembler/specs/Follows.antt.
+from A64.Decode use offset_of
+from A64.Exec use
+    Outcome, beq2, bitfield, exec, exec_word, fault, holds, insert16, mul_add, next, one_source,
+    other, step, stuck, trap, two_source, width
+from A64.Small.Instructions use
+    Add, AddImm, Alu, AluOp, And, Bits16, Bits32, Bits64, Bits8, Call, Compare, Divide, Eor, Extend,
+    Half, Instruction, IsValid, Jump, JumpIf, JumpIfNonzero, JumpIfZero, LeadingZeros, Load, LowBit,
+    Movk, Movz, Mul, MulHigh, MulSub, Orr, Q0, Q1, Q2, Q3, Return, Reverse, Set, ShiftLeft,
+    ShiftRight, ShiftRightSigned, SignExtend, Store, Sub, SubImm, Svc, Width, byte_count, encode
+from A64.Small.Loaded use Is, decodes, insn_of
+from A64.Small.Machine use
+    CanExecute, Core, apply, compared, condition_holds, destination, differ, displace, effective,
+    execute, place, set_bytes, set_register, signed_less, wrap
+from A64.State use
+    State, allowed, bump, load, read_sp, read_zr, set_flags, set_mem, set_pc, set_reg, stored,
+    word_at, write_sp, write_zr
+from A64.Steps use model
+from A64.Up.Arith use bitlen_le, rbit_lt, sar_lt
+from A64.Word use asr, beq, carry3, clz, lsl, lsr, msb, over3, rbit, trunc, udiv, umulh, wadd3, wnot
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bits use bit_and-le_left, bit_or-lt-two-pow, bit_xor-lt-two-pow
+from native.Bool use eqb, ltb
+from native.Nat use div-le_self, mul-le-mul
+from std.Bool use Bool, cond, false, not, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The model's state s, at address pc, is the small machine's state c.
+pub record Shows (s : State) (pc : ℕ) (c : Core) : Type 0 where
+  pub is_at : s.pc ≡ pc
+  pub register : (k : ℕ) → k ≤ 30 → s.regs k ≡ c.register k
+  pub stack : s.sp ≡ c.register 31
+  pub bytes : s.mem ≡ c.bytes
+  pub are_words : (k : ℕ) → k ≤ 31 → c.register k < 2 ^ 64
+  pub negative : s.flag_n ≡ c.negative
+  pub zero : s.flag_z ≡ c.zero
+  pub carry : s.flag_c ≡ c.carry
+  pub overflow : s.flag_v ≡ c.overflow
+  pub may_read : s.may_read ≡ c.may_read
+  pub may_write : s.may_write ≡ c.may_write
+
+-- the outcome is a completed step to a state that shows c at pc
+abbrev pub Showing : Outcome → ℕ → Core → Type 0
+Showing (next t) pc c = Shows t pc c
+Showing (trap i t) pc c = ⊥
+Showing stuck pc c = ⊥
+Showing (fault a t) pc c = ⊥
+
+shows_zr : (s : State) (c : Core) (from r v v' : ℕ)
+    → r ≤ 30
+    → Shows s from c
+    → v ≡ v'
+    → v' < 2 ^ 64
+    → Shows (bump (write_zr r v s)) (from + 4) (set_register r v' c)
+unfolding bump write_zr set_reg
+shows_zr s c from r v v' hr sh e b = record {
+  is_at = grind sh.is_at;
+  register = λ k h. grind (sh.register k h);
+  stack = grind sh.stack;
+  bytes = grind sh.bytes;
+  are_words = λ k h. grind (sh.are_words k h);
+  negative = grind sh.negative;
+  zero = grind sh.zero;
+  carry = grind sh.carry;
+  overflow = grind sh.overflow;
+  may_read = grind sh.may_read;
+  may_write = grind sh.may_write;
+}
+
+shows_sp : (s : State) (c : Core) (from r v v' : ℕ)
+    → r ≤ 31
+    → Shows s from c
+    → v ≡ v'
+    → v' < 2 ^ 64
+    → Shows (bump (write_sp r v s)) (from + 4) (set_register r v' c)
+unfolding bump write_sp set_reg
+shows_sp s c from r v v' hr sh e b = record {
+  is_at = grind sh.is_at;
+  register = λ k h. grind (sh.register k h);
+  stack = grind sh.stack;
+  bytes = grind sh.bytes;
+  are_words = λ k h. grind (sh.are_words k h);
+  negative = grind sh.negative;
+  zero = grind sh.zero;
+  carry = grind sh.carry;
+  overflow = grind sh.overflow;
+  may_read = grind sh.may_read;
+  may_write = grind sh.may_write;
+}
+
+shows_store : (s : State) (c : Core) (from : ℕ) (m m' : ℕ → ℕ)
+    → Shows s from c
+    → m ≡ m'
+    → Shows (bump (set_mem m s)) (from + 4) (record c { bytes = m' })
+unfolding bump set_mem
+shows_store s c from m m' sh e = record {
+  is_at = grind sh.is_at;
+  register = sh.register;
+  stack = sh.stack;
+  bytes = e;
+  are_words = sh.are_words;
+  negative = sh.negative;
+  zero = sh.zero;
+  carry = sh.carry;
+  overflow = sh.overflow;
+  may_read = sh.may_read;
+  may_write = sh.may_write;
+}
+
+shows_jump :
+    (s : State) (c : Core) (from a pc : ℕ) → Shows s from c → a ≡ pc → Shows (set_pc a s) pc c
+unfolding set_pc
+shows_jump s c from a pc sh e = record {
+  is_at = e;
+  register = sh.register;
+  stack = sh.stack;
+  bytes = sh.bytes;
+  are_words = sh.are_words;
+  negative = sh.negative;
+  zero = sh.zero;
+  carry = sh.carry;
+  overflow = sh.overflow;
+  may_read = sh.may_read;
+  may_write = sh.may_write;
+}
+
+shows_next :
+    (s : State) (c : Core) (from pc : ℕ) → Shows s from c → from + 4 ≡ pc → Shows (bump s) pc c
+unfolding bump
+shows_next s c from pc sh e = record {
+  is_at = grind (sh.is_at, e);
+  register = sh.register;
+  stack = sh.stack;
+  bytes = sh.bytes;
+  are_words = sh.are_words;
+  negative = sh.negative;
+  zero = sh.zero;
+  carry = sh.carry;
+  overflow = sh.overflow;
+  may_read = sh.may_read;
+  may_write = sh.may_write;
+}
+
+shows_call : (s : State) (c : Core) (from a pc : ℕ)
+    → Shows s from c
+    → a ≡ pc
+    → from + 4 < 2 ^ 64
+    → Shows (set_pc a (set_reg 30 (s.pc + 4) s)) pc (set_register 30 (from + 4) c)
+unfolding set_pc set_reg
+shows_call s c from a pc sh e b = record {
+  is_at = e;
+  register = λ k h. grind (sh.register k h, sh.is_at);
+  stack = grind sh.stack;
+  bytes = sh.bytes;
+  are_words = λ k h. grind (sh.are_words k h);
+  negative = grind sh.negative;
+  zero = grind sh.zero;
+  carry = grind sh.carry;
+  overflow = grind sh.overflow;
+  may_read = grind sh.may_read;
+  may_write = grind sh.may_write;
+}
+
+-- the model's flags after a 64-bit subtraction are the comparison's
+flags_of_compare : (a b : ℕ)
+    → a < 2 ^ 64
+    → b < 2 ^ 64
+    → (msb 64 (wadd3 64 a (wnot 64 (lsl 64 b 0)) 1)
+        ≡ ltb 9223372036854775807 (wrap (a + (2 ^ 64 - b))))
+      × (eqb (wadd3 64 a (wnot 64 (lsl 64 b 0)) 1) 0 ≡ eqb a b)
+      × (carry3 64 a (wnot 64 (lsl 64 b 0)) 1 ≡ not (ltb a b))
+      × (over3 64 a (wnot 64 (lsl 64 b 0)) 1
+          ≡ differ (ltb 9223372036854775807 (wrap (a + (2 ^ 64 - b)))) (signed_less a b))
+unfolding msb wadd3 wnot lsl carry3 over3 beq trunc
+flags_of_compare a b ha hb = (grind, grind, grind, grind)
+
+shows_flags : (s : State) (c : Core) (from a b : ℕ) (n z cc v : Bool)
+    → Shows s from c
+    → n ≡ ltb 9223372036854775807 (wrap (a + (2 ^ 64 - b)))
+    → z ≡ eqb a b
+    → cc ≡ not (ltb a b)
+    → v ≡ differ (ltb 9223372036854775807 (wrap (a + (2 ^ 64 - b)))) (signed_less a b)
+    → Shows (bump (set_flags n z cc v s)) (from + 4) (compared a b c)
+unfolding bump set_flags
+shows_flags s c from a b n z cc v sh e1 e2 e3 e4 = record {
+  is_at = grind sh.is_at;
+  register = sh.register;
+  stack = sh.stack;
+  bytes = sh.bytes;
+  are_words = sh.are_words;
+  negative = e1;
+  zero = e2;
+  carry = e3;
+  overflow = e4;
+  may_read = sh.may_read;
+  may_write = sh.may_write;
+}
+
+holds_same : (cc from : ℕ) (s : State) (c : Core)
+    → cc < 16
+    → Shows s from c
+    → holds cc s ≡ condition_holds cc c
+unfolding holds beq2
+holds_same cc from s c h sh = grind (sh.negative, sh.zero, sh.carry, sh.overflow)
+
+load_lt : (n a : ℕ) (m : ℕ → ℕ) → (n ≡ 1) ⊎ (n ≡ 2) ⊎ (n ≡ 4) ⊎ (n ≡ 8) → load n a m < 2 ^ 64
+unfolding load
+load_lt n a m (inl e) = rw e omega
+load_lt n a m (inr (inl e)) = rw e omega
+load_lt n a m (inr (inr (inl e))) = rw e omega
+load_lt n a m (inr (inr (inr e))) = rw e omega
+
+val_div : (n m : ℕ)
+    → n < 2 ^ 64
+    → m < 2 ^ 64
+    → (two_source 64 2 n m ≡ cond (eqb m 0) 0 (n / m)) × (cond (eqb m 0) 0 (n / m) < 2 ^ 64)
+unfolding two_source udiv
+val_div n m h1 h2 = (grind, grind (h1, div-le_self n m))
+
+val_shl : (n m : ℕ) → two_source 64 8 n m ≡ wrap (n * 2 ^ (m % 64))
+unfolding two_source lsl
+val_shl n m = grind
+
+val_shr :
+    (n m : ℕ) → n < 2 ^ 64 → (two_source 64 9 n m ≡ n / 2 ^ (m % 64)) × (n / 2 ^ (m % 64) < 2 ^ 64)
+unfolding two_source lsr
+val_shr n m h = (grind, omega (h, div-le_self n (2 ^ (m % 64))))
+
+val_sar : (n m : ℕ) → two_source 64 10 n m ≡ asr 64 n (m % 64)
+unfolding two_source
+val_sar n m = grind
+
+val_rbit : (n : ℕ) → one_source true 0 n ≡ rbit 64 n
+unfolding one_source width
+val_rbit n = grind
+
+val_clz : (n : ℕ) → (one_source true 4 n ≡ clz 64 n) × (clz 64 n < 2 ^ 64)
+unfolding one_source width clz
+val_clz n = (grind, omega)
+
+val_high :
+    (n m : ℕ) → n < 2 ^ 64 → m < 2 ^ 64 → (umulh n m ≡ n * m / 2 ^ 64) × (n * m / 2 ^ 64 < 2 ^ 64)
+unfolding umulh
+val_high n m h1 h2 =
+    let bound : n * m ≤ (2 ^ 64 - 1) * (2 ^ 64 - 1) =
+      mul-le-mul {n₂ = 2 ^ 64 - 1} {m₂ = 2 ^ 64 - 1} omega omega in
+    (grind, omega bound)
+
+val_msub : (a n m : ℕ) → mul_add 64 true a n m ≡ wrap (a + (2 ^ 64 - wrap (n * m)))
+unfolding mul_add
+val_msub a n m = grind
+
+val_low : (n d : ℕ) → bitfield 64 2 0 0 n d ≡ n % 2
+unfolding bitfield
+val_low n d = grind
+
+val_half : (n d : ℕ) → n < 2 ^ 64 → bitfield 64 2 1 63 n d ≡ n / 2
+unfolding bitfield
+val_half n d h = grind
+
+val_extend : (w : Width) (n d : ℕ)
+    → (bitfield 64 2 0 (8 * byte_count w - 1) n d ≡ n % 2 ^ (8 * byte_count w))
+      × (n % 2 ^ (8 * byte_count w) < 2 ^ 64)
+unfolding bitfield
+val_extend Bits8 n d = (grind, omega)
+val_extend Bits16 n d = (grind, omega)
+val_extend Bits32 n d = (grind, omega)
+val_extend Bits64 n d = (grind, omega)
+
+abbrev signed : Width → ℕ → ℕ
+signed w n =
+    n % 2 ^ (8 * byte_count w)
+    + cond (eqb (n % 2 ^ (8 * byte_count w) / 2 ^ (8 * byte_count w - 1)) 1)
+        (2 ^ 64 - 2 ^ (8 * byte_count w)) 0
+
+val_signed : (w : Width) (n d : ℕ)
+    → (bitfield 64 0 0 (8 * byte_count w - 1) n d ≡ signed w n) × (signed w n < 2 ^ 64)
+unfolding bitfield
+val_signed Bits8 n d = (grind, grind)
+val_signed Bits16 n d = (grind, grind)
+val_signed Bits32 n d = (grind, grind)
+val_signed Bits64 n d = (grind, grind)
+
+val_set :
+    (b : Bool) → (cond b (trunc 64 0) (other 64 false true 0) ≡ cond b 0 1) × (cond b 0 1 < 2 ^ 64)
+unfolding other trunc
+val_set true = (refl, omega)
+val_set false = (refl, omega)
+
+-- the model's own step on the decoder's instruction shows what the small machine says
+after : (i : Instruction) (from : ℕ) (s : State) (c : Core)
+    → IsValid i
+    → from + 4 < 2 ^ 64
+    → Shows s from c
+    → CanExecute i (from + 4) c
+    → Showing (exec (insn_of i) s) (destination i (from + 4) c) (execute i (from + 4) c)
+unfolding model exec insert16 beq2 read_sp offset_of
+after (Movz r imm Q0) from s c v b sh can = shows_zr s c from r _ _ v.0 sh omega omega
+after (Movz r imm Q1) from s c v b sh can = shows_zr s c from r _ _ v.0 sh omega omega
+after (Movz r imm Q2) from s c v b sh can = shows_zr s c from r _ _ v.0 sh omega omega
+after (Movz r imm Q3) from s c v b sh can = shows_zr s c from r _ _ v.0 sh omega omega
+after (Movk r imm Q0) from s c v b sh can =
+    shows_zr s c from r _ _ v.0 sh (grind (sh.register r v.0)) (omega (sh.are_words r omega))
+after (Movk r imm Q1) from s c v b sh can =
+    shows_zr s c from r _ _ v.0 sh (grind (sh.register r v.0)) (omega (sh.are_words r omega))
+after (Movk r imm Q2) from s c v b sh can =
+    shows_zr s c from r _ _ v.0 sh (grind (sh.register r v.0)) (omega (sh.are_words r omega))
+after (Movk r imm Q3) from s c v b sh can =
+    shows_zr s c from r _ _ v.0 sh (grind (sh.register r v.0)) (omega (sh.are_words r omega))
+after (Alu Add rd rn rm) from s c v b sh can =
+    shows_zr s c from rd _ _ v.0 sh (grind (sh.register rn v.1, sh.register rm v.2)) omega
+after (Alu Sub rd rn rm) from s c v b sh can =
+    shows_zr s c from rd _ _ v.0 sh
+      (grind (sh.register rn v.1, sh.register rm v.2, sh.are_words rm omega)) omega
+after (Alu And rd rn rm) from s c v b sh can =
+    shows_zr s c from rd _ _ v.0 sh
+      (grind (sh.register rn v.1, sh.register rm v.2, sh.are_words rn omega, sh.are_words rm omega,
+        bit_and-le_left (c.register rn) (c.register rm)))
+      (omega (sh.are_words rn omega, bit_and-le_left (c.register rn) (c.register rm)))
+after (Alu Orr rd rn rm) from s c v b sh can =
+    shows_zr s c from rd _ _ v.0 sh
+      (grind (sh.register rn v.1, sh.register rm v.2, sh.are_words rn omega, sh.are_words rm omega,
+        bit_or-lt-two-pow 64 (c.register rn) (c.register rm) (sh.are_words rn omega)
+          (sh.are_words rm omega)))
+      (bit_or-lt-two-pow 64 (c.register rn) (c.register rm) (sh.are_words rn omega)
+        (sh.are_words rm omega))
+after (Alu Eor rd rn rm) from s c v b sh can =
+    shows_zr s c from rd _ _ v.0 sh
+      (grind (sh.register rn v.1, sh.register rm v.2, sh.are_words rn omega, sh.are_words rm omega,
+        bit_xor-lt-two-pow 64 (c.register rn) (c.register rm) (sh.are_words rn omega)
+          (sh.are_words rm omega)))
+      (bit_xor-lt-two-pow 64 (c.register rn) (c.register rm) (sh.are_words rn omega)
+        (sh.are_words rm omega))
+after (Mul rd rn rm) from s c v b sh can =
+    shows_zr s c from rd _ _ v.0 sh (grind (sh.register rn v.1, sh.register rm v.2)) omega
+after (AddImm rd rn imm) from s c v b sh can =
+    shows_sp s c from rd _ _ v.0 sh (grind (sh.register, sh.stack, sh.are_words rn v.1)) omega
+after (SubImm rd rn imm) from s c v b sh can =
+    shows_sp s c from rd _ _ v.0 sh (grind (sh.register, sh.stack, sh.are_words rn v.1)) omega
+after (Load Bits8 rt base index) from s c v b sh can =
+    let ok : allowed s.may_read ((read_sp s base + index * 1) % 2 ^ 64) 1 ≡ true =
+      grind (can, sh.may_read, sh.register, sh.stack, sh.are_words base v.1) in
+    rw ok (
+      shows_zr s c from rt _ _ v.0 sh
+        (grind (sh.register, sh.stack, sh.bytes, sh.are_words base v.1)) (load_lt 1 _ _ grind))
+after (Store Bits8 rt base index) from s c v b sh can =
+    let ok : allowed s.may_write ((read_sp s base + index * 1) % 2 ^ 64) 1 ≡ true =
+      grind (can, sh.may_write, sh.register, sh.stack, sh.are_words base v.1) in
+    rw ok
+      (shows_store s c from _ _ sh (grind (sh.register, sh.stack, sh.bytes, sh.are_words base v.1)))
+after (Load Bits16 rt base index) from s c v b sh can =
+    let ok : allowed s.may_read ((read_sp s base + index * 2) % 2 ^ 64) 2 ≡ true =
+      grind (can, sh.may_read, sh.register, sh.stack, sh.are_words base v.1) in
+    rw ok (
+      shows_zr s c from rt _ _ v.0 sh
+        (grind (sh.register, sh.stack, sh.bytes, sh.are_words base v.1)) (load_lt 2 _ _ grind))
+after (Store Bits16 rt base index) from s c v b sh can =
+    let ok : allowed s.may_write ((read_sp s base + index * 2) % 2 ^ 64) 2 ≡ true =
+      grind (can, sh.may_write, sh.register, sh.stack, sh.are_words base v.1) in
+    rw ok
+      (shows_store s c from _ _ sh (grind (sh.register, sh.stack, sh.bytes, sh.are_words base v.1)))
+after (Load Bits32 rt base index) from s c v b sh can =
+    let ok : allowed s.may_read ((read_sp s base + index * 4) % 2 ^ 64) 4 ≡ true =
+      grind (can, sh.may_read, sh.register, sh.stack, sh.are_words base v.1) in
+    rw ok (
+      shows_zr s c from rt _ _ v.0 sh
+        (grind (sh.register, sh.stack, sh.bytes, sh.are_words base v.1)) (load_lt 4 _ _ grind))
+after (Store Bits32 rt base index) from s c v b sh can =
+    let ok : allowed s.may_write ((read_sp s base + index * 4) % 2 ^ 64) 4 ≡ true =
+      grind (can, sh.may_write, sh.register, sh.stack, sh.are_words base v.1) in
+    rw ok
+      (shows_store s c from _ _ sh (grind (sh.register, sh.stack, sh.bytes, sh.are_words base v.1)))
+after (Load Bits64 rt base index) from s c v b sh can =
+    let ok : allowed s.may_read ((read_sp s base + index * 8) % 2 ^ 64) 8 ≡ true =
+      grind (can, sh.may_read, sh.register, sh.stack, sh.are_words base v.1) in
+    rw ok (
+      shows_zr s c from rt _ _ v.0 sh
+        (grind (sh.register, sh.stack, sh.bytes, sh.are_words base v.1)) (load_lt 8 _ _ grind))
+after (Store Bits64 rt base index) from s c v b sh can =
+    let ok : allowed s.may_write ((read_sp s base + index * 8) % 2 ^ 64) 8 ≡ true =
+      grind (can, sh.may_write, sh.register, sh.stack, sh.are_words base v.1) in
+    rw ok
+      (shows_store s c from _ _ sh (grind (sh.register, sh.stack, sh.bytes, sh.are_words base v.1)))
+after (Jump f) from s c v b sh can = shows_jump s c from _ _ sh (grind sh.is_at)
+after (Call f) from s c v b sh can = shows_call s c from _ _ sh (grind sh.is_at) b
+after (JumpIfZero rt f) from s c v b sh can = at (eqb (c.register rt) 0) refl
+  where
+    at : (z : Bool)
+        → eqb (c.register rt) 0 ≡ z
+        → Shows
+            (cond
+              (not (not (eqb (read_zr s rt % 2 ^ 64) 0)))
+              (set_pc ((s.pc + offset_of 19 f) % 2 ^ 64) s)
+              (bump s))
+            (cond z (displace 19 (from + 4) f) (from + 4))
+            c
+    at true e =
+        let q : eqb (read_zr s rt % 2 ^ 64) 0 ≡ true =
+          grind (e, sh.register rt v.0, sh.are_words rt omega) in
+        rw q (shows_jump s c from _ _ sh (grind sh.is_at))
+    at false e =
+        let q : eqb (read_zr s rt % 2 ^ 64) 0 ≡ false =
+          grind (e, sh.register rt v.0, sh.are_words rt omega) in
+        rw q (shows_next s c from _ sh refl)
+after (JumpIfNonzero rt f) from s c v b sh can = at (eqb (c.register rt) 0) refl
+  where
+    at : (z : Bool)
+        → eqb (c.register rt) 0 ≡ z
+        → Shows
+            (cond
+              (not (eqb (read_zr s rt % 2 ^ 64) 0))
+              (set_pc ((s.pc + offset_of 19 f) % 2 ^ 64) s)
+              (bump s))
+            (cond z (from + 4) (displace 19 (from + 4) f))
+            c
+    at true e =
+        let q : eqb (read_zr s rt % 2 ^ 64) 0 ≡ true =
+          grind (e, sh.register rt v.0, sh.are_words rt omega) in
+        rw q (shows_next s c from _ sh refl)
+    at false e =
+        let q : eqb (read_zr s rt % 2 ^ 64) 0 ≡ false =
+          grind (e, sh.register rt v.0, sh.are_words rt omega) in
+        rw q (shows_jump s c from _ _ sh (grind sh.is_at))
+after Return from s c v b sh can = shows_jump s c from _ _ sh (sh.register 30 omega)
+after (Compare rn rm) from s c v b sh can =
+    let f : (msb 64 (wadd3 64 (c.register rn) (wnot 64 (lsl 64 (c.register rm) 0)) 1)
+          ≡ ltb 9223372036854775807 (wrap (c.register rn + (2 ^ 64 - c.register rm))))
+        × (eqb (wadd3 64 (c.register rn) (wnot 64 (lsl 64 (c.register rm) 0)) 1) 0
+            ≡ eqb (c.register rn) (c.register rm))
+        × (carry3 64 (c.register rn) (wnot 64 (lsl 64 (c.register rm) 0)) 1
+            ≡ not (ltb (c.register rn) (c.register rm)))
+        × (over3 64 (c.register rn) (wnot 64 (lsl 64 (c.register rm) 0)) 1
+            ≡ differ (ltb 9223372036854775807 (wrap (c.register rn + (2 ^ 64 - c.register rm))))
+                (signed_less (c.register rn) (c.register rm))) =
+      flags_of_compare (c.register rn) (c.register rm) (sh.are_words rn omega)
+        (sh.are_words rm omega) in
+    let e1 : read_zr s rn ≡ c.register rn = grind (sh.register rn v.0) in
+    let e2 : read_zr s rm ≡ c.register rm = grind (sh.register rm v.1) in
+    rw (e1, e2) (shows_flags s c from _ _ _ _ _ _ sh f.0 f.1 f.2 f.3)
+after (JumpIf cc f) from s c v b sh can = at (condition_holds cc c) refl
+  where
+    at : (z : Bool)
+        → condition_holds cc c ≡ z
+        → Shows
+            (cond (holds cc s) (set_pc ((s.pc + offset_of 19 f) % 2 ^ 64) s) (bump s))
+            (cond z (displace 19 (from + 4) f) (from + 4))
+            c
+    at true e =
+        let q : holds cc s ≡ true = holds_same cc from s c v.0 sh ∙ e in
+        rw q (shows_jump s c from _ _ sh (grind sh.is_at))
+    at false e =
+        let q : holds cc s ≡ false = holds_same cc from s c v.0 sh ∙ e in
+        rw q (shows_next s c from _ sh refl)
+after Svc from s c v b sh can = absurd grind
+after (Divide rd rn rm) from s c v b sh can =
+    let l : (two_source 64 2 (c.register rn) (c.register rm)
+          ≡ cond (eqb (c.register rm) 0) 0 (c.register rn / c.register rm))
+        × (cond (eqb (c.register rm) 0) 0 (c.register rn / c.register rm) < 2 ^ 64) =
+      val_div (c.register rn) (c.register rm) (sh.are_words rn omega) (sh.are_words rm omega) in
+    shows_zr s c from rd _ _ v.0 sh (grind (sh.register rn v.1, sh.register rm v.2, l.0)) l.1
+after (ShiftLeft rd rn rm) from s c v b sh can =
+    shows_zr s c from rd _ _ v.0 sh
+      (grind (sh.register rn v.1, sh.register rm v.2, val_shl (c.register rn) (c.register rm)))
+      omega
+after (ShiftRight rd rn rm) from s c v b sh can =
+    let l : (two_source 64 9 (c.register rn) (c.register rm)
+          ≡ c.register rn / 2 ^ (c.register rm % 64))
+        × (c.register rn / 2 ^ (c.register rm % 64) < 2 ^ 64) =
+      val_shr (c.register rn) (c.register rm) (sh.are_words rn omega) in
+    shows_zr s c from rd _ _ v.0 sh (grind (sh.register rn v.1, sh.register rm v.2, l.0)) l.1
+after (ShiftRightSigned rd rn rm) from s c v b sh can =
+    shows_zr s c from rd _ _ v.0 sh
+      (grind (sh.register rn v.1, sh.register rm v.2, val_sar (c.register rn) (c.register rm)))
+      (sar_lt (c.register rn) (c.register rm % 64) (sh.are_words rn omega) omega)
+after (Reverse rd rn) from s c v b sh can =
+    shows_zr s c from rd _ _ v.0 sh (grind (sh.register rn v.1, val_rbit (c.register rn)))
+      (rbit_lt 64 (c.register rn))
+after (LeadingZeros rd rn) from s c v b sh can =
+    let l : (one_source true 4 (c.register rn) ≡ clz 64 (c.register rn))
+        × (clz 64 (c.register rn) < 2 ^ 64) =
+      val_clz (c.register rn) in
+    shows_zr s c from rd _ _ v.0 sh (grind (sh.register rn v.1, l.0)) l.1
+after (MulHigh rd rn rm) from s c v b sh can =
+    let l : (umulh (c.register rn) (c.register rm) ≡ c.register rn * c.register rm / 2 ^ 64)
+        × (c.register rn * c.register rm / 2 ^ 64 < 2 ^ 64) =
+      val_high (c.register rn) (c.register rm) (sh.are_words rn omega) (sh.are_words rm omega) in
+    shows_zr s c from rd _ _ v.0 sh (grind (sh.register rn v.1, sh.register rm v.2, l.0)) l.1
+after (MulSub rd rn rm ra) from s c v b sh can =
+    shows_zr s c from rd _ _ v.0 sh
+      (grind (sh.register rn v.1, sh.register rm v.2, sh.register ra v.3,
+        val_msub (c.register ra) (c.register rn) (c.register rm)))
+      omega
+after (LowBit rd rn) from s c v b sh can =
+    shows_zr s c from rd _ _ v.0 sh
+      (grind (sh.register rn v.1, sh.register rd v.0, val_low (c.register rn) (c.register rd)))
+      omega
+after (Half rd rn) from s c v b sh can =
+    shows_zr s c from rd _ _ v.0 sh
+      (grind (sh.register rn v.1, sh.register rd v.0,
+        val_half (c.register rn) (c.register rd) (sh.are_words rn omega)))
+      (omega (sh.are_words rn omega))
+after (Extend w rd rn) from s c v b sh can =
+    let l : (bitfield 64 2 0 (8 * byte_count w - 1) (c.register rn) (c.register rd)
+          ≡ c.register rn % 2 ^ (8 * byte_count w))
+        × (c.register rn % 2 ^ (8 * byte_count w) < 2 ^ 64) =
+      val_extend w (c.register rn) (c.register rd) in
+    shows_zr s c from rd _ _ v.0 sh (grind (sh.register rn v.1, sh.register rd v.0, l.0)) l.1
+after (SignExtend w rd rn) from s c v b sh can =
+    let l : (bitfield 64 0 0 (8 * byte_count w - 1) (c.register rn) (c.register rd)
+          ≡ signed w (c.register rn))
+        × (signed w (c.register rn) < 2 ^ 64) =
+      val_signed w (c.register rn) (c.register rd) in
+    shows_zr s c from rd _ _ v.0 sh (grind (sh.register rn v.1, sh.register rd v.0, l.0)) l.1
+after (Set rd cc) from s c v b sh can =
+    let q : holds cc s ≡ condition_holds cc c = holds_same cc from s c v.1 sh in
+    let l : (cond (condition_holds cc c) (trunc 64 0) (other 64 false true 0)
+          ≡ cond (condition_holds cc c) 0 1)
+        × (cond (condition_holds cc c) 0 1 < 2 ^ 64) =
+      val_set (condition_holds cc c) in
+    shows_zr s c from rd _ _ v.0 sh (grind (q, l.0)) l.1
+
+-- The theorem. If instruction i lies in memory at `from`, the model's state shows the small machine's state c
+-- there, and i can execute, then the model's next step completes (it neither traps nor is stuck) and its state
+-- shows `execute i to c` at `destination i to c`.
+pub executes : (i : Instruction) (from to : ℕ) (s : State) (c : Core)
+    → Is c.bytes i from to
+    → Shows s from c
+    → CanExecute i to c
+    → Showing (step s) (destination i to c) (execute i to c)
+executes i from to s c is sh can =
+    let w : word_at s.mem s.pc ≡ encode i = rw (sh.bytes, sh.is_at) is.word in
+    let d : exec_word (word_at s.mem s.pc) s ≡ exec (insn_of i) s =
+      rw w unfold exec_word in rw (decodes i is.is_valid) refl in
+    let e : to ≡ from + 4 = is.ends in
+    let b : from + 4 < 2 ^ 64 = omega is.is_user in
+    let can' : CanExecute i (from + 4) c = can in
+    let st : step s ≡ exec_word (word_at s.mem s.pc) s = unfold step in refl in
+    rw (st, d, e) (after i from s c is.is_valid b sh can')
+
+-- so such a step is never stuck
+pub not_stuck : (i : Instruction) (from to : ℕ) (s : State) (c : Core)
+    → Is c.bytes i from to
+    → Shows s from c
+    → CanExecute i to c
+    → step s ≡ stuck
+    → ⊥
+not_stuck i from to s c is sh can e =
+    subst (λ o. Showing o (destination i to c) (execute i to c)) e
+      (executes i from to s c is sh can)

@@ -1,0 +1,20 @@
+m00  programs 300  failures 0  as it must be  (no change)
+m01  programs 300  failures 7  as it must be  (subtract compiled as add)
+m02  programs 300  failures 69  as it must be  (is_below with the inverse condition)
+m03  programs 300  failures 115  as it must be  (forward copy steps its source by two)
+m04  programs 300  failures 71  as it must be  (fork's jump is one instruction short)
+m05  programs 300  failures 84  as it must be  (store_long writes the high word over the low)
+m06  programs 300  failures 13  as it must be  (shift_right compiled as the signed shift)
+m07  programs 300  failures 9  as it must be  (compare_bytes takes bit 62 for the sign)
+m08  programs 300  failures 22  as it must be  (backward move starts from a wrong source end)
+m09  programs 300  failures 6  as it must be  (trailing_zeros without the bit reversal)
+m10  programs 300  failures 28  as it must be  (fill_bytes stores the count, not the byte)
+m11  programs 300  failures 171  as it must be  (`below` adds the offset)
+m12  programs 300  failures 43  as it must be  (spread copies one element too many)
+m13  programs 300  failures 8  as it must be  (remainder multiplies by the dividend)
+m14  programs 300  failures 10  as it must be  (sign extension compiled as zero extension)
+mutants caught: 14 of 14; unchanged compiler failures: 0; machine: aarch64
+status 0
+CPU implementer	: 0x61
+left in VM folder: 0
+left in Mac folder: 0

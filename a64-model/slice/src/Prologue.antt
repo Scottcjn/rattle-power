@@ -1,0 +1,150 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- THEOREM `prologue_runs_a64`: upstream's `prologue_runs` (bootstrap/proof/src/Control/Entering.antt) for the
+-- A64 code, with upstream's own hypotheses about the call and no `Call` assumed. At a function's own entry
+-- (`IsOwnEntry`) in a host on the A64 chip, for a planned function (`Planned`), if the image holds at the
+-- entry the A64 opening, the spills and the framed code of upstream's `receive_all`, then the entry state
+-- reaches the goal, in upstream's `Reaches`, if the goal is reached from every core after that code that
+-- is upstream's `Ready` for the body, in the activation that upstream builds (`activation_of`), with MIR's
+-- tree at the body.
+--
+-- Both branches of the opening's test are here: with no room for the frame it is `overflows_from_a64`
+-- (MIR runs out of stack as well); with room, upstream's `begins` (MIR passes its reserves and faults
+-- unless the call is well typed) and then `entering_runs_a64` and `receives_a64`.
+--
+-- Hypotheses that upstream's `prologue_runs` does not have: `receive_all` gives a command (upstream reads
+-- it off its code); the frame's size + 8 is below 4096; the entry is at a multiple of 4 and `quads` words
+-- after the image's start; the overflow routine is `over` words after the opening's
+-- CBZ, where upstream's `places` puts it; the bounds on `quads`, `over` and the end of the code.
+use A64.Frame.Open as Open
+use A64.Frame.Rest as Rest
+from A64.Proc.Backend use IsPlaced
+from A64.Proc.Framed use framed_code
+from A64.Proc.Reaches use Placed
+from A64.Theorem use len
+from A64.Up.Loops use by_test
+from A64Slice.Chip use a64_chip, role, view
+from A64Slice.Opens use entering_runs_a64
+from A64Slice.Overflows use overflows_from_a64
+from A64Slice.Receive use receives_a64
+from A64Slice.Seat use Call, host_of
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Follows use core_of
+from Rattle.assembler.specs.Instructions use R15, Rsp
+from Rattle.assembler.specs.Lemmas.Running use assume_valid, from_state
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Machine use Core
+from Rattle.assembler.specs.Running use Goal, the_processor
+from Rattle.object.types use symbol-Runtime as Runtime
+from RattleDenotation.Denotation use or_fault, returned_value, run_body
+from RattleFunction.Function use CallSite, IsOwnEntry
+from RattleFunction.Simulation use Reaches, State
+from RattleLanguage.Syntax use local_types
+from RattleMini.Item use routine_item
+from RattleMini.Statements.Calls use receive_all
+from RattleMini.Words use Command
+from RattleMiniProof.Control.Entering use Entered, Planned, activation_of, begins, outermost
+from RattleMiniProof.Control.Entering.Opening use first_heap
+from RattleMiniProof.Host use runner_of
+from RattleMiniProof.Invariant use At, Heap, Ready
+from RattleNeutral.Seat use Seat
+from RattleTrees.Tree use ◌>>=◌
+from native.Bool use leb
+from native.List use get_elem?, length
+from std.Option use some
+from std.Path use ◌≡◌
+
+mod _ {linked : Linked} {seat : Seat linked} (site : CallSite)
+    (start : State (the_processor (runner_of (host_of seat))))
+    (is_entry : IsOwnEntry (the_processor (runner_of (host_of seat))) seat.setting site start)
+    (goal : Goal (runner_of (host_of seat)))
+    (counts : (goal.steps ≤ start.steps) × (goal.instructions ≤ start.instructions)) (offset : ℕ)
+    (is_at : start.cpu.registers.pc ≡ linked.start + offset) where
+  abbrev pc : ℕ
+  pc = start.cpu.registers.pc
+
+  pub prologue_runs_a64 :
+      (planned : Planned (host_of seat) site start is_entry) (command : Command)
+      (quads over target : ℕ)
+      → receive_all planned.plan (length planned.f.parameters) ≡ some command
+      → Placed seat.setting.image pc (Open.opening planned.plan.size quads over)
+      → Placed seat.setting.image (pc + 48) Rest.spills
+      → IsPlaced seat.setting.image (framed_code seat.places command) (pc + 76)
+      → pc % 4 ≡ 0
+      → planned.plan.size + 8 < 4096
+      → pc - 4 * quads ≡ linked.start
+      → quads + 8 ≤ 2 ^ 18
+      → over < 2 ^ 18
+      → 4 * quads ≤ pc
+      → pc + 4 * over + 76 < 2 ^ 64
+      → seat.places (routine_item Runtime.Overflow) ≡ some target
+      → pc + 12 + 4 * over ≡ linked.start + target
+      → ((entered : Entered (host_of seat) site start is_entry planned) (h : Heap) (s : Core)
+          → let this = activation_of (host_of seat) site start is_entry planned entered in
+            Ready this (outermost this) (get_elem? site.arguments) h.memory s
+            → At this goal start.frames
+                (run_body planned.context
+                    (local_types planned.f)
+                    planned.f.body
+                    (get_elem? site.arguments)
+                  >>= λ flow. or_fault (returned_value planned.context planned.f.result flow))
+                h
+                (pc + 76 + 4 * len (framed_code seat.places command))
+                s)
+      → Reaches (the_processor (runner_of (host_of seat))) seat.setting goal.Holds start
+  unfolding view role
+  prologue_runs_a64 planned command quads over target found placed at_spills at_command aligned
+        small_size at h_quads h_over h_back h_end has_overflow lands rest =
+      let host = host_of seat in
+      let first = core_of a64_chip start.cpu in
+      let size = planned.plan.size in
+      let passed = is_entry.is_call.passes in
+      let small_start : linked.start < 2 ^ 64 =
+        omega (seat.places_fit (routine_item Runtime.Overflow) target has_overflow) in
+      from_state goal start counts (
+        assume_valid λ valid.
+          let bounds : (seat.setting.stack.start + 4112 ≡ first.register R15)
+              × (first.register R15 ≤ first.register Rsp + 8) =
+            (omega passed.has_limit, passed.is_above_limit) in
+          let mapped =
+            valid.well_formed.is_mapped (first.register Rsp)
+              (grind_qf only (bounds, passed.has_result_place.is_above)) in
+          by_test (leb (first.register R15 + size + 8) (first.register Rsp))
+            (λ room.
+              begins host site start is_entry goal counts offset is_at planned λ has_result typed.
+                let fits : first.register R15 + size + 8 ≤ first.register Rsp = grind room in
+                let entered : Entered host site start is_entry planned = record {
+                  is_valid = valid.well_formed;
+                  has_result = has_result;
+                  has_room = fits;
+                } in
+                let call : Call seat = record {
+                  f = planned.f;
+                  context = planned.context;
+                  plan = planned.plan;
+                  site = site;
+                  start = start;
+                  is_entry = is_entry;
+                  is_valid = valid.well_formed;
+                  by_words = planned.by_words;
+                  has_function = planned.has_function;
+                  has_context = planned.has_context;
+                  same_declarations = planned.same_declarations;
+                  has_started = planned.has_started;
+                  has_result = has_result;
+                  is_planned = planned.is_planned;
+                  has_room = fits;
+                } in
+                let this = activation_of host site start is_entry planned entered in
+                entering_runs_a64 call (length planned.f.parameters) quads over placed at_spills
+                  aligned small_size at small_start h_quads h_over h_back h_end
+                  λ t opened.
+                    receives_a64 {call = call} command (pc + 76) t typed found at_command opened
+                      λ u ready. (rest entered (first_heap this) u ready).from)
+            λ no_room.
+              let less : first.register Rsp < first.register R15 + size + 8 = grind no_room in
+              overflows_from_a64 {seat = seat} site start is_entry goal counts offset is_at size
+                quads over target placed aligned small_size (omega (less, bounds)) h_over
+                (omega h_end) has_overflow lands (omega mapped))

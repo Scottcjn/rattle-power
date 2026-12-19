@@ -1,0 +1,83 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The processor does what the instruction in the text says: the shape of the rule `executes`
+-- of Rattle's `Follows`, for this model's own step function.
+
+from PPC64.Core use Core, Profile, Rights
+from PPC64.Decode use decode
+from PPC64.Exec use access_of, destination, execute
+from PPC64.Insn use Insn
+from PPC64.Machine use
+    Allows, CanExecute, Outcome, allowed, call_level, done, fault, perform, step, step_insn, step_word,
+    stuck, wraps
+from PPC64.Memory use all_pass, load
+from PPC64Compiler.Encode use encode
+from PPC64Proof.Decoding use encode_decodes
+from PPC64Proof.Loaded use HasCode, Is, Text
+from PPC64Proof.Small use encode_small
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from std.Bool use Bool, true
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- the four bytes make the word
+word_at : (bytes : ℕ → ℕ) (from w : ℕ)
+    → w < 2 ^ 32
+    → bytes from ≡ w % 256
+    → bytes (from + 1) ≡ w / 2 ^ 8 % 256
+    → bytes (from + 2) ≡ w / 2 ^ 16 % 256
+    → bytes (from + 3) ≡ w / 2 ^ 24 % 256
+    → load 4 from bytes ≡ w
+unfolding load
+word_at bytes from w small b0 b1 b2 b3 =
+    let c2 : bytes (from + 1 + 1) ≡ bytes (from + 2) = ap bytes omega in
+    let c3 : bytes (from + 1 + 1 + 1) ≡ bytes (from + 3) = ap bytes omega in
+    omega (b0, b1, b2, b3, c2, c3)
+
+may_fetch : (allows : ℕ → Bool) (from : ℕ)
+    → allows from ≡ true
+    → allows (from + 1) ≡ true
+    → allows (from + 2) ≡ true
+    → allows (from + 3) ≡ true
+    → all_pass allows 4 from ≡ true
+unfolding all_pass
+may_fetch allows from m0 m1 m2 m3 =
+    let c2 : allows (from + 1 + 1) ≡ allows (from + 2) = ap allows omega in
+    let c3 : allows (from + 1 + 1 + 1) ≡ allows (from + 3) = ap allows omega in
+    grind (m0, m1, m2, m3, c2, c3)
+
+-- The step fetches the instruction that lies at `cia`.
+pub fetches : (p : Profile) (rights : Rights) (text : Text) (i : Insn) (from to : ℕ) (s : Core)
+    → HasCode text rights s.bytes
+    → Is i text from to
+    → s.cia ≡ from
+    → step p rights s ≡ step_insn p rights i s
+unfolding step step_word
+fetches p rights text i from to s has is at =
+    rw (at,
+        word_at s.bytes from (encode i) (encode_small i is.fields_fit)
+          (has.byte from (encode i % 256) is.byte_0)
+          (has.byte (from + 1) (encode i / 2 ^ 8 % 256) is.byte_1)
+          (has.byte (from + 2) (encode i / 2 ^ 16 % 256) is.byte_2)
+          (has.byte (from + 3) (encode i / 2 ^ 24 % 256) is.byte_3),
+        may_fetch rights.executable from
+          (has.may_run from (encode i % 256) is.byte_0)
+          (has.may_run (from + 1) (encode i / 2 ^ 8 % 256) is.byte_1)
+          (has.may_run (from + 2) (encode i / 2 ^ 16 % 256) is.byte_2)
+          (has.may_run (from + 3) (encode i / 2 ^ 24 % 256) is.byte_3),
+        encode_decodes i is.fields_fit)
+      (grind (is.aligned, is.ends, is.is_low))
+
+-- The instruction in the text at `cia`, if it can be executed and the address space allows
+-- what it reaches, is done: the state is what `execute` says, at the instruction's
+-- destination.
+pub executes : (p : Profile) (rights : Rights) (text : Text) (i : Insn) (from to : ℕ) (s : Core)
+    → HasCode text rights s.bytes
+    → Is i text from to
+    → s.cia ≡ from
+    → CanExecute i s
+    → Allows rights (access_of i s)
+    → step p rights s ≡ done (record (execute p i s) { cia = destination i s })
+unfolding step_insn perform
+executes p rights text i from to s has is at can allows =
+    fetches p rights text i from to s has is at ∙ rw (can.fits, allows, can.stays) refl

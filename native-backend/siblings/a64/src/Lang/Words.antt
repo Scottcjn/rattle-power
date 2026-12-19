@@ -1,0 +1,89 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- The fragment and what it means.
+from A64.Expr use Op, apply
+from A64.Small.Instructions use Width, byte_count
+use A64.State
+from A64.State use allowed, stored
+from Prim.Native.Nat use max, suc, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from std.Bool use Bool, true
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+pub data Word : Type 0 where
+  number : ℕ → Word
+  below above : (offset : ℕ) → Word  -- an address in the frame
+  load : Width → (address : Word) → Word
+  binary : Op → Word → Word → Word
+
+pub data Command : Type 0 where
+  skip : Command
+  then : Command → Command → Command
+  store : Width → (to value : Word) → Command
+
+-- `pointer` is the frame pointer, which the compiled code expects in X29.
+unfoldable pub value : (pointer : ℕ) (bytes : ℕ → ℕ) → Word → ℕ
+value pointer bytes (number n) = n % 2 ^ 64
+value pointer bytes (below offset) = pointer - offset
+value pointer bytes (above offset) = pointer + offset
+value pointer bytes (load w address) = State.load (byte_count w) (value pointer bytes address) bytes
+value pointer bytes (binary op a b) = apply op (value pointer bytes a) (value pointer bytes b)
+
+unfoldable pub after : (pointer : ℕ) → Command → (bytes : ℕ → ℕ) → ℕ → ℕ
+after pointer skip bytes = bytes
+after pointer (then first rest) bytes = after pointer rest (after pointer first bytes)
+after pointer (store w to a) bytes =
+    stored (byte_count w) (value pointer bytes to) (value pointer bytes a) bytes
+
+-- Computing the word stays within 64 bits where its meaning is not modular, and loads only what may be read.
+unfoldable pub CanCompute : (pointer : ℕ) (may_read : ℕ → Bool) (bytes : ℕ → ℕ) → Word → Type 0
+CanCompute pointer may_read bytes (number n) = Unit {0}
+CanCompute pointer may_read bytes (below offset) = offset ≤ pointer
+CanCompute pointer may_read bytes (above offset) = pointer + offset < 2 ^ 64
+CanCompute pointer may_read bytes (load w address) =
+    CanCompute pointer may_read bytes address
+    × (allowed may_read (value pointer bytes address) (byte_count w) ≡ true)
+CanCompute pointer may_read bytes (binary op a b) =
+    CanCompute pointer may_read bytes a × CanCompute pointer may_read bytes b
+
+-- Every store writes only what may be written, and lies apart from the addresses [lo, hi), where the code is.
+unfoldable pub CanRun :
+    (lo hi pointer : ℕ) (may_read may_write : ℕ → Bool) (bytes : ℕ → ℕ) → Command → Type 0
+CanRun lo hi pointer may_read may_write bytes skip = Unit {0}
+CanRun lo hi pointer may_read may_write bytes (then first rest) =
+    CanRun lo hi pointer may_read may_write bytes first
+    × CanRun lo hi pointer may_read may_write (after pointer first bytes) rest
+CanRun lo hi pointer may_read may_write bytes (store w to a) =
+    CanCompute pointer may_read bytes to
+    × CanCompute pointer may_read bytes a
+    × (allowed may_write (value pointer bytes to) (byte_count w) ≡ true)
+    × ((value pointer bytes to + byte_count w ≤ lo) ⊎ (hi ≤ value pointer bytes to))
+
+-- scratch registers the code of a word needs
+unfoldable pub height : Word → ℕ
+height (number n) = 1
+height (below offset) = 1
+height (above offset) = 1
+height (load w address) = height address
+height (binary op a b) = max (height a) (suc (height b))
+
+-- instructions in the code of a word, and of a command
+unfoldable pub size : Word → ℕ
+size (number n) = 4
+size (below offset) = 5
+size (above offset) = 5
+size (load w address) = suc (size address)
+size (binary op a b) = suc (size a + size b)
+
+unfoldable pub length : Command → ℕ
+length skip = 0
+length (then first rest) = length first + length rest
+length (store w to a) = suc (size to + size a)
+
+-- the words of the command are small enough for the scratch registers X1 .. X15
+unfoldable pub Fits : Command → Type 0
+Fits skip = Unit {0}
+Fits (then first rest) = Fits first × Fits rest
+Fits (store w to a) = (height to ≤ 15) × (height a ≤ 14)

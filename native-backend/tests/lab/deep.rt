@@ -1,0 +1,8 @@
+// Copyright 2026 Elyan Labs
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Lab-written: recursion without end, which has to stop at the stack limit.
+#![dialect(Rust)]
+
+fn deeper(n: u64) -> u64 { if n == 0 { 1 } else { deeper(n + 1) + 1 } }
+
+fn main() -> u8 { deeper(1) as u8 }

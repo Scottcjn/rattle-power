@@ -1,0 +1,226 @@
+Processor-neutral statement of "a command's code does what the command means", and its proof for x86.
+Against upstream commit 3237c1496bb7566637d2bacf51c67d8c984d4e56. Not applied to the checkout. Adds two new files and
+two `pub mod` lines; changes no existing definition.
+  Machine/Neutral.antt     record `Backend processor` and the statement `Performs processor setting backend`
+                           (2 declarations; definitions only; imports nothing of any one processor).
+  Machine/NeutralX64.antt  an x86 `Backend` made of upstream's own `Code`, `command_code`, `At`, `past`, `Station`,
+                           `IsAt`, `KeepsSaved`, and the theorem `x86_performs`: for every command, the neutral
+                           `Performs` holds for it. The proof is one use of upstream's `command_runs` (3 declarations).
+So the neutral statement is a generalisation of upstream's in this sense: upstream's x86 theorem implies it.
+Checked: applied with `patch -p1` to a fresh scratch copy of rattle/bootstrap/proof/src (mounts pointing at an
+unmodified copy of upstream); `antt check src/Machine/Neutral.antt` admitted 2 declarations and
+`antt check src/Machine/NeutralX64.antt` admitted 3 (imported modules taken from the cache).
+The new files carry no licence header (the lab adds them later).
+
+Where upstream's statements are bound to x86 (paths under rattle/):
+  bootstrap/proof/src/Machine/Commands/Theorem.antt:56-63  `Performs` (and :276 `command_runs`): over
+      `At linked.text (command_code ...) from` (x86 `Code` of RattleMini.Code, `Linked` of the assembler),
+      `IsAt station.frame station.stack bytes s` with `s : Core`, and `Runs goal ... (Ends ...)`.
+  bootstrap/proof/src/Machine/X64/Runs.antt:68-70  `Runs code from s Then`: over `Core` and `From goal w pc s`.
+  bootstrap/proof/src/Machine/Processor.antt:26-47 `Station` (over `Runner linked`, `World`), :50-55 `IsAt`
+      (names Rbp, R14, Rsp), :57-66 `is_saved` (x86 `Register`), :71-72 `KeepsSaved`.
+  bootstrap/proof/src/Machine/Commands/Ending.antt:87-88  `Ends`.
+  build/mounts/assembler/src/specs/Follows.antt:57-65  record `Chip`: fields `register : Registers -> Register -> N`,
+      `xmm`, `wide`, `HasFlags` are typed with the x86 `Register`, `Xmm`, `Flags`; :66-82 `core_of`, `Shows`;
+      :84-105 `Follows` (x86 `Instruction`, `Core`, `execute`).
+  build/mounts/assembler/src/specs/Lemmas/Running.antt:61-66 `Runner` (has `chip : Chip`, `follows : Follows chip`,
+      `has_code : HasCode setting.image linked`), :73-78 `World`, :81-84 `Goal`, :126-134 `From` (over `Core`,
+      `Shows`).
+Not bound to x86, and used as they are: compiler/backend/refinement/function `Processor` (Processor.antt),
+`Reaches` (Simulation.antt:167-262), `Implements` (Function.antt:74-79); the word language RattleMini.Words and its
+meaning (bootstrap/proof/src/Machine/Meaning.antt: `value`, `after`, `CanCompute`, `CanRun`, `Frame`, `Rights`).
+
+The generalisation: `Runs`/`From` already end in `Reaches (the_processor runner) runner.setting goal.Holds ...`, so
+the neutral statement is said directly with `Reaches processor setting`, and the x86 parts become the fields of
+`Backend processor`: `Code`, `code`, `Placed`, `past`, `Suits`, `IsAt`, `KeepsSaved`. What a reader must know:
+  * `Suits setting frame rights now` is what the backend asks of the frame and rights in a state. For x86 it is
+    upstream's `Station` for the state's world, with its frame and rights equal to the given ones and its stack
+    equal to Rsp. For A64 it says the frame fits, the rights are the state's plain rights, they stay below
+    2^64 - 1, and the image's code may not be written.
+  * `IsAt` takes the setting, so a backend whose model fetches instructions from memory (A64 here) can say that
+    memory holds the image's code. The x86 `IsAt` does not use it.
+  * The continuation is given for every count of source steps and of instructions that is no smaller than the
+    present one (upstream's `Goal.steps`/`Goal.instructions` with `<=`).
+  * It does not carry `IsValidWorld`.
+
+diff -u -N -r a/rattle/bootstrap/proof/src/Machine/Neutral.antt b/rattle/bootstrap/proof/src/Machine/Neutral.antt
+--- a/rattle/bootstrap/proof/src/Machine/Neutral.antt	1969-12-31 18:00:00.000000000 -0600
++++ b/rattle/bootstrap/proof/src/Machine/Neutral.antt	2026-12-18 23:57:19.234807176 -0600
+@@ -0,0 +1,53 @@
++-- "The code of a command does what the command means", said of any `Processor`.
++-- `Performs` of Machine/Commands/Theorem.antt has this shape for x86 only: there the code is `Code`
++-- of RattleMini.Code, the states are `Core`, and the run is `Runs` of Machine/X64/Runs.antt. Here the
++-- run is `Reaches processor setting`, and what a backend must supply is the record `Backend`.
++-- Machine/NeutralX64.antt proves this statement for x86 from `command_runs`.
++from Prim.Native.Nat use ℕ, ◌≤◌
++from RattleFunction.Processor use Cpu, Image, Processor, Setting
++from RattleFunction.Simulation use Reaches, State
++from RattleMini.Item use Places
++from RattleMini.Words use Command
++from RattleMiniProof.Machine.Meaning use CanRun, Frame, Rights, after
++from std.Path use ◌≡◌
++
++-- What a backend for a processor supplies about the word language.
++pub record Backend (processor : Processor) : Type 1 where
++  pub Code : Type 0
++  -- the code of a command, given where the items are
++  pub code : Places → Command → Code
++  -- the image's code holds this code from this address, and where it ends
++  pub Placed : Image → Code → (from : ℕ) → Type 0
++  pub past : Code → (from : ℕ) → ℕ
++  -- What the backend asks of the frame and of the command's rights in a state of the two sides: what it
++  -- keeps for itself is outside them. (For x86 this is upstream's `Station`.)
++  pub Suits : Setting → Frame → Rights → State processor → Type 0
++  -- the registers hold the frame, and memory is these bytes but for what the backend keeps for itself
++  pub IsAt : Setting → Frame → (bytes : ℕ → ℕ) → Cpu processor.Registers → Type 0
++  -- the registers that the command's code keeps
++  pub KeepsSaved : (before after : Cpu processor.Registers) → Type 0
++
++mod _ (processor : Processor) (setting : Setting) (backend : Backend processor) where
++  -- From a state at the start of the command's code, with the frame in place and the command able to run,
++  -- the two sides reach every goal that is reached from each state at the end of the code in which memory
++  -- is what the command means, the saved registers are kept, and no fewer steps of the source and no fewer
++  -- instructions have been counted.
++  abbrev pub Performs : Frame → Rights → Command → Type 1
++  Performs frame rights command =
++      (Goal : State processor → Type 0) (now : State processor) (bytes : ℕ → ℕ)
++      → CanRun frame rights bytes command
++      → backend.Suits setting frame rights now
++      → backend.Placed setting.image (backend.code frame.places command)
++          (processor.program_counter now.cpu.registers)
++      → backend.IsAt setting frame bytes now.cpu
++      → ((cpu : Cpu processor.Registers) (steps instructions : ℕ)
++          → backend.IsAt setting frame (after frame command bytes) cpu
++          → backend.KeepsSaved now.cpu cpu
++          → processor.program_counter cpu.registers
++            ≡ backend.past (backend.code frame.places command)
++                (processor.program_counter now.cpu.registers)
++          → now.steps ≤ steps
++          → now.instructions ≤ instructions
++          → Reaches processor setting Goal
++              (record now { cpu = cpu; steps = steps; instructions = instructions }))
++      → Reaches processor setting Goal now
+diff -u -N -r a/rattle/bootstrap/proof/src/Machine/NeutralX64.antt b/rattle/bootstrap/proof/src/Machine/NeutralX64.antt
+--- a/rattle/bootstrap/proof/src/Machine/NeutralX64.antt	1969-12-31 18:00:00.000000000 -0600
++++ b/rattle/bootstrap/proof/src/Machine/NeutralX64.antt	2026-12-18 23:57:19.234900019 -0600
+@@ -0,0 +1,104 @@
++-- The x86 backend as a `Backend` of Machine/Neutral.antt, and the neutral `Performs` for it, from
++-- `command_runs`.
++from Prim.Native.Nat use ℕ
++from Rattle.assembler.specs.Follows use core_of
++from Rattle.assembler.specs.Instructions use R14, Rbp, Rsp
++from Rattle.assembler.specs.Lemmas.Running use From, Goal, Runner, World, the_processor, world_of
++from Rattle.assembler.specs.Loaded use Linked
++from Rattle.assembler.specs.Machine use Core
++from RattleFunction.Processor use Cpu, Setting
++from RattleFunction.Simulation use State
++from RattleMini.Code use Code
++from RattleMini.Commands use command_code
++from RattleMini.Words use Command
++from RattleMiniProof.Machine.Commands use command_runs
++from RattleMiniProof.Machine.Meaning use CanRun, Frame, Rights, after
++use RattleMiniProof.Machine.Neutral
++from RattleMiniProof.Machine.Neutral use Backend
++from RattleMiniProof.Machine.Placed use At, past
++from RattleMiniProof.Machine.Processor use IsAside, IsAt, KeepsSaved, Station
++from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
++
++mod _ {linked : Linked} (runner : Runner linked) where
++  -- Upstream's `Station` for the state's world, for this frame and these rights, with its stack at `rsp`.
++  pub record Suits (setting : Setting) (frame : Frame) (rights : Rights)
++      (now : State (the_processor runner)) : Type 0 where
++    pub station : Station runner (world_of runner now)
++    pub frame_is : station.frame ≡ frame
++    pub rights_is : station.rights ≡ rights
++    pub stack_is : station.stack ≡ runner.chip.register now.cpu.registers Rsp
++
++  abbrev pub x86_backend : Backend (the_processor runner)
++  x86_backend = record {
++    Code = Code;
++    code = command_code;
++    Placed = λ image code from. At linked.text code from;
++    past = past;
++    Suits = Suits;
++    IsAt = λ setting frame bytes cpu.
++        IsAt frame (runner.chip.register cpu.registers Rsp) bytes (core_of runner.chip cpu);
++    KeepsSaved =
++        λ before after. KeepsSaved (core_of runner.chip before) (core_of runner.chip after);
++  }
++
++  -- THEOREM. Upstream's `command_runs` implies the neutral `Performs` for the x86 backend, for every command.
++  pub x86_performs : (frame : Frame) (rights : Rights) (command : Command)
++      → Neutral.Performs (the_processor runner) runner.setting x86_backend frame rights command
++  x86_performs frame rights command Target now bytes can suits placed at rest =
++      let chip = runner.chip in
++      let station : Station runner (world_of runner now) = suits.station in
++      let w : World runner = world_of runner now in
++      let s : Core = core_of chip now.cpu in
++      let from : ℕ = chip.program_counter now.cpu.registers in
++      let goal : Goal runner = record {
++        Holds = Target;
++        steps = now.steps;
++        instructions = now.instructions;
++      } in
++      let can' : CanRun station.frame station.rights bytes command =
++        subst (λ f. CanRun f station.rights bytes command) (sym suits.frame_is)
++          (subst (λ r. CanRun frame r bytes command) (sym suits.rights_is) can) in
++      let placed' : At linked.text (command_code station.frame.places command) from =
++        subst (λ f. At linked.text (command_code f.places command) from) (sym suits.frame_is)
++          placed in
++      let at' : IsAt station.frame station.stack bytes s =
++        subst (λ f. IsAt f station.stack bytes s) (sym suits.frame_is)
++          (subst (λ k. IsAt frame k bytes s) (sym suits.stack_is) at) in
++      let code : Code = command_code station.frame.places command in
++      let start : From goal w from s =
++        command_runs goal station command bytes from s can' placed' at' λ t ends. record {
++          reaches = λ registers steps instructions shows counts.
++              let cpu : Cpu chip.Registers = record { registers = registers; bytes = t.bytes } in
++              let same : chip.register registers ≡ t.register = shows.register in
++              let there : IsAt station.frame station.stack (after station.frame command bytes) t =
++                ends.0 in
++              let stack : chip.register registers Rsp ≡ station.stack =
++                ap (λ f. f Rsp) same ∙ there.stack_pointer in
++              let here : IsAt station.frame (chip.register registers Rsp)
++                  (after station.frame command bytes) (core_of chip cpu) =
++                record {
++                  pointer = ap (λ f. f Rbp) same ∙ there.pointer;
++                  thread = ap (λ f. f R14) same ∙ there.thread;
++                  stack_pointer = refl;
++                  image = there.image;
++                  has_bytes = λ address aside.
++                      there.has_bytes address (subst (λ k. IsAside k 0 address) stack aside);
++                } in
++              rest cpu steps instructions
++                (subst
++                  (λ f.
++                    IsAt f (chip.register registers Rsp) (after f command bytes) (core_of chip cpu))
++                  suits.frame_is here)
++                (λ r saved. ap (λ f. f r) same ∙ ends.1 r saved)
++                (shows.is_at ∙ ap (λ f. past (command_code f.places command) from) suits.frame_is)
++                counts.0 counts.1;
++        } in
++      start.reaches now.cpu.registers now.steps now.instructions
++        (record {
++          is_at = refl;
++          register = refl;
++          xmm = refl;
++          wide = refl;
++          flags = runner.follows.has_unknown_flags now.cpu.registers;
++        })
++        (omega, omega)
+diff -u -N -r a/rattle/bootstrap/proof/src/Machine.antt b/rattle/bootstrap/proof/src/Machine.antt
+--- a/rattle/bootstrap/proof/src/Machine.antt	2026-12-18 23:56:42.508002118 -0600
++++ b/rattle/bootstrap/proof/src/Machine.antt	2026-12-18 23:56:42.529059044 -0600
+@@ -2,6 +2,7 @@
+ -- SPDX-License-Identifier: Apache-2.0
+ 
+ pub mod Meaning
++pub mod Neutral
+ pub mod Scene
+ pub mod Placed
+ pub mod Processor
+@@ -9,3 +10,4 @@
+ pub mod Encoder
+ pub mod X64
+ pub mod Commands
++pub mod NeutralX64

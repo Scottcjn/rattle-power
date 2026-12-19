@@ -1,0 +1,76 @@
+--- a/rattle/compiler/backend/x86/assembler/specs/Running.antt	2026-12-18 19:46:31.236896937 -0600
++++ b/rattle/compiler/backend/x86/assembler/specs/Running.antt	2026-12-18 23:35:06.856896072 -0600
+@@ -25,24 +25,41 @@
+ from std.Bool use Bool, true, ◌&&◌, ◌||◌
+ from std.List use List, []
+ 
+--- The rest of a `Processor`.
+-pub record Abi (chip : Chip) : Type 1 where
++-- The rest of a `Processor`, whatever its registers are.
++pub record AbiOver (Registers : Type 0) : Type 1 where
+   pub Tables : Type 0
+   pub Passes :
+-      Setting → Tables → Encoding → (ℕ → Bool) → Routine → List Value → Cpu chip.Registers → Type 0
++      Setting → Tables → Encoding → (ℕ → Bool) → Routine → List Value → Cpu Registers → Type 0
+   pub Returns :
+       Setting
+       → Encoding
+       → Routine
+       → List Value
+-      → Cpu chip.Registers
++      → Cpu Registers
+       → Value
+-      → Cpu chip.Registers
++      → Cpu Registers
+       → Type 0
+-  pub frame_top : Setting → Routine → List Value → Cpu chip.Registers → ℕ
+-  pub is_lent : Setting → Routine → List Value → Cpu chip.Registers → ℕ → Bool
++  pub frame_top : Setting → Routine → List Value → Cpu Registers → ℕ
++  pub is_lent : Setting → Routine → List Value → Cpu Registers → ℕ → Bool
+   pub cache : Program → Image → Cache Tables
+ 
++abbrev pub Abi : Chip → Type 1
++Abi chip = AbiOver chip.Registers
++
++-- All of a state but the processor's part and the counts.
++pub record WorldOver (Tables : Type 0) : Type 0 where
++  pub thread : Thread
++  pub memory : Memory
++  pub frames : List Frame
++  pub touched : List History.Access
++  pub tables : Tables
++
++-- The counts are at least these.
++pub record GoalOver (processor : Processor) : Type 1 where
++  pub Holds : State processor → Type 0
++  pub steps : ℕ
++  pub instructions : ℕ
++
+ abbrev pub processor_of : (chip : Chip) → Abi chip → Processor
+ processor_of chip abi = record {
+   Registers = chip.Registers;
+@@ -69,19 +86,11 @@
+   abbrev pub the_processor : Processor
+   the_processor = processor_of runner.chip runner.abi
+ 
+-  -- All of a state but the processor's part and the counts.
+-  pub record World : Type 0 where
+-    pub thread : Thread
+-    pub memory : Memory
+-    pub frames : List Frame
+-    pub touched : List History.Access
+-    pub tables : runner.abi.Tables
+-
+-  -- The counts are at least these.
+-  pub record Goal : Type 1 where
+-    pub Holds : State the_processor → Type 0
+-    pub steps : ℕ
+-    pub instructions : ℕ
++  abbrev pub World : Type 0
++  World = WorldOver runner.abi.Tables
++
++  abbrev pub Goal : Type 1
++  Goal = GoalOver the_processor
+ 
+ pub record AreWords (s : Core) : Type 0 where
+   pub register : (r : Register) → s.register r < 2 ^ 64

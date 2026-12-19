@@ -1,0 +1,10 @@
+f00  programs 40  failures 0  as it must be  (no change)
+f01  programs 40  failures 40  as it must be  (the prologue saves X30 and X27 in each other's place)
+f02  programs 40  failures 40  as it must be  (the epilogue gives back 16 bytes of the save area only)
+f03  programs 40  failures 40  as it must be  (the prologue's ADR is one word off)
+f04  programs 40  failures 40  as it must be  (the epilogue reloads X29 from the return address's place)
+mutants caught: 4 of 4; unchanged compiler failures: 0; machine: aarch64
+status 0
+CPU implementer	: 0x61
+left in VM folder: 0
+left in Mac folder: 0

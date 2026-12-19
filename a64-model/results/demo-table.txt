@@ -1,0 +1,13 @@
+file: elf/demo, 67584 bytes; executed text: 1228 bytes, of which 1196 (97%) come from the proved compiler and 32 are the hand-written wrapper
+c = then (fill_bytes (above 0) (number 90) (number 16)) (then (copy 8 (below 16) (above 8)) (store Bits64 (below 8) (binary add (unary count_ones (load Bits64 (below 16))) (choose (compare_bytes (above 0) (above 8) (number 8)) (number 1000) (number 10)))))
+w = load Bits8 (below 8)
+status that upstream's meaning gives (antt nf of `value frame (after frame c init) w`): 42
+offset in file      bytes  kind      what
+0x00000..0x000af     176  unproved  ELF header (64) and two program headers (112), written by hand
+0x000b0..0x000c3      20  unproved  set X27 = image, X28 = thread pointer, X29 = frame pointer (5 words, by hand)
+0x000c4..0x00557    1172  PROVED    command_code places c: 293 words from src/Up/Code.antt by `antt nf`; theorem command_runs
+0x00558..0x0056f      24  PROVED    word_code places w 0: 6 words; theorem word_runs (X1 = upstream's value of w)
+0x00570..0x0057b      12  unproved  mov x0, x1; movz x8, #94; svc #0 (exit_group), by hand
+0x0057c..0x0ffff   64132  padding   padding (zeros), never executed
+0x10000..0x107ff    2048  data      data area (zeros): the frame and its memory
+46fce1bec501ca97061e383149720f46ec011be3f372fff5e8fe126d4b004399 elf/demo (sha256)

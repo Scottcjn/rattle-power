@@ -1,0 +1,26 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The compiler. A word at depth d goes to X(d+1), using X(d+1) .. X(d + height); X29 is the frame pointer.
+from A64.Compile use compile, enc_bin
+from A64.Expr use add, const, sub
+from A64.Lang.Words use Command, Word, above, below, binary, load, number, skip, store, then
+use A64.Small.Instructions
+from A64.Small.Instructions use Load, Store, encode
+from Prim.Native.Nat use suc, ℕ
+from std.List use List, [], ◌++◌, ◌∷◌
+
+unfoldable pub word_code : Word → ℕ → List ℕ
+word_code (number n) d = compile (const n) d
+word_code (below offset) d = compile (const offset) d ++ [ enc_bin sub (suc d) 29 (suc d) ]
+word_code (above offset) d = compile (const offset) d ++ [ enc_bin add (suc d) 29 (suc d) ]
+word_code (load w address) d =
+    word_code address d ++ [ encode (Instructions.Load w (suc d) (suc d) 0) ]
+word_code (binary op a b) d =
+    word_code a d ++ (word_code b (suc d) ++ [ enc_bin op (suc d) (suc d) (suc (suc d)) ])
+
+unfoldable pub command_code : Command → List ℕ
+command_code skip = []
+command_code (then first rest) = command_code first ++ command_code rest
+command_code (store w to a) =
+    word_code to 0 ++ (word_code a 1 ++ [ encode (Instructions.Store w 2 1 0) ])

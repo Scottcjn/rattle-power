@@ -1,0 +1,94 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+--
+-- Modified by Elyan Labs, 2026-12-19: derived from rattle/bootstrap/backend/src/Statements/Atomics.antt
+-- of Rattle (commit 3237c1496bb7566637d2bacf51c67d8c984d4e56). Kept: the names, types and shape of
+-- `atomic_width`, `at_pointer`, `load_code`, `update_code`, `exchange_code` and `fetch_code`. Every
+-- instruction is new.
+
+-- Atomic operations. Unproved. The interface is that of upstream's `RattleMini.Statements.Atomics`,
+-- which `Control` calls; the instructions are `Machine`'s.
+--
+-- The address goes in work register 1, the operands in 2 and 4, and the old value comes in 5.
+
+from Prim.Native.Nat use ℕ, ◌/◌
+from Rattle.assembler.specs.Instructions use Bits64, LockedOp, Width
+from RattleDenotation.Context use Context, concrete
+from RattleLanguage.Options use bind, ◌>>=◌
+from RattleLanguage.Syntax use BinaryOp, Operand, Ty, add, sub, wrapping
+from RattleLanguage.Value use width
+from RattleMini.Code use Code, nothing, ◌++◌
+from RattleMini.Frames use Home, Plan
+from RattleMini.Objects use as_integer, width_for
+from RattleMini.Words use subtract, zero_extend
+from RattleNative.Calls use as_word, keep_result, put
+use RattleNative.Machine as M
+from RattleNative.Risc use reg
+from std.Bool use Bool, false, true
+from std.Option use Option, none, some
+
+abbrev pub fence_code : Code
+fence_code = M.fence
+
+abbrev pub address : ℕ
+address = reg 1
+
+abbrev pub old : ℕ
+old = reg 5
+
+-- A word of a home may have anything above the value's width.
+abbrev pub narrowed : Width → (r : ℕ) → Code
+narrowed Bits64 _ = nothing
+narrowed w r = M.unary_op (zero_extend w) r
+
+abbrev pub kept : Home → Code
+kept result = M.move M.result old ++ keep_result result
+
+mod _ (context : Context) (plan : Plan) (ty : Ty) (result : Home) where
+  pub atomic_width : Option Width
+  atomic_width = bind (concrete context ty >>= as_integer) λ own. width_for (width own / 8)
+
+  pub at_pointer : (pointer : Operand) → (Width → Option Code) → Option Code
+  at_pointer pointer next = do
+    passed ← as_word context plan pointer
+    code ← atomic_width >>= next
+    some (put address passed ++ code)
+
+  pub load_code : (pointer : Operand) → Option Code
+  load_code pointer = at_pointer pointer λ w. some (M.atomic_load w old address ++ kept result)
+
+  pub add_code : (negated : Bool) (pointer amount : Operand) → Option Code
+  add_code negated pointer amount = at_pointer pointer λ w.
+      bind (as_word context plan amount) λ it.
+        some (
+          elim negated [
+            | false ↦ put (reg 2) it
+            | true ↦
+                put (reg 3) it ++ M.constant (reg 2) 0 ++ M.binary_op subtract (reg 2)
+          ]
+          ++ M.atomic_add w old address (reg 2)
+          ++ kept result)
+
+  -- A store is a swap whose result has no bytes.
+  pub update_code : LockedOp → (pointer new : Operand) → Option Code
+  update_code LockedOp.Swap pointer new = at_pointer pointer λ w.
+      bind (as_word context plan new) λ it.
+        some (put (reg 2) it ++ M.atomic_swap w old address (reg 2) ++ kept result)
+  update_code LockedOp.Add pointer new = add_code false pointer new
+  update_code LockedOp.CompareSwap _ _ = none
+
+  pub exchange_code : (pointer expected new : Operand) → Option Code
+  exchange_code pointer expected new = at_pointer pointer λ w. do
+    wanted ← as_word context plan expected
+    it ← as_word context plan new
+    some (
+        put (reg 4) wanted
+        ++ narrowed w (reg 4)
+        ++ put (reg 2) it
+        ++ M.atomic_compare w old address (reg 4) (reg 2)
+        ++ kept result)
+
+  abbrev pub fetch_code : BinaryOp → (pointer operand : Operand) → Option Code
+  fetch_code (add wrapping) pointer operand = add_code false pointer operand
+  fetch_code (sub wrapping) pointer operand = add_code true pointer operand
+  fetch_code _ _ _ = none

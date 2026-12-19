@@ -1,0 +1,5 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Division of two-word numbers by shifting and subtracting, on numbers. Nothing here is about any processor.
+pub mod Divide

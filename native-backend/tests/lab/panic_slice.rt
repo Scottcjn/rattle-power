@@ -1,0 +1,11 @@
+// Copyright 2026 Elyan Labs
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Lab-written: an index past the end of a slice, which goes through `core`'s indexing.
+#![dialect(Rust)]
+
+fn pick(s: &[u8], at: usize) -> u8 { s[at] }
+
+fn main() -> u8 {
+    let a = [1u8, 2];
+    pick(&a, 7)
+}

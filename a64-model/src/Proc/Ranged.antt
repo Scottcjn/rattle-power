@@ -1,0 +1,78 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Runs of the model that stay inside a range of the image's code, read as upstream's `Reaches`.
+from A64.Proc.Processor use Abi, a64, code_of, cpu_of, fetch, fetched
+from A64.Proc.Reaches use OnImage, Placed, later, later_is, model_of, steps_reach
+use A64.State
+from A64.State use word_at
+from A64.Theorem use len
+use A64.Up.Run
+from A64.Up.Run use Track, steps_code
+from A64.Width use Narrow
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from RattleFunction.Processor use Image, Setting
+from RattleFunction.Simulation use Reaches, State
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- The image's code holds n instruction words from address lo (and so the model's code table for the image
+-- holds the same words there).
+abbrev pub Agrees : Image → (lo n : ℕ) → Type 0
+Agrees image lo n =
+    (i : ℕ) → i < n → fetch image (lo + 4 * i) ≡ some (word_at (code_of image) (lo + 4 * i))
+
+-- code that the image holds
+pub agrees_of :
+    (code : List ℕ) (image : Image) (a : ℕ) → Placed image a code → Agrees image a (len code)
+unfolding Placed len
+agrees_of [] image a p = λ i h. absurd omega
+agrees_of (w ∷ ws) image a p = at (agrees_of ws image (a + 4) p.1)
+  where
+    at :
+        Agrees image (a + 4) (len ws)
+        → (i : ℕ) → i < suc (len ws)
+        → fetch image (a + 4 * i) ≡ some (word_at (code_of image) (a + 4 * i))
+    at rest zero h =
+        let e : a + 4 * 0 ≡ a = omega in
+        subst (λ x. fetch image x ≡ some (word_at (code_of image) x)) (sym e)
+          (p.0 ∙ ap some (sym (fetched image a w p.0)))
+    at rest (suc i) h =
+        let e : a + 4 + 4 * i ≡ a + 4 * suc i = omega in
+        subst (λ x. fetch image x ≡ some (word_at (code_of image) x)) e (rest i omega)
+
+mod _ (abi : Abi) (setting : Setting) where
+  -- THEOREM. Let the model, fetching from its code table, go from the state of upstream's `now` to t and stay,
+  -- on the way, inside n instruction words from address lo (`Run.Reaches`). Let the program counter and lo be
+  -- multiples of 4, and let the image's code hold n words there. Then, in upstream's sense, `now` reaches
+  -- every goal that is reached from the state whose processor is t with at least as many instructions
+  -- counted. (`fit`: t has its registers below 2 ^ 64, which the processor's states must; the theorem
+  -- supplies it.)
+  pub ranged_reaches :
+      (Goal : State (a64 abi) → Type 0) (lo n : ℕ) (now : State (a64 abi)) (t : State.State)
+      → Run.Reaches lo (lo + 4 * n) (model_of abi setting now) t
+      → (model_of abi setting now).pc % 4 ≡ 0
+      → lo % 4 ≡ 0
+      → Agrees setting.image lo n
+      → ((fit : Narrow t) (count : ℕ)
+          → now.instructions ≤ count
+          → Reaches
+              (a64 abi)
+              setting Goal
+              (record now { cpu = cpu_of t fit; instructions = count }))
+      → Reaches (a64 abi) setting Goal now
+  ranged_reaches Goal lo n now t r al alo agrees goal =
+      let s : State.State = model_of abi setting now in
+      let track : Track lo (lo + 4 * n) r.0 s t = r.2 al in
+      let on : OnImage setting.image s r.0 = λ k u h q.
+        let b : (lo ≤ u.pc) × (u.pc < lo + 4 * n) × (u.pc % 4 ≡ 0) = track.0 k u h q in
+        let i : ℕ = (u.pc - lo) / 4 in
+        let at : lo + 4 * i ≡ u.pc = omega (b.0, b.2, alo) in
+        let less : i < n = omega (b.0, b.1, b.2, alo) in
+        let same : u.code ≡ code_of setting.image = steps_code k s u q in
+        rw same (
+          subst (λ x. fetch setting.image x ≡ some (word_at (code_of setting.image) x)) at
+            (agrees i less)) in
+      steps_reach abi setting Goal r.0 now t on r.1
+        λ fit. goal fit (later r.0 now.instructions) (omega (later_is r.0 now.instructions))

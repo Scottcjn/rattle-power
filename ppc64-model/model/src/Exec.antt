@@ -1,0 +1,305 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- What each instruction does to the state, apart from where it goes next (`destination`),
+-- and the bytes of memory that it reaches (`access_of`).
+
+from PPC64.Bits use
+    Sum, add3, complement, differ, div_signed, is_neg, leading_zeros, mask, mul_high_signed,
+    mul_overflows, ones, put, rotl, sext, shift_left64, shift_loses, shift_right64,
+    shift_right_signed, signed_lt, test, trailing_zeros
+from PPC64.Insn use
+    Bits16, Bits32, Bits64, Bits8, Branch, BranchCond, BranchCtr, BranchLr, Load, Store, Width,
+    Add, Addc, Adde, Addi, Addic, Addis, Addme, Addze, And, Andc, AndiDot, AndisDot, Arith, ArithOp,
+    Cmp, Cmpi, Cmpl, Cmpli, Cntlzd, Cnttzd, Ctr, Divd, Divdu, Eqv, Extsb, Extsh, Extsw, Imm, ImmOp,
+    Insn, Isel, Logic, LogicOp, Lr, Mfcr, Mfspr, Mtcrf, Mtocrf, Mtspr, Mulhd, Mulhdu, Mulld, Mulli,
+    Nand, Neg, Nor, Or, Orc, Ori, Oris, Popcntd, Rldcl, Rldic, Rldicl, Rldicr, Rldimi, Rotate,
+    RotateOp, Sc, Sld, Spr, Srad, Sradi, Srd, Subf, Subfc, Subfe, Subfic, Subfme, Subfze, Unary,
+    UnaryOp, Xer, Xor, Xori, Xoris
+from PPC64.Core use Profile, Core, gpr_or_zero, set_gpr
+from PPC64.Memory use Access, load, range, reads, stored, writes
+from std.Option use Option, none, some
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+
+-- ---- the status bits
+
+unfoldable pub set_carry : Bool → Bool → Core → Core
+set_carry ca ca32 s = record s { xer = put 29 ca (put 18 ca32 s.xer) }
+
+-- OV and OV32 take the new values; SO is set by an overflow and never cleared here
+unfoldable pub set_overflow : Bool → Bool → Core → Core
+set_overflow ov ov32 s =
+    record s { xer = put 31 (ov || test 31 s.xer) (put 30 ov (put 19 ov32 s.xer)) }
+
+-- CR field n (0 is the highest) becomes the three answers and a copy of SO
+unfoldable pub set_cr_field : ℕ → Bool → Bool → Core → Core
+set_cr_field n lt eq s =
+    record s {
+      cr =
+        s.cr - s.cr / 2 ^ (4 * (7 - n)) % 16 * 2 ^ (4 * (7 - n))
+          + (cond lt 8 (cond eq 2 4) + cond (test 31 s.xer) 1 0) * 2 ^ (4 * (7 - n));
+    }
+
+-- a result against zero, as a signed number, into CR field 0
+unfoldable pub record_result : ℕ → Core → Core
+record_result v s = set_cr_field 0 (is_neg v) (eqb v 0) s
+
+unfoldable pub when : Bool → (Core → Core) → Core → Core
+when b f s = cond b (f s) s
+
+-- ---- arithmetic
+
+-- the two addends and the carry in, for the forms that are a sum
+unfoldable pub addends : ArithOp → ℕ → ℕ → ℕ → Sum
+addends Add a b c = add3 a b 0
+addends Addc a b c = add3 a b 0
+addends Adde a b c = add3 a b c
+addends Addme a b c = add3 a (2 ^ 64 - 1) c
+addends Addze a b c = add3 a 0 c
+addends Subf a b c = add3 (complement a) b 1
+addends Subfc a b c = add3 (complement a) b 1
+addends Subfe a b c = add3 (complement a) b c
+addends Subfme a b c = add3 (complement a) (2 ^ 64 - 1) c
+addends Subfze a b c = add3 (complement a) 0 c
+addends Neg a b c = add3 (complement a) 0 1
+addends _ a b c = add3 0 0 0
+
+unfoldable pub carries : ArithOp → Bool
+carries Add = false
+carries Subf = false
+carries Neg = false
+carries _ = true
+
+unfoldable pub is_sum : ArithOp → Bool
+is_sum Mulld = false
+is_sum Mulhd = false
+is_sum Mulhdu = false
+is_sum Divd = false
+is_sum Divdu = false
+is_sum _ = true
+
+-- the divisions that the architecture leaves without a quotient
+unfoldable pub no_quotient : ArithOp → ℕ → ℕ → Bool
+no_quotient Divd a b = eqb b 0 || (eqb a (2 ^ 63) && eqb b (2 ^ 64 - 1))
+no_quotient Divdu a b = eqb b 0
+no_quotient _ a b = false
+
+-- the result and the overflow of the forms that are no sum
+unfoldable pub product : Profile → ArithOp → ℕ → ℕ → ℕ
+product p Mulld a b = a * b % 2 ^ 64
+product p Mulhd a b = mul_high_signed a b
+product p Mulhdu a b = a * b / 2 ^ 64
+product p Divd a b = cond (no_quotient Divd a b) (p.quotient_undefined a b) (div_signed a b)
+product p Divdu a b = cond (no_quotient Divdu a b) (p.quotient_undefined a b) (a / b)
+product p _ a b = 0
+
+unfoldable pub product_overflows : ArithOp → ℕ → ℕ → Bool
+product_overflows Mulld a b = mul_overflows a b
+product_overflows op a b = no_quotient op a b
+
+unfoldable pub arith_sum : ArithOp → ℕ → Sum → Bool → Bool → Core → Core
+arith_sum op rt sum oe rc s =
+    when rc (record_result sum.res) (
+      when oe (set_overflow sum.ov sum.ov32) (
+        when (carries op) (set_carry sum.ca sum.ca32) (set_gpr rt sum.res s)))
+
+unfoldable pub arith : Profile → ArithOp → ℕ → ℕ → ℕ → Bool → Bool → Core → Core
+arith p op rt ra rb oe rc s =
+    cond (is_sum op)
+      (arith_sum op rt (addends op (s.gpr ra) (s.gpr rb) (cond (test 29 s.xer) 1 0)) oe rc s)
+      (when rc (record_result (product p op (s.gpr ra) (s.gpr rb))) (
+        when oe
+          (set_overflow (product_overflows op (s.gpr ra) (s.gpr rb))
+            (product_overflows op (s.gpr ra) (s.gpr rb)))
+          (set_gpr rt (product p op (s.gpr ra) (s.gpr rb)) s)))
+
+-- ---- logic and shifts
+
+unfoldable pub logic_value : LogicOp → ℕ → ℕ → ℕ
+logic_value And a b = bit_and a b
+logic_value Or a b = bit_or a b
+logic_value Xor a b = bit_xor a b
+logic_value Nand a b = complement (bit_and a b)
+logic_value Nor a b = complement (bit_or a b)
+logic_value Eqv a b = complement (bit_xor a b)
+logic_value Andc a b = bit_and a (complement b)
+logic_value Orc a b = bit_or a (complement b)
+logic_value Sld a b = shift_left64 a (b % 128)
+logic_value Srd a b = shift_right64 a (b % 128)
+logic_value Srad a b = shift_right_signed a (b % 128)
+
+unfoldable pub logic : LogicOp → ℕ → ℕ → ℕ → Bool → Core → Core
+logic Srad rs ra rb rc s =
+    when rc (record_result (logic_value Srad (s.gpr rs) (s.gpr rb))) (
+      set_carry (shift_loses (s.gpr rs) (s.gpr rb % 128)) (shift_loses (s.gpr rs) (s.gpr rb % 128)) (
+        set_gpr ra (logic_value Srad (s.gpr rs) (s.gpr rb)) s))
+logic op rs ra rb rc s =
+    when rc (record_result (logic_value op (s.gpr rs) (s.gpr rb))) (
+      set_gpr ra (logic_value op (s.gpr rs) (s.gpr rb)) s)
+
+unfoldable pub unary_value : UnaryOp → ℕ → ℕ
+unary_value Extsb a = sext 8 a
+unary_value Extsh a = sext 16 a
+unary_value Extsw a = sext 32 a
+unary_value Cntlzd a = leading_zeros a
+unary_value Cnttzd a = trailing_zeros a
+unary_value Popcntd a = ones 64 a
+
+unfoldable pub imm_value : ImmOp → ℕ → ℕ → ℕ
+imm_value Ori a ui = bit_or a ui
+imm_value Oris a ui = bit_or a (ui * 2 ^ 16)
+imm_value Xori a ui = bit_xor a ui
+imm_value Xoris a ui = bit_xor a (ui * 2 ^ 16)
+imm_value AndiDot a ui = bit_and a ui
+imm_value AndisDot a ui = bit_and a (ui * 2 ^ 16)
+
+unfoldable pub imm_records : ImmOp → Bool
+imm_records AndiDot = true
+imm_records AndisDot = true
+imm_records _ = false
+
+unfoldable pub rotate_value : RotateOp → ℕ → ℕ → ℕ → ℕ → ℕ
+rotate_value Rldicl a old sh mb = bit_and (rotl a sh) (mask mb 63)
+rotate_value Rldicr a old sh me = bit_and (rotl a sh) (mask 0 me)
+rotate_value Rldic a old sh mb = bit_and (rotl a sh) (mask mb (63 - sh))
+rotate_value Rldimi a old sh mb =
+    bit_or (bit_and (rotl a sh) (mask mb (63 - sh))) (bit_and old (complement (mask mb (63 - sh))))
+
+-- ---- comparisons
+
+-- lt and eq of two 64-bit values, or of their low halves, signed or not
+unfoldable pub compare : Bool → Bool → ℕ → ℕ → ℕ → Core → Core
+compare signed long bf a b s =
+    set_cr_field bf
+      (cond signed
+        (cond long (signed_lt a b) (signed_lt (sext 32 a) (sext 32 b)))
+        (cond long (ltb a b) (ltb (a % 2 ^ 32) (b % 2 ^ 32))))
+      (cond long (eqb a b) (eqb (a % 2 ^ 32) (b % 2 ^ 32)))
+      s
+
+-- ---- the condition register as a whole
+
+-- the digits of CR that the fields named by the eight digits of fxm cover
+unfoldable pub field_mask : ℕ → ℕ → ℕ
+field_mask zero fxm = 0
+field_mask (suc fuel) fxm = fxm % 2 * 15 + field_mask fuel (fxm / 2) * 16
+
+unfoldable pub move_to_cr : ℕ → ℕ → Core → Core
+move_to_cr rs fxm s =
+    record s {
+      cr =
+        bit_and s.cr (2 ^ 32 - 1 - field_mask 8 fxm) + bit_and (s.gpr rs % 2 ^ 32) (field_mask 8 fxm);
+    }
+
+unfoldable pub read_spr : Spr → Core → ℕ
+read_spr Xer s = s.xer
+read_spr Lr s = s.lr
+read_spr Ctr s = s.ctr
+
+unfoldable pub write_spr : Profile → Spr → ℕ → Core → Core
+write_spr p Xer v s = record s { xer = bit_and v p.xer_kept }
+write_spr p Lr v s = record s { lr = v }
+write_spr p Ctr v s = record s { ctr = v }
+
+-- ---- every instruction but `sc`, which `Machine` handles
+
+-- ---- memory and branches
+
+abbrev pub byte_count : Width → ℕ
+byte_count Bits8 = 1
+byte_count Bits16 = 2
+byte_count Bits32 = 4
+byte_count Bits64 = 8
+
+-- the address that a base register and a 16-digit displacement name
+unfoldable pub effective : ℕ → ℕ → Core → ℕ
+effective ra d s = (gpr_or_zero s ra + sext 16 d) % 2 ^ 64
+
+unfoldable pub next : Core → ℕ
+next s = (s.cia + 4) % 2 ^ 64
+
+-- with `lk`, LR becomes the address after the branch
+unfoldable pub link : Bool → Core → Core
+link lk s = cond lk (record s { lr = next s }) s
+
+-- whether the BO field leaves CTR alone (its digit of weight 4)
+unfoldable pub keeps_count : ℕ → Bool
+keeps_count bo = eqb (bo / 4 % 2) 1
+
+unfoldable pub count_down : ℕ → Core → Core
+count_down bo s = cond (keeps_count bo) s (record s { ctr = (s.ctr + (2 ^ 64 - 1)) % 2 ^ 64 })
+
+-- the condition half of a conditional branch: BO's digit of weight 16 waives it; else digit
+-- `bi` of CR (0 is the highest of the 32) has to equal BO's digit of weight 8
+unfoldable pub holds : ℕ → ℕ → Core → Bool
+holds bo bi s = eqb (bo / 16 % 2) 1 || eqb (s.cr / 2 ^ (31 - bi) % 2) (bo / 8 % 2)
+
+-- the count half: unless CTR is left alone, the count after the step is compared with zero,
+-- and BO's digit of weight 2 says which answer branches
+unfoldable pub counts : ℕ → Core → Bool
+counts bo s =
+    keeps_count bo || differ (eqb ((s.ctr + (2 ^ 64 - 1)) % 2 ^ 64) 0) (eqb (bo / 2 % 2) 0)
+
+unfoldable pub taken : ℕ → ℕ → Core → Bool
+taken bo bi s = counts bo s && holds bo bi s
+
+unfoldable pub execute : Profile → Insn → Core → Core
+execute p (Addi rt ra si) s = set_gpr rt ((gpr_or_zero s ra + sext 16 si) % 2 ^ 64) s
+execute p (Addis rt ra si) s = set_gpr rt ((gpr_or_zero s ra + sext 32 (si * 2 ^ 16)) % 2 ^ 64) s
+execute p (Addic rt ra si rc) s = arith_sum Addc rt (add3 (s.gpr ra) (sext 16 si) 0) false rc s
+execute p (Subfic rt ra si) s =
+    arith_sum Subfc rt (add3 (complement (s.gpr ra)) (sext 16 si) 1) false false s
+execute p (Mulli rt ra si) s = set_gpr rt (s.gpr ra * sext 16 si % 2 ^ 64) s
+execute p (Cmpi bf l ra si) s = compare true l bf (s.gpr ra) (sext 16 si) s
+execute p (Cmpli bf l ra ui) s = compare false l bf (s.gpr ra) ui s
+execute p (Imm op rs ra ui) s =
+    when (imm_records op) (record_result (imm_value op (s.gpr rs) ui)) (
+      set_gpr ra (imm_value op (s.gpr rs) ui) s)
+execute p (Arith op rt ra rb oe rc) s = arith p op rt ra rb oe rc s
+execute p (Logic op rs ra rb rc) s = logic op rs ra rb rc s
+execute p (Unary op rs ra rc) s =
+    when rc (record_result (unary_value op (s.gpr rs))) (set_gpr ra (unary_value op (s.gpr rs)) s)
+execute p (Cmp bf l ra rb) s = compare true l bf (s.gpr ra) (s.gpr rb) s
+execute p (Cmpl bf l ra rb) s = compare false l bf (s.gpr ra) (s.gpr rb) s
+execute p (Sradi rs ra sh rc) s =
+    when rc (record_result (shift_right_signed (s.gpr rs) sh)) (
+      set_carry (shift_loses (s.gpr rs) sh) (shift_loses (s.gpr rs) sh) (
+        set_gpr ra (shift_right_signed (s.gpr rs) sh) s))
+execute p (Rotate op rs ra sh mb rc) s =
+    when rc (record_result (rotate_value op (s.gpr rs) (s.gpr ra) sh mb)) (
+      set_gpr ra (rotate_value op (s.gpr rs) (s.gpr ra) sh mb) s)
+execute p (Rldcl rs ra rb mb rc) s =
+    when rc (record_result (rotate_value Rldicl (s.gpr rs) 0 (s.gpr rb % 64) mb)) (
+      set_gpr ra (rotate_value Rldicl (s.gpr rs) 0 (s.gpr rb % 64) mb) s)
+execute p (Isel rt ra rb bc) s =
+    set_gpr rt (cond (test (31 - bc) s.cr) (gpr_or_zero s ra) (s.gpr rb)) s
+execute p (Mfspr rt r) s = set_gpr rt (read_spr r s) s
+execute p (Mtspr rs r) s = write_spr p r (s.gpr rs) s
+execute p (Mfcr rt) s = set_gpr rt (s.cr % 2 ^ 32) s
+execute p (Mtcrf rs fxm) s = move_to_cr rs fxm s
+execute p (Mtocrf rs fxm) s = move_to_cr rs fxm s
+execute p (Sc lev) s = s
+execute p (Load w rt ra d) s = set_gpr rt (load (byte_count w) (effective ra d s) s.bytes) s
+execute p (Store w rs ra d) s =
+    record s { bytes = stored (byte_count w) (effective ra d s) (s.gpr rs) s.bytes }
+execute p (Branch li aa lk) s = link lk s
+execute p (BranchCond bo bi bd aa lk) s = link lk (count_down bo s)
+execute p (BranchLr bo bi lk) s = link lk (count_down bo s)
+execute p (BranchCtr bo bi lk) s = link lk s
+
+-- the address of the next instruction, from the state before this one
+unfoldable pub destination : Insn → Core → ℕ
+destination (Branch li aa lk) s = (cond aa 0 s.cia + sext 26 (li * 4)) % 2 ^ 64
+destination (BranchCond bo bi bd aa lk) s =
+    cond (taken bo bi s) ((cond aa 0 s.cia + sext 16 (bd * 4)) % 2 ^ 64) (next s)
+destination (BranchLr bo bi lk) s = cond (taken bo bi s) (s.lr / 4 * 4 % 2 ^ 64) (next s)
+destination (BranchCtr bo bi lk) s = cond (holds bo bi s) (s.ctr / 4 * 4 % 2 ^ 64) (next s)
+destination i s = next s
+
+-- the bytes of memory that the instruction reads or writes, apart from its own four
+unfoldable pub access_of : Insn → Core → Option Access
+access_of (Load w rt ra d) s = some (reads (range (effective ra d s) (byte_count w)))
+access_of (Store w rs ra d) s = some (writes (range (effective ra d s) (byte_count w)))
+access_of i s = none

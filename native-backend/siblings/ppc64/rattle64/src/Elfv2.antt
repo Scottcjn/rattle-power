@@ -1,0 +1,257 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- A calling convention for POWER in the terms of Rattle's `Processor`: the integer part of
+-- the 64-bit ELF V2 convention for little-endian Linux, for calls whose arguments and
+-- result each fit one register, and one function proved under Rattle's own `Implements`.
+--
+-- Arguments are in registers 3 to 10 in order and the result is in register 3. The link
+-- register holds the return address. Register 1 is the stack pointer: a multiple of 16 at
+-- the call and the same after it. The callee keeps registers 14 to 31, and here also
+-- registers 2 and 13: the code is self-contained, so register 2 (the table of contents) is
+-- never set or used, and register 13 is the thread pointer, which is where the compiler of
+-- R64 expects the frame's thread. The callee may overwrite the stack below the stack
+-- pointer it starts with, and the two doublewords of its caller's frame at 8 and 16 above
+-- it (the convention's places for the condition register and the link register).
+--
+-- Not covered: more than eight arguments, anything passed in memory or by address, floating
+-- point and vectors (the model has no such registers), fields 2 to 4 of the condition
+-- register (which the convention has the callee keep), register 12 at a global entry, and
+-- the count register. Registers 30 and 31 are two of the kept registers; the compiler of
+-- R64 has the image's address and the frame in them, so a function that uses its commands
+-- has to save them and set them first, and no such function is proved here.
+
+from PPC64.Core use Core, Profile, Rights
+from PPC64.Exec use count_down, counts, holds, keeps_count, link, next, taken
+from PPC64.Insn use BranchLr, Insn
+from PPC64Proof.Forms use branch_lr_executes
+from PPC64Proof.Loaded use HasCode, Is, Lies, Text, one_more
+from PPC64Rattle.Target use Abi, Grows, code_of, core_of, one_step, power, rights_at
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.x64_refinement.specs.Convention use Holds, type_of, type_size, word_bytes
+from RattleDenotation.Operations use call
+from RattleFunction.Agreement use MayBecome
+from RattleFunction.Cache use no_updates
+from RattleFunction.Function use
+    BothMoved, CallSite, CallsThen, Implements, IsEntry, IsExit, Simulation, routine_of
+from RattleFunction.Operations use resumed
+from RattleFunction.Processor use Cpu, Encoding, Image, Processor, Setting, program_in
+from RattleFunction.Simulation use InSync, Reaches, State, arrives, assumes
+from RattleInstances.Program use enter
+from RattleLanguage.Bytes use end_of, in_range
+from RattleLanguage.Syntax use FunctionId
+from RattleLanguage.Value use Value
+from RattleMachine.Thread use at_node
+from RattleMini.Item use Places
+from RattleMiniProof.Host use no_cache
+from RattleTrees.Node use ret
+from native.Bool use leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- the stack below the stack pointer that a callee may use without a check; the convention
+-- itself keeps 288 bytes there from interrupts
+abbrev pub reserved_stack : ℕ
+reserved_stack = 512
+
+-- The value takes at most one register, and this register's bytes are the value's.
+abbrev pub InRegister : Setting → Encoding → Value → (register : ℕ) → Type 0
+InRegister setting Stands value register =
+    (type_size setting.program.declarations (type_of value) ≤ 8)
+    × Holds setting.program.declarations Stands value (word_bytes register)
+
+-- the arguments are in registers index, index + 1, ...
+abbrev pub HasArguments : Setting → Encoding → List Value → (index : ℕ) → Core → Type 0
+HasArguments setting Stands [] index registers = Unit {0}
+HasArguments setting Stands (value ∷ rest) index registers =
+    InRegister setting Stands value (registers.gpr index)
+    × HasArguments setting Stands rest (index + 1) registers
+
+-- What holds as a callee starts.
+pub record IsStart (setting : Setting) (Stands : Encoding) (arguments : List Value)
+    (start : Cpu Core) : Type 0 where
+  pub few : length arguments ≤ 8
+  pub has_arguments : HasArguments setting Stands arguments 3 start.registers
+  pub can_return : (start.registers.lr % 4 ≡ 0) × (start.registers.lr < 2 ^ 64)
+  pub is_aligned : start.registers.gpr 1 % 16 ≡ 0
+  pub has_thread_pointer : start.registers.gpr 13 ≡ setting.thread_pointer % 2 ^ 64
+  pub is_above_limit : setting.stack.start + reserved_stack ≤ start.registers.gpr 1
+  pub is_in_stack : start.registers.gpr 1 ≤ end_of setting.stack
+
+-- What holds once it has returned.
+pub record HasReturned (setting : Setting) (Stands : Encoding) (start : Cpu Core)
+    (result : Value) (now : Cpu Core) : Type 0 where
+  pub has_result : InRegister setting Stands result (now.registers.gpr 3)
+  pub is_back : now.registers.cia ≡ start.registers.lr
+  pub same_stack : now.registers.gpr 1 ≡ start.registers.gpr 1
+  pub same_contents : now.registers.gpr 2 ≡ start.registers.gpr 2
+  pub same_thread : now.registers.gpr 13 ≡ start.registers.gpr 13
+  pub keeps_registers : (k : ℕ) → 14 ≤ k → k ≤ 31 → now.registers.gpr k ≡ start.registers.gpr k
+
+-- the callee's two places in its caller's frame
+abbrev pub in_save_words : (stack address : ℕ) → Bool
+in_save_words stack address = leb (stack + 8) address && ltb address (stack + 24)
+
+-- The convention as the rest of a `Processor`. All tables are constants (upstream's
+-- `no_cache`), for an image at this address with its items at these places.
+abbrev pub elfv2 : (image : ℕ) → Places → Abi
+elfv2 image places = record {
+  Tables = Unit;
+  Passes = λ setting tables Stands is_private routine arguments start.
+      IsStart setting Stands arguments start;
+  Returns = λ setting Stands routine arguments start result now.
+      HasReturned setting Stands start result now;
+  frame_top = λ setting routine arguments start. start.registers.gpr 1;
+  is_lent = λ setting routine arguments start address. in_save_words (start.registers.gpr 1) address;
+  cache = λ program the_image. no_cache image places;
+}
+
+-- ---- the smallest function: one instruction, `blr`
+
+-- branch to the link register, always
+abbrev pub blr : Insn
+blr = BranchLr 20 0 false
+
+-- A value of no bytes is in any register.
+pub record IsEmpty (setting : Setting) (value : Value) : Type 1 where
+  pub small : type_size setting.program.declarations (type_of value) ≤ 8
+  pub held : (Stands : Encoding) (actual : ℕ → ℕ)
+      → Holds setting.program.declarations Stands value actual
+
+-- a byte of the image's code is a byte of the image, in its code
+in_image : (inside : Bool) (byte : Option ℕ) (n : ℕ)
+    → cond inside byte none ≡ some n
+    → (inside ≡ true) × (byte ≡ some n)
+in_image true byte n e = (refl, e)
+in_image false byte n e = absurd (cc e)
+
+first_is : (text : Text) (i : Insn) (rest : List Insn) (from : ℕ)
+    → Lies text from (i ∷ rest)
+    → Is i text from (from + 4)
+first_is text i rest from (one_more _ _ _ is _) = is
+
+-- where `blr` leaves the processor
+abbrev left : Core → Core
+left s = record (link false (count_down 20 s)) {
+  cia = cond (taken 20 0 s) (s.lr / 4 * 4 % 2 ^ 64) (next s);
+}
+
+-- it goes to the address in the link register
+goes_back : (s : Core) → s.lr % 4 ≡ 0 → s.lr < 2 ^ 64 → (left s).cia ≡ s.lr
+unfolding taken counts holds keeps_count
+goes_back s aligned low = grind (aligned, low)
+
+-- and changes no general register and no byte
+same_gpr : (s : Core) (k : ℕ) → (left s).gpr k ≡ s.gpr k
+unfolding link count_down keeps_count
+same_gpr s k = refl
+
+same_bytes : (s : Core) → (left s).bytes ≡ s.bytes
+unfolding link count_down keeps_count
+same_bytes s = refl
+
+mod _ (p : Profile) (image : ℕ) (places : Places) (setting : Setting) where
+  abbrev machine : Processor
+  machine = power p (elfv2 image places)
+
+  -- If, in the program, every call of the function returns at once a value of no bytes, and
+  -- in the image the code at each of the function's entries is `blr`, then the image's code
+  -- implements the function, in upstream's sense.
+  pub returns_at_once : (id : FunctionId) (result : Value)
+      → IsEmpty setting result
+      → ((site : CallSite)
+          → site.callee.id ≡ id
+          → resumed (enter (program_in setting) (call site.callee site.arguments site.result_type))
+              site.callers
+            ≡ at_node (ret result) site.callers)
+      → ((site : CallSite) (address : ℕ)
+          → site.callee.id ≡ id
+          → setting.image.entry (routine_of site) ≡ some address
+          → Lies (code_of setting.image) address (blr ∷ []))
+      → Implements machine setting id
+  returns_at_once id result empty returns placed site start is_id entry = record {
+    Invariant = λ now. now ≡ start;
+    at_start = refl;
+    is_kept = λ now same.
+        subst
+          (λ (x : State machine).
+            Reaches machine setting
+              (λ next.
+                IsExit machine setting site start next
+                ⊎ (BothMoved machine setting x next
+                    × ((next ≡ start) ⊎ CallsThen machine setting (λ (it : State machine). it ≡ start) next)))
+              x)
+          (sym same) leaves;
+  }
+    where
+      s : Core
+      s = core_of start.cpu
+
+      only_code : Rights
+      only_code = record {
+        readable = λ _. false;
+        writable = λ _. false;
+        executable = in_range setting.image.code;
+      }
+
+      leaves : Reaches machine setting
+          (λ next.
+            IsExit machine setting site start next
+            ⊎ (BothMoved machine setting start next
+                × ((next ≡ start) ⊎ CallsThen machine setting (λ (it : State machine). it ≡ start) next)))
+          start
+      leaves = assumes λ valid.
+          let has : HasCode (code_of setting.image) only_code s.bytes = record {
+                byte = λ address n is_code. valid.0.has_image address n (in_image _ _ n is_code).1;
+                may_run = λ address n is_code. (in_image _ _ n is_code).0;
+              } in
+          let is : Is blr (code_of setting.image) s.cia (s.cia + 4) =
+                first_is (code_of setting.image) blr [] s.cia
+                  (placed site s.cia is_id entry.is_call.is_at) in
+          let stepped = branch_lr_executes p only_code (code_of setting.image) 20 0 false s.cia (s.cia + 4) s has is refl in
+          let passes : IsStart setting _ site.arguments start.cpu = entry.is_call.passes in
+          one_step p (elfv2 image places) setting _ start only_code (left s)
+            (record {
+              readable = λ address can. absurd (cc can);
+              writable = λ address can. absurd (cc can);
+              executable = λ address can. can;
+            })
+            stepped
+            λ cpu same.
+              arrives (inl (record {
+                result = result;
+                is_returning = entry.has_entered ∙ returns site is_id;
+                is_return = record {
+                  in_sync =
+                      subst
+                        (λ (b : ℕ → ℕ).
+                          InSync machine setting
+                            (record start { cpu = record { registers = cpu.registers; bytes = b } }))
+                        (sym (ap (λ (x : Core). x.bytes) same ∙ same_bytes s))
+                        entry.is_call.in_sync;
+                  returns = record {
+                    has_result = (empty.small, empty.held _ _);
+                    is_back =
+                        ap (λ (x : Core). x.cia) same
+                          ∙ goes_back s passes.can_return.0 passes.can_return.1;
+                    same_stack = ap (λ (x : Core). x.gpr 1) same ∙ same_gpr s 1;
+                    same_contents = ap (λ (x : Core). x.gpr 2) same ∙ same_gpr s 2;
+                    same_thread = ap (λ (x : Core). x.gpr 13) same ∙ same_gpr s 13;
+                    keeps_registers = λ k least most. ap (λ (x : Core). x.gpr k) same ∙ same_gpr s k;
+                  };
+                  memory = record {
+                    same_addresses = λ id block is_there visible. (block, is_there, refl, refl);
+                    same_stack_blocks = λ id. refl;
+                    same_private_bytes = λ address kept private.
+                        ap (λ (x : Core). x.bytes address) same
+                          ∙ ap (λ (b : ℕ → ℕ). b address) (same_bytes s);
+                  };
+                  tables = no_updates;
+                };
+                same_frames = refl;
+              }))

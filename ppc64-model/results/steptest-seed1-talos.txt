@@ -1,0 +1,3 @@
+machine: ppc64le; cpu		: POWER9 (raw), altivec supported; revision	: 2.3 (pvr 004e 1203)
+programs that the model runs to the end: 503; the machine's registers and data bytes equal the model's: 503
+programs that the model ends in a fault: 97; the machine's fault address, saved registers and data bytes equal the model's: 97

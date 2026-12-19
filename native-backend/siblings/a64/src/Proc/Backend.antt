@@ -1,0 +1,203 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The A64 backend of the word language, as a `Backend` of A64.Proc.Neutral, and the neutral `Performs` for
+-- every command the compiler covers.
+from A64.Exec use next, steps
+from A64.Proc.Commands use command_reaches
+from A64.Proc.Kept use steps_mem
+from A64.Proc.Neutral use Backend, Performs
+from A64.Proc.Processor use Abi, Registers, a64, cpu_of, fetch
+from A64.Proc.Reaches use Placed, model_of
+from A64.Small.Running use word_same
+use A64.State
+from A64.State use word_at
+from A64.Theorem use Loaded, len
+from A64.Up.Code use Compiles, command_code
+from A64.Up.Commands use Finished
+from A64.Up.Loops use Bytes, Low, by_test
+from A64.Up.Words use Holds
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+use RattleFunction.Processor as Function
+from RattleFunction.Processor use Cpu, Image, Rights, Setting, atomic, plain
+from RattleFunction.Simulation use Reaches, State, plain_rights
+from RattleLanguage.Bytes use in_range
+from RattleMini.Words use Command
+use RattleMiniProof.Machine.Meaning as Meaning
+from RattleMiniProof.Machine.Meaning use CanRun, Frame, after
+from RattleMiniProof.Machine.Scene use Fits
+from RattleMiniProof.Machine.Words use after_has_bytes
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- what a plain instruction may read and write under these rights
+abbrev pub readable_under : Function.Rights → ℕ → Bool
+readable_under (plain readable writable) = readable
+readable_under (atomic access) = λ address. false
+
+abbrev pub writable_under : Function.Rights → ℕ → Bool
+writable_under (plain readable writable) = writable
+writable_under (atomic access) = λ address. false
+
+-- memory holds every instruction word of the image's code
+abbrev pub HoldsCode : Image → (ℕ → ℕ) → Type 0
+HoldsCode image m = (a w : ℕ) → fetch image a ≡ some w → word_at m a ≡ w
+
+-- The code is in the image at an address that is a multiple of 4, ends below 2^64 and is under 2^18 words.
+pub record IsPlaced (image : Image) (code : List ℕ) (from : ℕ) : Type 0 where
+  pub words : Placed image from code
+  pub aligned : from % 4 ≡ 0
+  pub ends : from + 4 * len code < 2 ^ 64
+  pub small : len code < 2 ^ 18
+
+-- X27, X28 and X29 hold the frame; memory is these bytes, each below 256; and it holds the image's code.
+pub record IsAt (setting : Setting) (frame : Frame) (bytes : ℕ → ℕ) (cpu : Cpu Registers)
+    : Type 0 where
+  pub pointer : cpu.registers.regs 29 ≡ frame.pointer
+  pub thread : cpu.registers.regs 28 ≡ frame.thread
+  pub image : cpu.registers.regs 27 ≡ frame.image
+  pub mem : cpu.bytes ≡ bytes
+  pub are_bytes : Bytes bytes
+  pub code : HoldsCode setting.image cpu.bytes
+
+-- X18 and up and the stack pointer are as they were.
+abbrev pub KeepsSaved : (before after : Cpu Registers) → Type 0
+KeepsSaved before after =
+    ((k : ℕ) → 17 < k → after.registers.regs k ≡ before.registers.regs k)
+    × (after.registers.sp ≡ before.registers.sp)
+
+mod _ (abi : Abi) where
+  -- The frame fits; the command's rights are the rights upstream gives a plain instruction in this state;
+  -- they reach no address from 2^64 - 1 on; and they do not let the image's code be written.
+  pub record Suits (setting : Setting) (frame : Frame) (rights : Meaning.Rights)
+      (now : State (a64 abi)) : Type 0 where
+    pub fits : Fits frame
+    pub reads : readable_under (plain_rights (a64 abi) setting now) ≡ rights.may_read
+    pub writes : writable_under (plain_rights (a64 abi) setting now) ≡ rights.may_write
+    pub low : Low rights
+    pub sealed : (a : ℕ) → in_range setting.image.code a ≡ true → rights.may_write a ≡ false
+
+  abbrev pub a64_backend : Backend (a64 abi)
+  a64_backend = record {
+    Code = List ℕ;
+    code = command_code;
+    Placed = IsPlaced;
+    past = λ code from. from + 4 * len code;
+    Suits = Suits;
+    IsAt = IsAt;
+    KeepsSaved = KeepsSaved;
+  }
+
+-- a word that the image's code holds lies in the code's range
+fetched : (image : Image) (a w : ℕ)
+    → fetch image a ≡ some w
+    → (in_range image.code a ≡ true)
+      × (in_range image.code (a + 1) ≡ true)
+      × (in_range image.code (a + 2) ≡ true)
+      × (in_range image.code (a + 3) ≡ true)
+fetched image a w e =
+    by_test (in_range image.code a)
+      (λ t0.
+        by_test (in_range image.code (a + 1))
+          (λ t1.
+            by_test (in_range image.code (a + 2))
+              (λ t2.
+                by_test (in_range image.code (a + 3)) (λ t3. (t0, t1, t2, t3))
+                  λ f. absurd (grind (e, f)))
+              λ f. absurd (grind (e, f)))
+          λ f. absurd (grind (e, f)))
+      λ f. absurd (grind (e, f))
+
+-- code that the image holds lies in memory, if memory holds the image's code
+loaded_of : (code : List ℕ) (image : Image) (m : ℕ → ℕ) (a : ℕ)
+    → Placed image a code
+    → HoldsCode image m
+    → Loaded m a code
+unfolding Placed
+loaded_of [] image m a p holds = tt
+loaded_of (w ∷ ws) image m a p holds = (holds a w p.0, loaded_of ws image m (a + 4) p.1 holds)
+
+-- the bytes of code that the image holds lie in the code's range
+placed_in_code : (code : List ℕ) (image : Image) (a : ℕ)
+    → Placed image a code
+    → (x : ℕ) → a ≤ x
+    → x < a + 4 * len code
+    → in_range image.code x ≡ true
+unfolding len Placed
+placed_in_code [] image a p x h1 h2 = absurd omega
+placed_in_code (w ∷ ws) image a p x h1 h2 =
+    let f : (in_range image.code a ≡ true)
+        × (in_range image.code (a + 1) ≡ true)
+        × (in_range image.code (a + 2) ≡ true)
+        × (in_range image.code (a + 3) ≡ true) =
+      fetched image a w p.0 in
+    at (x - a) omega (placed_in_code ws image (a + 4) p.1) f
+  where
+    at : (j : ℕ)
+        → x ≡ a + j
+        → ((y : ℕ) → a + 4 ≤ y → y < a + 4 + 4 * len ws → in_range image.code y ≡ true)
+        → (in_range image.code a ≡ true)
+          × (in_range image.code (a + 1) ≡ true)
+          × (in_range image.code (a + 2) ≡ true)
+          × (in_range image.code (a + 3) ≡ true)
+        → in_range image.code x ≡ true
+    at zero e rest f = let q : a ≡ x = omega e in subst (λ y. in_range image.code y ≡ true) q f.0
+    at (suc zero) e rest f =
+        let q : a + 1 ≡ x = omega e in subst (λ y. in_range image.code y ≡ true) q f.1
+    at (suc (suc zero)) e rest f =
+        let q : a + 2 ≡ x = omega e in subst (λ y. in_range image.code y ≡ true) q f.2
+    at (suc (suc (suc zero))) e rest f =
+        let q : a + 3 ≡ x = omega e in subst (λ y. in_range image.code y ≡ true) q f.3
+    at j e rest f = rest x (omega (e, h1)) (omega h2)
+
+mod _ (abi : Abi) (setting : Setting) where
+  -- THEOREM. For the A64 backend, every command that the compiler covers performs, in the neutral sense, what
+  -- upstream's `after` says it means.
+  pub performs : (frame : Frame) (rights : Meaning.Rights) (c : Command)
+      → Compiles c
+      → Performs (a64 abi) setting (a64_backend abi) frame rights c
+  performs frame rights c cov Goal now bytes can suits placed at goal =
+      let s : State.State = model_of abi setting now in
+      let code : List ℕ = command_code frame.places c in
+      let pc : ℕ = now.cpu.registers.pc in
+      let held : Holds frame rights s = record {
+        pointer = at.pointer;
+        thread = at.thread;
+        image = at.image;
+        may_read = suits.reads;
+        may_write = suits.writes;
+        low = suits.low;
+        bytes = subst (λ m. (x : ℕ) → m x < 256) (sym at.mem) at.are_bytes;
+      } in
+      let can_now : CanRun frame rights now.cpu.bytes c =
+        subst (λ m. CanRun frame rights m c) (sym at.mem) can in
+      let unwritable : (x : ℕ) → in_range setting.image.code x ≡ true → s.may_write x ≡ false =
+        λ x inside. ap (λ f. f x) suits.writes ∙ suits.sealed x inside in
+      command_reaches abi setting Goal frame rights c now suits.fits cov held can_now placed.words
+        (loaded_of code setting.image now.cpu.bytes pc placed.words at.code)
+        (λ x p q. suits.sealed x (placed_in_code code setting.image pc placed.words x p q))
+        placed.aligned placed.ends placed.small
+        λ t count more done.
+          let keep : (x : ℕ) → s.may_write x ≡ false → t.mem x ≡ s.mem x =
+            (steps_mem done.reaches.0 s t done.reaches.1).1 in
+          goal (cpu_of t) now.steps count
+            (record {
+              pointer = done.high 29 omega ∙ at.pointer;
+              thread = done.high 28 omega ∙ at.thread;
+              image = done.high 27 omega ∙ at.image;
+              mem = done.mem ∙ ap (after frame c) at.mem;
+              are_bytes = after_has_bytes frame c bytes at.are_bytes;
+              code = λ a w e.
+                  let f : (in_range setting.image.code a ≡ true)
+                      × (in_range setting.image.code (a + 1) ≡ true)
+                      × (in_range setting.image.code (a + 2) ≡ true)
+                      × (in_range setting.image.code (a + 3) ≡ true) =
+                    fetched setting.image a w e in
+                  word_same s.mem t.mem a (keep a (unwritable a f.0))
+                    (keep (a + 1) (unwritable (a + 1) f.1)) (keep (a + 2) (unwritable (a + 2) f.2))
+                    (keep (a + 3) (unwritable (a + 3) f.3))
+                  ∙ at.code a w e;
+            })
+            (done.high, done.sp) done.pc omega more

@@ -1,0 +1,48 @@
+patch neutral-follows.repathed.patch sha256 0c4406d57998c3567555bf714e558cea651b967e0e26825d85f7655d7b6f1e76
+  applied to 2 files; not in this copy, left out: 0
+patch executes-threaded.patch sha256 932f35416d6583b2006872479ed814c6d6b30d5c67573ee8b0b42e6ce18f3788
+  applied to 39 files; not in this copy, left out: 9
+    rattle/compiler/backend/runtime/theory/lemmas/Asking.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Bridge.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Locking.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Prepare.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Startup.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Theorem/Backend.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Theorem/Core.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Theorem.antt
+    rattle/compiler/backend/x86/assembler/theory/lemmas/Chip.antt
+/path/to/build/rattle-a64-model/neutral-scratch: RattleNeutral for /path/to/build/rattle-a64-model/scratch-neutral/rattle
+RattleNeutral: 202125c3d2f8d08c  src/Neutral.antt 490551a23248cbeb  src/Joins.antt 7b30fc9454ed3cf5  src/LongDivision.antt 
+== upstream files on the scratch copy, under the sibling's patches
+src/Host.antt: 11 declaration(s) admitted, 0 rejected, 0 with holes; native code enabled (nat, char, string: "
+src/Invariant.antt: 25 declaration(s) admitted, 0 rejected, 0 with holes; native code enabled (nat, char, stri
+src/Simple.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes; native code enabled (nat, char, string: 
+src/Control/Running.antt: 14 declaration(s) admitted, 0 rejected, 0 with holes; native code enabled (nat, char
+src/Control/Entering.antt: 19 declaration(s) admitted, 0 rejected, 0 with holes; native code enabled (nat, cha
+== slice
+src/Chip.antt: 8 declaration(s) admitted, 0 rejected, 0 with holes
+src/Lib.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+src/Runs.antt: 7 declaration(s) admitted, 0 rejected, 0 with holes
+src/Seat.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+src/Owed.antt:97:15: note: `grind_qf` stands in a signature or an `abbrev`, so the term that it found is part of what others read. (in `station`)
+  To choose the term yourself, write it in place of the call
+src/Owed.antt:102:15: note: `grind_qf` stands in a signature or an `abbrev`, so the term that it found is part of what others read. (in `station`)
+  To choose the term yourself, write it in place of the call
+src/Owed.antt:103:35: note: `grind_qf` stands in a signature or an `abbrev`, so the term that it found is part of what others read. (in `station`)
+  To choose the term yourself, write it in place of the call
+src/Owed.antt:103:69: note: `grind_qf` stands in a signature or an `abbrev`, so the term that it found is part of what others read. (in `station`)
+  To choose the term yourself, write it in place of the call
+src/Owed.antt:104:36: note: `grind_qf` stands in a signature or an `abbrev`, so the term that it found is part of what others read. (in `station`)
+  To choose the term yourself, write it in place of the call
+src/Owed.antt:104:70: note: `grind_qf` stands in a signature or an `abbrev`, so the term that it found is part of what others read. (in `station`)
+  To choose the term yourself, write it in place of the call
+src/Owed.antt:105:15: note: `grind_qf` stands in a signature or an `abbrev`, so the term that it found is part of what others read. (in `station`)
+  To choose the term yourself, write it in place of the call
+src/Owed.antt: 9 declaration(s) admitted, 0 rejected, 0 with holes
+src/Simple.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+src/Statement.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+src/Target.antt: 1 declaration(s) admitted, 0 rejected, 0 with holes
+antt-project.json: library `A64Slice`: 8 module(s), 33 declaration(s) admitted, 0 not, with 310 module(s) of its dependencies (310 elaborated); native code enabled (nat, char, string: "native-extensions" in the project file): it answered in the checks of 8226 kernel item(s) of this library or of what it reaches
+antt-project.json: 1 library checked together: 8 module(s), 33 declaration(s) admitted, 0 not, in 14.82 s
+exit status of the slice check: 0
+script exit status: 0

@@ -1,0 +1,10 @@
+f00  programs 100  failures 0  as it must be  (no change)
+f01  programs 100  failures 100  as it must be  (no prefix: X27 is not loaded)
+f02  programs 100  failures 100  as it must be  (the slot is taken 16 below the frame pointer)
+f03  programs 100  failures 100  as it must be  (the image's address is loaded into X26)
+f04  programs 100  failures 100  as it must be  (the word at the frame pointer is loaded, not the slot)
+mutants caught: 4 of 4; unchanged compiler failures: 0; machine: aarch64
+status 0
+CPU implementer	: 0x61
+left in VM folder: 0
+left in Mac folder: 0

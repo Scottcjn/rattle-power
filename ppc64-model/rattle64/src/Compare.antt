@@ -1,0 +1,403 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The loop that compares two runs of bytes, as `compare_bytes` of Rattle's words means it:
+-- -1, 0 or 1 by the first byte that differs.
+--
+-- The bytes are read from the last to the first, and each pair that differs replaces the
+-- answer so far; what is left at the end is the answer of the first pair that differs. So
+-- every round is the same straight code and the loop has no second way out. Rattle lets
+-- `compare_bytes` run only where all `count` bytes of both runs may be read.
+--
+-- Registers, from the word's register r: r and r + 1 hold the addresses after the bytes
+-- still to read, r + 2 how many are left, r + 3 the answer so far, r + 4 and r + 5 the two
+-- bytes and then the constants -1 and 1.
+
+from PPC64.Bits use sext, test
+from PPC64.Core use Core, Profile, Rights, advance, gpr_or_zero, set_gpr
+from PPC64.Exec use access_of, compare, destination, execute, next, set_cr_field
+from PPC64.Insn use
+    Add, Addi, Arith, Bits8 as One, Branch, BranchCond, Cmpl, Cmpli, Insn, Isel, Load
+from PPC64.Machine use allowed, call_level, done, perform, step_insn, wraps
+from PPC64Compiler.Compile use move
+from PPC64Proof.Code use step_move
+from PPC64Proof.Loaded use HasCode, Lies, Text
+from PPC64Proof.Runs use Straight, go, len, stop
+from PPC64Rattle.Blocks use Small
+from PPC64Rattle.Loops use Ends, loop_rule, step_addi, step_branch, step_get_byte
+from PPC64Words.Jumps use Jumped, jump_nonzero, jump_zero, one_reaches
+from PPC64Words.P64 use if_zero_jump
+from PPC64Words.Pieces use Went, lies_head, lies_low, lies_tail, step_add
+from PPC64Words.Reaches use
+    Reaches, lies_at, lies_left, lies_right, reaches_then, straight_ends, straight_reaches
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleMiniProof.Machine.Meaning use compared
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- the end of a round, with the count in any register
+
+unfoldable pub close_at : (c back : ℕ) → List Insn
+close_at c back = Addi c c 65535 ∷ Branch (2 ^ 24 - back) false false ∷ []
+
+pub record ClosedAt (p : Profile) (rights : Rights) (c back n : ℕ) (m : Core) : Type 0 where
+  pub last : Core
+  pub reaches : Reaches p rights m last
+  pub cia : last.cia + 4 * back ≡ m.cia + 4
+  pub count : last.gpr c ≡ n
+  pub gpr : (i : ℕ) → eqb i c ≡ false → last.gpr i ≡ m.gpr i
+  pub lr : last.lr ≡ m.lr
+  pub ctr : last.ctr ≡ m.ctr
+  pub bytes : last.bytes ≡ m.bytes
+
+pub closes_at : (p : Profile) (rights : Rights) (text : Text) (c back n : ℕ) (m : Core)
+    → Lies text m.cia (close_at c back)
+    → HasCode text rights m.bytes
+    → 0 < c
+    → m.gpr c ≡ suc n
+    → suc n < 2 ^ 64
+    → 0 < back
+    → back < 2 ^ 23
+    → 4 * back ≤ m.cia + 4
+    → ClosedAt p rights c back n m
+unfolding close_at advance set_gpr gpr_or_zero sext
+closes_at p rights text c back n m lies has nonzero count small pos short room =
+    let i1 : Insn = Addi c c 65535 in
+    let i2 : Insn = Branch (2 ^ 24 - back) false false in
+    let is1 = lies_head text i1 (i2 ∷ []) m.cia lies in
+    let is2 = lies_head text i2 [] (m.cia + 4) (lies_tail text i1 (i2 ∷ []) m.cia lies) in
+    let t1 = advance (set_gpr c ((gpr_or_zero m c + sext 16 65535) % 2 ^ 64) m) in
+    let t2 = record t1 { cia = (t1.cia + sext 26 ((2 ^ 24 - back) * 4)) % 2 ^ 64 } in
+    record {
+      last = t2;
+      reaches =
+        reaches_then p rights m t1 t2
+          (one_reaches p rights text i1 m.cia m t1 has is1 refl (step_addi p rights c c 65535 m))
+          (one_reaches p rights text i2 (m.cia + 4) t1 t2 has is2 (omega is1.is_low)
+            (step_branch p rights (2 ^ 24 - back) t1));
+      cia = grind (is1.is_low, is2.is_low, pos, short, room);
+      count = grind (count, small, nonzero);
+      gpr = λ i other. grind other;
+      lr = refl;
+      ctr = refl;
+      bytes = refl;
+    }
+
+-- ---- one round
+
+-- the nine instructions of a round, before the count goes down
+unfoldable pub compare_body : ℕ → List Insn
+compare_body r =
+    Addi r r 65535
+      ∷ Addi (r + 1) (r + 1) 65535
+      ∷ Load One (r + 4) r 0
+      ∷ Load One (r + 5) (r + 1) 0
+      ∷ Cmpl 0 true (r + 4) (r + 5)
+      ∷ Addi (r + 4) 0 65535
+      ∷ Addi (r + 5) 0 1
+      ∷ Isel (r + 3) (r + 4) (r + 3) 0
+      ∷ Isel (r + 3) (r + 5) (r + 3) 1
+      ∷ []
+
+-- What the nine instructions do, from a state with the addresses after the two bytes in
+-- registers r and r + 1.
+pub record Round (p : Profile) (rights : Rights) (r x y : ℕ) (s : Core) : Type 0 where
+  pub last : Core
+  pub straight : Straight p rights (compare_body r) s last
+  pub left : last.gpr r ≡ x
+  pub right : last.gpr (r + 1) ≡ y
+  pub answer :
+    last.gpr (r + 3)
+      ≡ cond (ltb (s.bytes x % 256) (s.bytes y % 256)) (2 ^ 64 - 1)
+          (cond (ltb (s.bytes y % 256) (s.bytes x % 256)) 1 (s.gpr (r + 3)))
+  pub count : last.gpr (r + 2) ≡ s.gpr (r + 2)
+  pub below : (i : ℕ) → i < r → last.gpr i ≡ s.gpr i
+  pub above : (i : ℕ) → r + 6 ≤ i → last.gpr i ≡ s.gpr i
+  pub lr : last.lr ≡ s.lr
+  pub ctr : last.ctr ≡ s.ctr
+  pub bytes : last.bytes ≡ s.bytes
+
+pub round_runs : (p : Profile) (rights : Rights) (r x y : ℕ) (s : Core)
+    → 0 < r
+    → x < 2 ^ 64
+    → y < 2 ^ 64
+    → s.gpr r ≡ (x + 1) % 2 ^ 64
+    → s.gpr (r + 1) ≡ (y + 1) % 2 ^ 64
+    → rights.readable x ≡ true
+    → rights.readable y ≡ true
+    → Round p rights r x y s
+unfolding compare_body step_insn perform call_level wraps allowed access_of destination next advance execute set_gpr gpr_or_zero sext compare set_cr_field test
+round_runs p rights r x y s pos low_x low_y at_x at_y may_x may_y =
+    let i1 : Insn = Addi r r 65535 in
+    let i2 : Insn = Addi (r + 1) (r + 1) 65535 in
+    let i3 : Insn = Load One (r + 4) r 0 in
+    let i4 : Insn = Load One (r + 5) (r + 1) 0 in
+    let i5 : Insn = Cmpl 0 true (r + 4) (r + 5) in
+    let i6 : Insn = Addi (r + 4) 0 65535 in
+    let i7 : Insn = Addi (r + 5) 0 1 in
+    let i8 : Insn = Isel (r + 3) (r + 4) (r + 3) 0 in
+    let i9 : Insn = Isel (r + 3) (r + 5) (r + 3) 1 in
+    let t1 : Core = advance (set_gpr r ((gpr_or_zero s r + sext 16 65535) % 2 ^ 64) s) in
+    let t2 : Core = advance (set_gpr (r + 1) ((gpr_or_zero t1 (r + 1) + sext 16 65535) % 2 ^ 64) t1) in
+    let t3 : Core = advance (set_gpr (r + 4) (t2.bytes (t2.gpr r) % 256) t2) in
+    let t4 : Core = advance (set_gpr (r + 5) (t3.bytes (t3.gpr (r + 1)) % 256) t3) in
+    let t5 : Core = record (execute p i5 t4) { cia = next t4 } in
+    let t6 : Core = record (execute p i6 t5) { cia = next t5 } in
+    let t7 : Core = record (execute p i7 t6) { cia = next t6 } in
+    let t8 : Core = record (execute p i8 t7) { cia = next t7 } in
+    let t9 : Core = record (execute p i9 t8) { cia = next t8 } in
+    let is_x : t2.gpr r ≡ x = grind (pos, low_x, at_x) in
+    let is_y : t3.gpr (r + 1) ≡ y = grind (pos, low_y, at_y) in
+    record {
+      last = t9;
+      straight =
+        go i1 _ s t1 t9 (step_addi p rights r r 65535 s) refl refl
+          (go i2 _ t1 t2 t9 (step_addi p rights (r + 1) (r + 1) 65535 t1) refl refl
+            (go i3 _ t2 t3 t9
+              (step_get_byte p rights (r + 4) r t2 pos (omega (is_x, low_x)) (rw is_x may_x)) refl refl
+              (go i4 _ t3 t4 t9
+                (step_get_byte p rights (r + 5) (r + 1) t3 omega (omega (is_y, low_y)) (rw is_y may_y))
+                refl refl
+                (go i5 _ t4 t5 t9 refl refl refl
+                  (go i6 _ t5 t6 t9 refl refl refl
+                    (go i7 _ t6 t7 t9 refl refl refl
+                      (go i8 _ t7 t8 t9 refl refl refl
+                        (go i9 [] t8 t9 t9 refl refl refl (stop t9)))))))));
+      left = grind (pos, low_x, at_x);
+      right = grind (pos, low_y, at_y);
+      answer = grind (pos, low_x, at_x, low_y, at_y);
+      count = grind pos;
+      below = λ i low. grind low;
+      above = λ i high. grind high;
+      lr = refl;
+      ctr = refl;
+      bytes = refl;
+    }
+
+-- ---- the loop
+
+unfoldable pub compare_loop : ℕ → List Insn
+compare_loop r = if_zero_jump (r + 2) 12 ++ (compare_body r ++ close_at (r + 2) 13)
+
+-- The state at the start of the loop when n pairs of bytes are left to read.
+pub record Comparing (start r x y count : ℕ) (first : Core) (n : ℕ) (s : Core) : Type 0 where
+  pub k : ℕ
+  pub sum : k + n ≡ count
+  pub cia : s.cia ≡ start
+  pub counter : s.gpr (r + 2) ≡ n
+  pub left : s.gpr r ≡ (x + n) % 2 ^ 64
+  pub right : s.gpr (r + 1) ≡ (y + n) % 2 ^ 64
+  pub answer : s.gpr (r + 3) ≡ compared k (x + n) (y + n) first.bytes
+  pub below : (i : ℕ) → i < r → s.gpr i ≡ first.gpr i
+  pub above : (i : ℕ) → r + 6 ≤ i → s.gpr i ≡ first.gpr i
+  pub bytes : s.bytes ≡ first.bytes
+  pub lr : s.lr ≡ first.lr
+  pub ctr : s.ctr ≡ first.ctr
+
+-- The state after the loop.
+pub record Compared (start r x y count : ℕ) (first : Core) (s : Core) : Type 0 where
+  pub cia : s.cia ≡ start + 56
+  pub answer : s.gpr (r + 3) ≡ compared count x y first.bytes
+  pub below : (i : ℕ) → i < r → s.gpr i ≡ first.gpr i
+  pub above : (i : ℕ) → r + 6 ≤ i → s.gpr i ≡ first.gpr i
+  pub bytes : s.bytes ≡ first.bytes
+  pub lr : s.lr ≡ first.lr
+  pub ctr : s.ctr ≡ first.ctr
+
+compare_round :
+    (p : Profile) (rights : Rights) (text : Text) (start r x y count : ℕ) (first : Core)
+    → Lies text start (compare_loop r)
+    → HasCode text rights first.bytes
+    → 0 < r
+    → ((a : ℕ) → x ≤ a → a < x + count → rights.readable a ≡ true)
+    → ((a : ℕ) → y ≤ a → a < y + count → rights.readable a ≡ true)
+    → x + count ≤ 2 ^ 64
+    → y + count ≤ 2 ^ 64
+    → count < 2 ^ 64
+    → Small first.bytes
+    → (n : ℕ) (s : Core)
+    → Comparing start r x y count first (suc n) s
+    → Ends p rights (Comparing start r x y count first n) s
+unfolding compare_loop compare_body if_zero_jump close_at len compared
+compare_round p rights text start r x y count first lies has pos may_x may_y top_x top_y small bytes_small n s inv =
+    let rest : List Insn = compare_body r ++ close_at (r + 2) 13 in
+    let here : Lies text s.cia (if_zero_jump (r + 2) 12 ++ rest) =
+          lies_at text (compare_loop r) start s.cia inv.cia lies in
+    let has_s : HasCode text rights s.bytes = rw inv.bytes has in
+    let j : Jumped p rights s (s.cia + 12) =
+          jump_nonzero p rights text (r + 2) 12 rest s here has_s (grind inv.counter) in
+    let u = j.last in
+    let after : Lies text u.cia rest =
+          lies_at text rest (s.cia + 4 * len (if_zero_jump (r + 2) 12)) u.cia (omega j.cia)
+            (lies_right text (if_zero_jump (r + 2) 12) rest s.cia here) in
+    let body : Lies text u.cia (compare_body r) =
+          lies_left text (compare_body r) (close_at (r + 2) 13) u.cia after in
+    let has_u : HasCode text rights u.bytes = rw j.bytes has_s in
+    let rd =
+          round_runs p rights r (x + n) (y + n) u pos (omega (inv.sum, top_x)) (omega (inv.sum, top_y))
+            (omega (j.gpr r, inv.left)) (omega (j.gpr (r + 1), inv.right))
+            (may_x (x + n) omega (omega inv.sum)) (may_y (y + n) omega (omega inv.sum)) in
+    let m = rd.last in
+    let m_cia : m.cia ≡ u.cia + 4 * len (compare_body r) =
+          straight_ends p rights text (compare_body r) u m u.cia rd.straight body refl in
+    let c =
+          closes_at p rights text (r + 2) 13 n m
+            (lies_at text (close_at (r + 2) 13) (u.cia + 4 * len (compare_body r)) m.cia m_cia
+              (lies_right text (compare_body r) (close_at (r + 2) 13) u.cia after))
+            (rw rd.bytes has_u) omega (rd.count ∙ j.gpr (r + 2) ∙ inv.counter) (omega (inv.sum, small))
+            omega omega (omega (m_cia, j.cia)) in
+    let same : u.bytes ≡ first.bytes = j.bytes ∙ inv.bytes in
+    record {
+      last = c.last;
+      reaches =
+        reaches_then p rights s u c.last j.reaches
+          (reaches_then p rights u m c.last
+            (straight_reaches p rights text (compare_body r) u m rd.straight body has_u) c.reaches);
+      holds = record {
+        k = suc inv.k;
+        sum = omega inv.sum;
+        cia = omega (c.cia, m_cia, j.cia, inv.cia);
+        counter = c.count;
+        left = omega (c.gpr r grind, rd.left, inv.sum, top_x);
+        right = omega (c.gpr (r + 1) grind, rd.right, inv.sum, top_y);
+        answer =
+          c.gpr (r + 3) grind
+            ∙ rd.answer
+            ∙ grind (same, bytes_small (x + n), bytes_small (y + n), j.gpr (r + 3), inv.answer);
+        below = λ i low. c.gpr i (grind low) ∙ rd.below i low ∙ j.gpr i ∙ inv.below i low;
+        above = λ i high. c.gpr i (grind high) ∙ rd.above i high ∙ j.gpr i ∙ inv.above i high;
+        bytes = c.bytes ∙ rd.bytes ∙ same;
+        lr = c.lr ∙ rd.lr ∙ j.lr ∙ inv.lr;
+        ctr = c.ctr ∙ rd.ctr ∙ j.ctr ∙ inv.ctr;
+      };
+    }
+
+compare_exit :
+    (p : Profile) (rights : Rights) (text : Text) (start r x y count : ℕ) (first : Core)
+    → Lies text start (compare_loop r)
+    → HasCode text rights first.bytes
+    → (s : Core)
+    → Comparing start r x y count first 0 s
+    → Ends p rights (Compared start r x y count first) s
+unfolding compare_loop compare_body if_zero_jump close_at len
+compare_exit p rights text start r x y count first lies has s inv =
+    let rest : List Insn = compare_body r ++ close_at (r + 2) 13 in
+    let here : Lies text s.cia (if_zero_jump (r + 2) 12 ++ rest) =
+          lies_at text (compare_loop r) start s.cia inv.cia lies in
+    let low =
+          lies_low text (Cmpli 0 true (r + 2) 0)
+            (BranchCond 4 2 2 false false ∷ Branch 12 false false ∷ rest) s.cia here in
+    let j : Jumped p rights s (s.cia + 8 + 4 * 12) =
+          jump_zero p rights text (r + 2) 12 rest s here (rw inv.bytes has) (grind inv.counter) omega
+            (omega low) in
+    let all : inv.k ≡ count = omega inv.sum in
+    let at_x : x + 0 ≡ x = omega in
+    let at_y : y + 0 ≡ y = omega in
+    record {
+      last = j.last;
+      reaches = j.reaches;
+      holds = record {
+        cia = omega (j.cia, inv.cia);
+        answer =
+          j.gpr (r + 3)
+            ∙ inv.answer
+            ∙ ap (λ a. compared inv.k a (y + 0) first.bytes) at_x
+            ∙ ap (λ b. compared inv.k x b first.bytes) at_y
+            ∙ ap (λ k. compared k x y first.bytes) all;
+        below = λ i low. j.gpr i ∙ inv.below i low;
+        above = λ i high. j.gpr i ∙ inv.above i high;
+        bytes = j.bytes ∙ inv.bytes;
+        lr = j.lr ∙ inv.lr;
+        ctr = j.ctr ∙ inv.ctr;
+      };
+    }
+
+-- ---- the whole piece
+
+unfoldable pub compare_setup : ℕ → List Insn
+compare_setup r =
+    Arith Add r r (r + 2) false false ∷ Arith Add (r + 1) (r + 1) (r + 2) false false ∷ Addi (r + 3) 0 0 ∷ []
+
+-- registers r, r + 1 and r + 2 hold the two addresses and the count; the answer is left in r
+unfoldable pub compare_tail : ℕ → List Insn
+compare_tail r = compare_setup r ++ (compare_loop r ++ (move r (r + 3) ∷ []))
+
+pub compare_went :
+    (p : Profile) (rights : Rights) (text : Text) (r x y count : ℕ) (s : Core)
+    → 0 < r
+    → s.gpr r ≡ x
+    → s.gpr (r + 1) ≡ y
+    → s.gpr (r + 2) ≡ count
+    → ((a : ℕ) → x ≤ a → a < x + count → rights.readable a ≡ true)
+    → ((a : ℕ) → y ≤ a → a < y + count → rights.readable a ≡ true)
+    → x + count ≤ 2 ^ 64
+    → y + count ≤ 2 ^ 64
+    → count < 2 ^ 64
+    → Small s.bytes
+    → Lies text s.cia (compare_tail r)
+    → HasCode text rights s.bytes
+    → Went p rights (compare_tail r) r 6 (compared count x y s.bytes) s
+unfolding compare_tail compare_setup compare_loop compare_body if_zero_jump close_at len compared advance set_gpr gpr_or_zero sext
+compare_went p rights text r x y count s pos at_x at_y at_n may_x may_y top_x top_y small bytes_small lies has =
+    let i1 : Insn = Arith Add r r (r + 2) false false in
+    let i2 : Insn = Arith Add (r + 1) (r + 1) (r + 2) false false in
+    let i3 : Insn = Addi (r + 3) 0 0 in
+    let i4 : Insn = move r (r + 3) in
+    let a1 : Core = advance (set_gpr r ((s.gpr r + s.gpr (r + 2)) % 2 ^ 64) s) in
+    let a2 : Core = advance (set_gpr (r + 1) ((a1.gpr (r + 1) + a1.gpr (r + 2)) % 2 ^ 64) a1) in
+    let a3 : Core = advance (set_gpr (r + 3) ((gpr_or_zero a2 0 + sext 16 0) % 2 ^ 64) a2) in
+    let setup : Straight p rights (compare_setup r) s a3 =
+          go i1 _ s a1 a3 (step_add p rights r (r + 2) s) refl refl
+            (go i2 _ a1 a2 a3 (step_add p rights (r + 1) (r + 2) a1) refl refl
+              (go i3 [] a2 a3 a3 (step_addi p rights (r + 3) 0 0 a2) refl refl (stop a3))) in
+    let rest : List Insn = compare_loop r ++ (i4 ∷ []) in
+    let first : Lies text s.cia (compare_setup r) = lies_left text (compare_setup r) rest s.cia lies in
+    let a3_cia : a3.cia ≡ s.cia + 4 * len (compare_setup r) =
+          straight_ends p rights text (compare_setup r) s a3 s.cia setup first refl in
+    let more : Lies text a3.cia rest =
+          lies_at text rest (s.cia + 4 * len (compare_setup r)) a3.cia a3_cia
+            (lies_right text (compare_setup r) rest s.cia lies) in
+    let loop : Lies text a3.cia (compare_loop r) = lies_left text (compare_loop r) (i4 ∷ []) a3.cia more in
+    let e =
+          loop_rule p rights (Comparing a3.cia r x y count a3) (Compared a3.cia r x y count a3)
+            (compare_exit p rights text a3.cia r x y count a3 loop has)
+            (compare_round p rights text a3.cia r x y count a3 loop has pos may_x may_y top_x top_y small
+              bytes_small)
+            count a3
+            (record {
+              k = 0;
+              sum = omega;
+              cia = refl;
+              counter = grind at_n;
+              left = grind (at_x, at_n);
+              right = grind (at_y, at_n);
+              answer = grind;
+              below = λ i low. grind low;
+              above = λ i high. grind high;
+              bytes = refl;
+              lr = refl;
+              ctr = refl;
+            }) in
+    let t = e.last in
+    let f : Core = advance (set_gpr r (t.gpr (r + 3)) t) in
+    let last : Lies text t.cia (i4 ∷ []) =
+          lies_at text (i4 ∷ []) (a3.cia + 4 * len (compare_loop r)) t.cia (omega e.holds.cia)
+            (lies_right text (compare_loop r) (i4 ∷ []) a3.cia more) in
+    let is4 = lies_head text i4 [] t.cia last in
+    record {
+      last = f;
+      reaches =
+        reaches_then p rights s a3 f (straight_reaches p rights text (compare_setup r) s a3 setup first has)
+          (reaches_then p rights a3 t f e.reaches
+            (one_reaches p rights text i4 t.cia t f (rw e.holds.bytes has) is4 refl
+              (step_move p rights r (r + 3) t)));
+      value = grind e.holds.answer;
+      below = λ i low. grind (low, e.holds.below i low);
+      above = λ i high. grind (high, e.holds.above i high);
+      lr = e.holds.lr;
+      ctr = e.holds.ctr;
+      bytes = e.holds.bytes;
+      cia = omega (e.holds.cia, a3_cia, is4.is_low);
+    }

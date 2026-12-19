@@ -1,0 +1,706 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The byte loops: what the machine does in each, as a function of memory.
+from A64.Exec use next, step
+from A64.State use State, allowed, bump, load, set_mem, set_pc, set_reg, stored
+from A64.Theorem use Loaded, len, len_append
+from A64.Up.Arith use allowed_of
+from A64.Up.Code use
+    backward_body, backward_part, binary_code, enc_addi, enc_back, enc_load, enc_subi, fill_body,
+    forward_body, loop, move_tail
+from A64.Up.Insns use step_addi, step_load, step_store, step_subi
+from A64.Up.Run use Reaches, kept_other, len_fork, loop_runs, plain_step, reach_step, reach_trans
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Instructions use Bits8
+from RattleMiniProof.Machine.Meaning use AllIn, Rights, written
+from native.Bool use eqb, leb, ltb
+from native.Nat use mod-eq-sub-mod, mod-eq_of_lt, mul-suc
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- memory once n bytes are copied from address a to address d, lowest first
+unfoldable pub forward : (n d a : ℕ) (m : ℕ → ℕ) → ℕ → ℕ
+forward zero d a m = m
+forward (suc n) d a m = forward n (d + 1) (a + 1) (stored 1 d (load 1 a m) m)
+
+-- What holds at the head of the forward loop with k bytes to go: the rest of the loop gives the memory F.
+pub record Forward (F : ℕ → ℕ) (mr mw : ℕ → Bool) (s0 : State) (k : ℕ) (u : State) : Type 0 where
+  pub count : u.regs 3 ≡ k
+  pub to : u.regs 1 + k < 2 ^ 64
+  pub from : u.regs 2 + k < 2 ^ 64
+  pub writes : AllIn mw (u.regs 1) k
+  pub reads : AllIn mr (u.regs 2) k
+  pub final : forward k (u.regs 1) (u.regs 2) u.mem ≡ F
+  pub may_read : u.may_read ≡ mr
+  pub may_write : u.may_write ≡ mw
+  pub high : (j : ℕ) → 17 < j → u.regs j ≡ s0.regs j
+  pub sp : u.sp ≡ s0.sp
+
+forward_round : (F : ℕ → ℕ) (mr mw : ℕ → Bool) (s0 : State) (lo hi k : ℕ) (u : State)
+    → Forward F mr mw s0 (suc k) u
+    → Loaded u.code (u.pc + 4) forward_body
+    → lo ≤ u.pc
+    → u.pc + 4 * (len forward_body + 2) ≤ hi
+    → (v : State) × Reaches lo hi (bump u) v
+      × (v.pc ≡ u.pc + 4 + 4 * len forward_body)
+      × Forward F mr mw s0 k v
+unfolding forward_body bump set_reg set_mem len forward
+forward_round F mr mw s0 lo hi k u inv l lows top =
+    let d : ℕ = u.regs 1 in
+    let a : ℕ = u.regs 2 in
+    let m : ℕ → ℕ = u.mem in
+    let b : ℕ = load 1 a m in
+    let u1 : State = bump u in
+    let s1 : State = bump (set_reg 16 b u1) in
+    let okr : allowed u1.may_read (u1.regs 2) 1 ≡ true =
+      rw inv.may_read (allowed_of mr a 1 λ x p q. inv.reads x omega omega) in
+    let e1 : step u1 ≡ next s1 =
+      plain_step (enc_load Bits8 16 2) u1 s1 l.0
+        (step_load Bits8 16 2 u1 omega omega (omega inv.from) okr) in
+    let zero_index : d + 0 * 1 ≡ d = omega in
+    let okw : allowed s1.may_write (d + 0 * 1) 1 ≡ true =
+      rw (zero_index, inv.may_write) (allowed_of mw d 1 λ x p q. inv.writes x omega omega) in
+    let s2 : State = bump (set_mem (stored 1 (d + 0 * 1) b m) s1) in
+    let e2 : step s1 ≡ next s2 =
+      step_store Bits8 16 1 0 s1 omega omega omega l.1.0 (omega inv.to) okw in
+    let rest : Loaded s2.code (u.pc + 4 + 4 + 4)
+        [ enc_addi 1 1 1, enc_addi 2 2 1, enc_subi 3 3 1 ] =
+      l.1.1 in
+    let s3 : State = bump (set_reg 1 ((d + 1) % 2 ^ 64) s2) in
+    let e3 : step s2 ≡ next s3 =
+      plain_step (enc_addi 1 1 1) s2 s3 rest.0
+        (step_addi 1 1 1 s2 omega omega omega (omega inv.to)) in
+    let s4 : State = bump (set_reg 2 ((a + 1) % 2 ^ 64) s3) in
+    let e4 : step s3 ≡ next s4 =
+      plain_step (enc_addi 2 2 1) s3 s4 rest.1.0
+        (step_addi 2 2 1 s3 omega omega omega (omega inv.from)) in
+    let s5 : State = bump (set_reg 3 ((u.regs 3 + (2 ^ 64 - 1)) % 2 ^ 64) s4) in
+    let e5 : step s4 ≡ next s5 =
+      plain_step (enc_subi 3 3 1) s4 s5 rest.1.1.0
+        (step_subi 3 3 1 s4 omega omega omega (omega inv.count)) in
+    let ed : (d + 1) % 2 ^ 64 ≡ d + 1 = omega inv.to in
+    let ea : (a + 1) % 2 ^ 64 ≡ a + 1 = omega inv.from in
+    (s5,
+      reach_trans lo hi u1 s1 s5
+        (reach_step lo hi u1 s1 e1 (omega (lows, top)) (omega (lows, top)) λ al. omega al)
+        (reach_trans lo hi s1 s2 s5
+          (reach_step lo hi s1 s2 e2 (omega (lows, top)) (omega (lows, top)) λ al. omega al)
+          (reach_trans lo hi s2 s3 s5
+            (reach_step lo hi s2 s3 e3 (omega (lows, top)) (omega (lows, top)) λ al. omega al)
+            (reach_trans lo hi s3 s4 s5
+              (reach_step lo hi s3 s4 e4 (omega (lows, top)) (omega (lows, top)) λ al. omega al)
+              (reach_step lo hi s4 s5 e5 (omega (lows, top)) (omega (lows, top)) λ al. omega al)))),
+      omega,
+      record {
+        count = omega inv.count;
+        to = omega inv.to;
+        from = omega inv.from;
+        writes = λ x p q. inv.writes x (omega (p, ed)) (omega (q, ed));
+        reads = λ x p q. inv.reads x (omega (p, ea)) (omega (q, ea));
+        final = rw (ed, ea, zero_index) inv.final;
+        may_read = inv.may_read;
+        may_write = inv.may_write;
+        high = λ j q.
+            kept_other 3 _ j s4 omega
+            ∙ kept_other 2 _ j s3 omega
+            ∙ kept_other 1 _ j s2 omega
+            ∙ kept_other 16 b j u1 omega
+            ∙ inv.high j q;
+        sp = inv.sp;
+      })
+
+forward_moved : (F : ℕ → ℕ) (mr mw : ℕ → Bool) (s0 : State) (k : ℕ) (u : State) (a : ℕ)
+    → Forward F mr mw s0 k u
+    → Forward F mr mw s0 k (set_pc a u)
+unfolding set_pc
+forward_moved F mr mw s0 k u a inv = record {
+  count = inv.count;
+  to = inv.to;
+  from = inv.from;
+  writes = inv.writes;
+  reads = inv.reads;
+  final = inv.final;
+  may_read = inv.may_read;
+  may_write = inv.may_write;
+  high = inv.high;
+  sp = inv.sp;
+}
+
+-- The forward loop: n bytes from [X2] to [X1], lowest first.
+pub forward_runs : (n : ℕ) (s : State) (mr mw : ℕ → Bool) (lo hi : ℕ)
+    → hi < 2 ^ 64
+    → s.regs 3 ≡ n
+    → s.regs 1 + n < 2 ^ 64
+    → s.regs 2 + n < 2 ^ 64
+    → AllIn mw (s.regs 1) n
+    → AllIn mr (s.regs 2) n
+    → s.may_read ≡ mr
+    → s.may_write ≡ mw
+    → Loaded s.code s.pc (loop 3 forward_body)
+    → lo ≤ s.pc
+    → s.pc + 4 * (len forward_body + 2) ≤ hi
+    → (t : State) × Reaches lo hi s t
+      × (t.pc ≡ s.pc + 4 * (len forward_body + 2))
+      × Forward (forward n (s.regs 1) (s.regs 2) s.mem) mr mw s 0 t
+unfolding forward_body len
+forward_runs n s mr mw lo hi ends count to from writes reads er ew l lows top =
+    let F : ℕ → ℕ = forward n (s.regs 1) (s.regs 2) s.mem in
+    loop_runs forward_body (Forward F mr mw s) lo hi 3 omega omega ends (forward_moved F mr mw s)
+      (λ k u inv. (inv.count, omega inv.to)) (forward_round F mr mw s lo hi) n s
+      (record {
+        count = count;
+        to = to;
+        from = from;
+        writes = writes;
+        reads = reads;
+        final = refl;
+        may_read = er;
+        may_write = ew;
+        high = λ j q. refl;
+        sp = refl;
+      })
+      l lows top
+
+-- memory once n bytes are copied from address a to address d, highest first
+unfoldable pub backward : (n d a : ℕ) (m : ℕ → ℕ) → ℕ → ℕ
+backward zero d a m = m
+backward (suc n) d a m = backward n d a (stored 1 (d + n) (load 1 (a + n) m) m)
+
+pub record Backward (F : ℕ → ℕ) (mr mw : ℕ → Bool) (s0 : State) (d a k : ℕ) (u : State)
+    : Type 0 where
+  pub count : u.regs 3 ≡ k
+  pub to : u.regs 1 ≡ d + k
+  pub from : u.regs 2 ≡ a + k
+  pub to_fits : d + k < 2 ^ 64
+  pub from_fits : a + k < 2 ^ 64
+  pub writes : AllIn mw d k
+  pub reads : AllIn mr a k
+  pub final : backward k d a u.mem ≡ F
+  pub may_read : u.may_read ≡ mr
+  pub may_write : u.may_write ≡ mw
+  pub high : (j : ℕ) → 17 < j → u.regs j ≡ s0.regs j
+  pub sp : u.sp ≡ s0.sp
+
+backward_round : (F : ℕ → ℕ) (mr mw : ℕ → Bool) (s0 : State) (d a lo hi k : ℕ) (u : State)
+    → Backward F mr mw s0 d a (suc k) u
+    → Loaded u.code (u.pc + 4) backward_body
+    → lo ≤ u.pc
+    → u.pc + 4 * (len backward_body + 2) ≤ hi
+    → (v : State) × Reaches lo hi (bump u) v
+      × (v.pc ≡ u.pc + 4 + 4 * len backward_body)
+      × Backward F mr mw s0 d a k v
+unfolding backward_body bump set_reg set_mem len backward
+backward_round F mr mw s0 d a lo hi k u inv l lows top =
+    let m : ℕ → ℕ = u.mem in
+    let p1 : ℕ = (u.regs 1 + (2 ^ 64 - 1)) % 2 ^ 64 in
+    let p2 : ℕ = (u.regs 2 + (2 ^ 64 - 1)) % 2 ^ 64 in
+    let e1 : p1 ≡ d + k = omega (inv.to, inv.to_fits) in
+    let e2 : p2 ≡ a + k = omega (inv.from, inv.from_fits) in
+    let b : ℕ = load 1 p2 m in
+    let u1 : State = bump u in
+    let s1 : State = bump (set_reg 1 p1 u1) in
+    let st1 : step u1 ≡ next s1 =
+      plain_step (enc_subi 1 1 1) u1 s1 l.0
+        (step_subi 1 1 1 u1 omega omega omega (omega (inv.to, inv.to_fits))) in
+    let s2 : State = bump (set_reg 2 p2 s1) in
+    let st2 : step s1 ≡ next s2 =
+      plain_step (enc_subi 2 2 1) s1 s2 l.1.0
+        (step_subi 2 2 1 s1 omega omega omega (omega (inv.from, inv.from_fits))) in
+    let okr : allowed s2.may_read p2 1 ≡ true =
+      rw (inv.may_read, e2) (allowed_of mr (a + k) 1 λ x p q. inv.reads x omega omega) in
+    let s3 : State = bump (set_reg 16 b s2) in
+    let st3 : step s2 ≡ next s3 =
+      plain_step (enc_load Bits8 16 2) s2 s3 l.1.1.0
+        (step_load Bits8 16 2 s2 omega omega (omega (e2, inv.from_fits)) okr) in
+    let index : p1 + 0 * 1 ≡ d + k = omega e1 in
+    let okw : allowed s3.may_write (p1 + 0 * 1) 1 ≡ true =
+      rw (index, inv.may_write) (allowed_of mw (d + k) 1 λ x p q. inv.writes x omega omega) in
+    let s4 : State = bump (set_mem (stored 1 (p1 + 0 * 1) b m) s3) in
+    let st4 : step s3 ≡ next s4 =
+      step_store Bits8 16 1 0 s3 omega omega omega l.1.1.1.0 (omega (e1, inv.to_fits)) okw in
+    let rest : Loaded s4.code (u.pc + 4 + 4 + 4 + 4 + 4) [ enc_subi 3 3 1 ] = l.1.1.1.1 in
+    let s5 : State = bump (set_reg 3 ((u.regs 3 + (2 ^ 64 - 1)) % 2 ^ 64) s4) in
+    let st5 : step s4 ≡ next s5 =
+      plain_step (enc_subi 3 3 1) s4 s5 rest.0
+        (step_subi 3 3 1 s4 omega omega omega (omega (inv.count, inv.to_fits))) in
+    (s5,
+      reach_trans lo hi u1 s1 s5
+        (reach_step lo hi u1 s1 st1 (omega (lows, top)) (omega (lows, top)) λ al. omega al)
+        (reach_trans lo hi s1 s2 s5
+          (reach_step lo hi s1 s2 st2 (omega (lows, top)) (omega (lows, top)) λ al. omega al)
+          (reach_trans lo hi s2 s3 s5
+            (reach_step lo hi s2 s3 st3 (omega (lows, top)) (omega (lows, top)) λ al. omega al)
+            (reach_trans lo hi s3 s4 s5
+              (reach_step lo hi s3 s4 st4 (omega (lows, top)) (omega (lows, top)) λ al. omega al)
+              (reach_step lo hi s4 s5 st5 (omega (lows, top)) (omega (lows, top))
+                λ al. omega al)))),
+      omega,
+      record {
+        count = omega (inv.count, inv.to_fits);
+        to = e1;
+        from = e2;
+        to_fits = omega inv.to_fits;
+        from_fits = omega inv.from_fits;
+        writes = λ x p q. inv.writes x omega omega;
+        reads = λ x p q. inv.reads x omega omega;
+        final = rw (index, e2) inv.final;
+        may_read = inv.may_read;
+        may_write = inv.may_write;
+        high = λ j q.
+            kept_other 3 _ j s4 omega
+            ∙ kept_other 16 b j s2 omega
+            ∙ kept_other 2 p2 j s1 omega
+            ∙ kept_other 1 p1 j u1 omega
+            ∙ inv.high j q;
+        sp = inv.sp;
+      })
+
+backward_moved : (F : ℕ → ℕ) (mr mw : ℕ → Bool) (s0 : State) (d a k : ℕ) (u : State) (pc : ℕ)
+    → Backward F mr mw s0 d a k u
+    → Backward F mr mw s0 d a k (set_pc pc u)
+unfolding set_pc
+backward_moved F mr mw s0 d a k u pc inv = record {
+  count = inv.count;
+  to = inv.to;
+  from = inv.from;
+  to_fits = inv.to_fits;
+  from_fits = inv.from_fits;
+  writes = inv.writes;
+  reads = inv.reads;
+  final = inv.final;
+  may_read = inv.may_read;
+  may_write = inv.may_write;
+  high = inv.high;
+  sp = inv.sp;
+}
+
+-- The backward loop: n bytes from [a, a + n) to [d, d + n), highest first; X1 and X2 start past the ends.
+pub backward_runs : (n d a : ℕ) (s : State) (mr mw : ℕ → Bool) (lo hi : ℕ)
+    → hi < 2 ^ 64
+    → s.regs 3 ≡ n
+    → s.regs 1 ≡ d + n
+    → s.regs 2 ≡ a + n
+    → d + n < 2 ^ 64
+    → a + n < 2 ^ 64
+    → AllIn mw d n
+    → AllIn mr a n
+    → s.may_read ≡ mr
+    → s.may_write ≡ mw
+    → Loaded s.code s.pc (loop 3 backward_body)
+    → lo ≤ s.pc
+    → s.pc + 4 * (len backward_body + 2) ≤ hi
+    → (t : State) × Reaches lo hi s t
+      × (t.pc ≡ s.pc + 4 * (len backward_body + 2))
+      × Backward (backward n d a s.mem) mr mw s d a 0 t
+unfolding backward_body len
+backward_runs n d a s mr mw lo hi ends count to from tf ff writes reads er ew l lows top =
+    let F : ℕ → ℕ = backward n d a s.mem in
+    loop_runs backward_body (Backward F mr mw s d a) lo hi 3 omega omega ends
+      (backward_moved F mr mw s d a) (λ k u inv. (inv.count, omega inv.to_fits))
+      (backward_round F mr mw s d a lo hi) n s
+      (record {
+        count = count;
+        to = to;
+        from = from;
+        to_fits = tf;
+        from_fits = ff;
+        writes = writes;
+        reads = reads;
+        final = refl;
+        may_read = er;
+        may_write = ew;
+        high = λ j q. refl;
+        sp = refl;
+      })
+      l lows top
+
+-- memory once the low byte of v is in n bytes from address d
+unfoldable pub filled : (n d v : ℕ) (m : ℕ → ℕ) → ℕ → ℕ
+filled zero d v m = m
+filled (suc n) d v m = filled n (d + 1) v (stored 1 d v m)
+
+pub record Filling (F : ℕ → ℕ) (mw : ℕ → Bool) (s0 : State) (v k : ℕ) (u : State) : Type 0 where
+  pub count : u.regs 3 ≡ k
+  pub to : u.regs 1 + k < 2 ^ 64
+  pub byte : u.regs 2 ≡ v
+  pub writes : AllIn mw (u.regs 1) k
+  pub final : filled k (u.regs 1) v u.mem ≡ F
+  pub may_read : u.may_read ≡ s0.may_read
+  pub may_write : u.may_write ≡ mw
+  pub high : (j : ℕ) → 17 < j → u.regs j ≡ s0.regs j
+  pub sp : u.sp ≡ s0.sp
+
+fill_round : (F : ℕ → ℕ) (mw : ℕ → Bool) (s0 : State) (v lo hi k : ℕ) (u : State)
+    → Filling F mw s0 v (suc k) u
+    → Loaded u.code (u.pc + 4) fill_body
+    → lo ≤ u.pc
+    → u.pc + 4 * (len fill_body + 2) ≤ hi
+    → (w : State) × Reaches lo hi (bump u) w
+      × (w.pc ≡ u.pc + 4 + 4 * len fill_body)
+      × Filling F mw s0 v k w
+unfolding fill_body bump set_reg set_mem len filled
+fill_round F mw s0 v lo hi k u inv l lows top =
+    let d : ℕ = u.regs 1 in
+    let m : ℕ → ℕ = u.mem in
+    let u1 : State = bump u in
+    let index : d + 0 * 1 ≡ d = omega in
+    let okw : allowed u1.may_write (d + 0 * 1) 1 ≡ true =
+      rw (index, inv.may_write) (allowed_of mw d 1 λ x p q. inv.writes x omega omega) in
+    let s1 : State = bump (set_mem (stored 1 (d + 0 * 1) (u.regs 2) m) u1) in
+    let st1 : step u1 ≡ next s1 =
+      step_store Bits8 2 1 0 u1 omega omega omega l.0 (omega inv.to) okw in
+    let rest : Loaded s1.code (u.pc + 4 + 4) [ enc_addi 1 1 1, enc_subi 3 3 1 ] = l.1 in
+    let s2 : State = bump (set_reg 1 ((d + 1) % 2 ^ 64) s1) in
+    let st2 : step s1 ≡ next s2 =
+      plain_step (enc_addi 1 1 1) s1 s2 rest.0
+        (step_addi 1 1 1 s1 omega omega omega (omega inv.to)) in
+    let s3 : State = bump (set_reg 3 ((u.regs 3 + (2 ^ 64 - 1)) % 2 ^ 64) s2) in
+    let st3 : step s2 ≡ next s3 =
+      plain_step (enc_subi 3 3 1) s2 s3 rest.1.0
+        (step_subi 3 3 1 s2 omega omega omega (omega (inv.count, inv.to))) in
+    let ed : (d + 1) % 2 ^ 64 ≡ d + 1 = omega inv.to in
+    (s3,
+      reach_trans lo hi u1 s1 s3
+        (reach_step lo hi u1 s1 st1 (omega (lows, top)) (omega (lows, top)) λ al. omega al)
+        (reach_trans lo hi s1 s2 s3
+          (reach_step lo hi s1 s2 st2 (omega (lows, top)) (omega (lows, top)) λ al. omega al)
+          (reach_step lo hi s2 s3 st3 (omega (lows, top)) (omega (lows, top)) λ al. omega al)),
+      omega,
+      record {
+        count = omega (inv.count, inv.to);
+        to = omega inv.to;
+        byte = inv.byte;
+        writes = λ x p q. inv.writes x (omega (p, ed)) (omega (q, ed));
+        final = rw (ed, index, inv.byte) inv.final;
+        may_read = inv.may_read;
+        may_write = inv.may_write;
+        high = λ j q. kept_other 3 _ j s2 omega ∙ kept_other 1 _ j s1 omega ∙ inv.high j q;
+        sp = inv.sp;
+      })
+
+fill_moved : (F : ℕ → ℕ) (mw : ℕ → Bool) (s0 : State) (v k : ℕ) (u : State) (pc : ℕ)
+    → Filling F mw s0 v k u
+    → Filling F mw s0 v k (set_pc pc u)
+unfolding set_pc
+fill_moved F mw s0 v k u pc inv = record {
+  count = inv.count;
+  to = inv.to;
+  byte = inv.byte;
+  writes = inv.writes;
+  final = inv.final;
+  may_read = inv.may_read;
+  may_write = inv.may_write;
+  high = inv.high;
+  sp = inv.sp;
+}
+
+-- The fill loop: the low byte of X2 to n bytes from [X1].
+pub fill_runs : (n : ℕ) (s : State) (mw : ℕ → Bool) (lo hi : ℕ)
+    → hi < 2 ^ 64
+    → s.regs 3 ≡ n
+    → s.regs 1 + n < 2 ^ 64
+    → s.regs 2 < 2 ^ 64
+    → AllIn mw (s.regs 1) n
+    → s.may_write ≡ mw
+    → Loaded s.code s.pc (loop 3 fill_body)
+    → lo ≤ s.pc
+    → s.pc + 4 * (len fill_body + 2) ≤ hi
+    → (t : State) × Reaches lo hi s t
+      × (t.pc ≡ s.pc + 4 * (len fill_body + 2))
+      × Filling (filled n (s.regs 1) (s.regs 2) s.mem) mw s (s.regs 2) 0 t
+unfolding fill_body len
+fill_runs n s mw lo hi ends count to vb writes ew l lows top =
+    let F : ℕ → ℕ = filled n (s.regs 1) (s.regs 2) s.mem in
+    loop_runs fill_body (Filling F mw s (s.regs 2)) lo hi 3 omega omega ends
+      (fill_moved F mw s (s.regs 2)) (λ k u inv. (inv.count, omega inv.to))
+      (fill_round F mw s (s.regs 2) lo hi) n s
+      (record {
+        count = count;
+        to = to;
+        byte = refl;
+        writes = writes;
+        final = refl;
+        may_read = refl;
+        may_write = ew;
+        high = λ j q. refl;
+        sp = refl;
+      })
+      l lows top
+
+pub forward_done :
+    (F : ℕ → ℕ) (mr mw : ℕ → Bool) (s0 u : State) → Forward F mr mw s0 0 u → u.mem ≡ F
+unfolding forward
+forward_done F mr mw s0 u inv = inv.final
+
+pub backward_done : (F : ℕ → ℕ) (mr mw : ℕ → Bool) (s0 : State) (d a : ℕ) (u : State)
+    → Backward F mr mw s0 d a 0 u
+    → u.mem ≡ F
+unfolding backward
+backward_done F mr mw s0 d a u inv = inv.final
+
+pub fill_done :
+    (F : ℕ → ℕ) (mw : ℕ → Bool) (s0 : State) (v : ℕ) (u : State) → Filling F mw s0 v 0 u → u.mem ≡ F
+unfolding filled
+fill_done F mw s0 v u inv = inv.final
+
+pub forward_len : len (loop 3 forward_body) ≡ 7
+unfolding loop forward_body len
+forward_len = omega (len_append forward_body [ enc_back 6 ])
+
+pub backward_len : len (loop 3 backward_body) ≡ 7
+unfolding loop backward_body len
+backward_len = omega (len_append backward_body [ enc_back 6 ])
+
+pub fill_len : len (loop 3 fill_body) ≡ 5
+unfolding loop fill_body len
+fill_len = omega (len_append fill_body [ enc_back 4 ])
+
+pub part_len : len backward_part ≡ 9
+unfolding backward_part len
+part_len = omega backward_len
+
+pub tail_len : len move_tail ≡ 22
+unfolding move_tail binary_code len
+tail_len = omega (len_fork 4 backward_part (loop 3 forward_body), part_len, forward_len)
+
+-- ---- The loops' memories in upstream's terms
+
+-- every cell of memory holds a byte
+abbrev pub Bytes : (ℕ → ℕ) → Type 0
+Bytes m = (x : ℕ) → m x < 256
+
+pub by_test : {Goal : Type 0} (test : Bool) → (test ≡ true → Goal) → (test ≡ false → Goal) → Goal
+by_test true holds otherwise = holds refl
+by_test false holds otherwise = otherwise refl
+
+byte_at : (d v : ℕ) (m : ℕ → ℕ) → stored 1 d v m d ≡ v % 256
+unfolding stored
+byte_at d v m = grind
+
+byte_off : (d v : ℕ) (m : ℕ → ℕ) (x : ℕ) → (x ≡ d → ⊥) → stored 1 d v m x ≡ m x
+unfolding stored
+byte_off d v m x h = by_test (eqb x d) (λ e. absurd (h grind)) λ e. rw e refl
+
+byte_stays : (d v : ℕ) (m : ℕ → ℕ) → Bytes m → Bytes (stored 1 d v m)
+unfolding stored
+byte_stays d v m bytes x = by_test (eqb x d) (λ e. rw e omega) λ e. rw e (bytes x)
+
+pub byte_read : (a : ℕ) (m : ℕ → ℕ) → Bytes m → load 1 a m ≡ m a
+unfolding load
+byte_read a m bytes = omega (bytes a)
+
+forward_out : (n d a : ℕ) (m : ℕ → ℕ) (x : ℕ) → (x < d) ⊎ (d + n ≤ x) → forward n d a m x ≡ m x
+unfolding forward
+forward_out zero d a m x h = refl
+forward_out (suc n) d a m x h =
+    forward_out n (d + 1) (a + 1) (stored 1 d (load 1 a m) m) x grind
+    ∙ byte_off d (load 1 a m) m x λ e. absurd grind
+
+forward_in : (n d a : ℕ) (m : ℕ → ℕ) (x : ℕ)
+    → (d ≤ a) ⊎ (a + n ≤ d)
+    → Bytes m
+    → d ≤ x
+    → x < d + n
+    → forward n d a m x ≡ m (a + (x - d))
+unfolding forward
+forward_in zero d a m x apart bytes h1 h2 = absurd omega
+forward_in (suc n) d a m x apart bytes h1 h2 =
+    let m1 : ℕ → ℕ = stored 1 d (load 1 a m) m in
+    by_test (eqb x d)
+      (λ e.
+        let same : x ≡ d = grind in
+        let here : a + (d - d) ≡ a = omega in
+        rw (same, here)
+          (forward_out n (d + 1) (a + 1) m1 d (inl omega)
+            ∙ byte_at d (load 1 a m) m
+            ∙ ap (λ v. v % 256) (byte_read a m bytes)
+            ∙ omega (bytes a)))
+      λ e.
+        let after : d + 1 ≤ x = grind in
+        let there : a + 1 + (x - (d + 1)) ≡ a + (x - d) = omega after in
+        forward_in n (d + 1) (a + 1) m1 x grind (byte_stays d (load 1 a m) m bytes) after omega
+        ∙ rw there (byte_off d (load 1 a m) m (a + (x - d)) λ q. absurd grind)
+
+-- Copying forward is upstream's `written` when the target is not above the source inside it.
+pub forward_is : (n d a : ℕ) (m : ℕ → ℕ)
+    → (d ≤ a) ⊎ (a + n ≤ d)
+    → Bytes m
+    → forward n d a m ≡ written d n (λ i. m (a + i)) m
+forward_is n d a m apart bytes = fun_ext λ x.
+    by_test (leb d x && ltb x (d + n)) (λ e. rw e (forward_in n d a m x apart bytes grind grind))
+      λ e. rw e (forward_out n d a m x grind)
+
+backward_out : (n d a : ℕ) (m : ℕ → ℕ) (x : ℕ) → (x < d) ⊎ (d + n ≤ x) → backward n d a m x ≡ m x
+unfolding backward
+backward_out zero d a m x h = refl
+backward_out (suc n) d a m x h =
+    backward_out n d a (stored 1 (d + n) (load 1 (a + n) m) m) x grind
+    ∙ byte_off (d + n) (load 1 (a + n) m) m x λ e. absurd grind
+
+backward_in : (n d a : ℕ) (m : ℕ → ℕ) (x : ℕ)
+    → (a ≤ d) ⊎ (d + n ≤ a)
+    → Bytes m
+    → d ≤ x
+    → x < d + n
+    → backward n d a m x ≡ m (a + (x - d))
+unfolding backward
+backward_in zero d a m x apart bytes h1 h2 = absurd omega
+backward_in (suc n) d a m x apart bytes h1 h2 =
+    let b : ℕ = load 1 (a + n) m in
+    let m1 : ℕ → ℕ = stored 1 (d + n) b m in
+    by_test (eqb x (d + n))
+      (λ e.
+        let same : x ≡ d + n = grind in
+        let here : a + (d + n - d) ≡ a + n = omega in
+        rw (same, here)
+          (backward_out n d a m1 (d + n) (inr omega)
+            ∙ byte_at (d + n) b m
+            ∙ ap (λ v. v % 256) (byte_read (a + n) m bytes)
+            ∙ omega (bytes (a + n))))
+      λ e.
+        let before : x < d + n = grind in
+        backward_in n d a m1 x grind (byte_stays (d + n) b m bytes) h1 before
+        ∙ byte_off (d + n) b m (a + (x - d)) λ q. absurd grind
+
+-- Copying backward is upstream's `written` when the source is not above the target inside it.
+pub backward_is : (n d a : ℕ) (m : ℕ → ℕ)
+    → (a ≤ d) ⊎ (d + n ≤ a)
+    → Bytes m
+    → backward n d a m ≡ written d n (λ i. m (a + i)) m
+backward_is n d a m apart bytes = fun_ext λ x.
+    by_test (leb d x && ltb x (d + n)) (λ e. rw e (backward_in n d a m x apart bytes grind grind))
+      λ e. rw e (backward_out n d a m x grind)
+
+filled_out : (n d v : ℕ) (m : ℕ → ℕ) (x : ℕ) → (x < d) ⊎ (d + n ≤ x) → filled n d v m x ≡ m x
+unfolding filled
+filled_out zero d v m x h = refl
+filled_out (suc n) d v m x h =
+    filled_out n (d + 1) v (stored 1 d v m) x grind ∙ byte_off d v m x λ e. absurd grind
+
+filled_in : (n d v : ℕ) (m : ℕ → ℕ) (x : ℕ) → d ≤ x → x < d + n → filled n d v m x ≡ v % 256
+unfolding filled
+filled_in zero d v m x h1 h2 = absurd omega
+filled_in (suc n) d v m x h1 h2 =
+    by_test (eqb x d)
+      (λ e.
+        let same : x ≡ d = grind in
+        rw same (filled_out n (d + 1) v (stored 1 d v m) d (inl omega) ∙ byte_at d v m))
+      λ e. filled_in n (d + 1) v (stored 1 d v m) x grind omega
+
+-- Filling is upstream's `written`.
+pub filled_is : (n d v : ℕ) (m : ℕ → ℕ) → filled n d v m ≡ written d n (λ i. v % 256) m
+filled_is n d v m = fun_ext λ x.
+    by_test (leb d x && ltb x (d + n)) (λ e. rw e (filled_in n d v m x grind grind))
+      λ e. rw e (filled_out n d v m x grind)
+
+-- ---- A pattern spread: the forward copy when the target is `size` above the source
+
+-- what the forward copy from d + k to d + size + k leaves is periodic above d + size
+forward_period : (size d n k : ℕ) (m : ℕ → ℕ)
+    → 0 < size
+    → Bytes m
+    → ((y : ℕ) → d + size ≤ y → y < d + size + k → m y ≡ m (y - size))
+    → (y : ℕ) → d + size ≤ y
+    → y < d + size + k + n
+    → forward n (d + size + k) (d + k) m y ≡ forward n (d + size + k) (d + k) m (y - size)
+unfolding forward
+forward_period size d zero k m pos bytes periodic y h1 h2 = periodic y h1 omega
+forward_period size d (suc n) k m pos bytes periodic y h1 h2 =
+    let D : ℕ = d + size + k in
+    let A : ℕ = d + k in
+    let b : ℕ = load 1 A m in
+    let m1 : ℕ → ℕ = stored 1 D b m in
+    let eD : D + 1 ≡ d + size + (k + 1) = omega in
+    let eA : A + 1 ≡ d + (k + 1) = omega in
+    let at_A : m1 A ≡ m A = byte_off D b m A λ q. absurd (omega (q, pos)) in
+    let at_D : m1 D ≡ m A =
+      byte_at D b m ∙ ap (λ v. v % 256) (byte_read A m bytes) ∙ omega (bytes A) in
+    let next : (z : ℕ) → d + size ≤ z → z < d + size + (k + 1) → m1 z ≡ m1 (z - size) = λ z p q.
+      by_test (eqb z D)
+        (λ e.
+          let same : z ≡ D = grind in
+          let back : D - size ≡ A = omega in rw (same, back) (at_D ∙ sym at_A))
+        λ e.
+          byte_off D b m z (λ q2. absurd grind)
+          ∙ periodic z p grind
+          ∙ sym (byte_off D b m (z - size) λ q2. absurd (omega (q2, q, pos))) in
+    rw (eD, eA) (forward_period size d n (k + 1) m1 pos (byte_stays D b m bytes) next y h1 omega)
+
+-- cells up to d + size + n hold what the cell of the first `size` at the same place in the pattern held
+spread_at : (size d n : ℕ) (m : ℕ → ℕ)
+    → 0 < size
+    → Bytes m
+    → (fuel x : ℕ) → x - d < fuel
+    → d ≤ x
+    → x < d + size + n
+    → forward n (d + size) d m x ≡ m (d + (x - d) % size)
+spread_at size d n m pos bytes zero x h1 h2 h3 = absurd omega
+spread_at size d n m pos bytes (suc fuel) x h1 h2 h3 =
+    let R : ℕ → ℕ = forward n (d + size) d m in
+    by_test (ltb x (d + size))
+      (λ e.
+        let inside : x - d < size = grind in
+        rw (mod-eq_of_lt inside) (forward_out n (d + size) d m x (inl grind) ∙ ap m (omega h2)))
+      λ e.
+        let above : d + size ≤ x = grind in
+        let e0 : d + size + 0 ≡ d + size = omega in
+        let e1 : d + 0 ≡ d = omega in
+        let raw : forward n (d + size + 0) (d + 0) m x
+            ≡ forward n (d + size + 0) (d + 0) m (x - size) =
+          forward_period size d n 0 m pos bytes (λ y p q. absurd omega) x (omega above)
+            (omega h3) in
+        let half : forward n (d + size + 0) d m x ≡ forward n (d + size + 0) d m (x - size) =
+          subst (λ a. forward n (d + size + 0) a m x ≡ forward n (d + size + 0) a m (x - size)) e1
+            raw in
+        let step : R x ≡ R (x - size) =
+          subst (λ a. forward n a d m x ≡ forward n a d m (x - size)) e0 half in
+        let lower : R (x - size) ≡ m (d + (x - size - d) % size) =
+          spread_at size d n m pos bytes fuel (x - size) (omega (h1, above, pos)) (omega above)
+            (omega (h3, above)) in
+        let le : size ≤ x - d = omega above in
+        let shift : x - d - size ≡ x - size - d = omega in
+        step
+        ∙ lower
+        ∙ ap (λ i. m (d + i)) (ap (λ v. v % size) (sym shift) ∙ sym (mod-eq-sub-mod le))
+
+-- Copying forward to `size` above the source is upstream's `written` with the pattern repeated.
+pub spread_is : (size d n total : ℕ) (m : ℕ → ℕ)
+    → 0 < size
+    → size + n ≡ total
+    → Bytes m
+    → forward n (d + size) d m ≡ written d total (λ i. m (d + i % size)) m
+spread_is size d n total m pos sum bytes = fun_ext λ x.
+    by_test (leb d x && ltb x (d + total))
+      (λ e.
+        let low : d ≤ x = grind in
+        let high : x < d + total = grind in
+        rw e (spread_at size d n m pos bytes (suc (x - d)) x omega low (omega (sum, high))))
+      λ e. rw e (
+        by_test (leb d x)
+          (λ above.
+            let past : d + total ≤ x = grind in
+            forward_out n (d + size) d m x (inr (omega (sum, past))))
+          λ under.
+            let before : x < d = grind in forward_out n (d + size) d m x (inl (omega before)))
+
+pub spread_total : (size count : ℕ) → 0 < count → size + size * (count - 1) ≡ size * count
+spread_total size zero h = absurd omega
+spread_total size (suc c) h = let e : suc c - 1 ≡ c = omega in rw e (omega (mul-suc size c))
+
+-- Addresses that may be read or written are not the last one. (User addresses are far below.)
+abbrev pub Low : Rights → Type 0
+Low rights =
+    ((x : ℕ) → rights.may_read x ≡ true → x + 1 < 2 ^ 64)
+    × ((x : ℕ) → rights.may_write x ≡ true → x + 1 < 2 ^ 64)
+
+-- a range of allowed addresses ends below 2^64
+pub ends_low : (may : ℕ → Bool) (d n : ℕ)
+    → d < 2 ^ 64
+    → AllIn may d n
+    → ((x : ℕ) → may x ≡ true → x + 1 < 2 ^ 64)
+    → d + n < 2 ^ 64
+ends_low may d zero h all low = omega
+ends_low may d (suc n) h all low = omega (low (d + n) (all (d + n) omega omega))

@@ -1,0 +1,66 @@
+src/Word.antt: 29 declaration(s) admitted, 0 rejected, 0 with holes
+src/Expr.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+src/Compile.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+src/Insn.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+src/Decode.antt: 31 declaration(s) admitted, 0 rejected, 0 with holes
+src/State.antt: 14 declaration(s) admitted, 0 rejected, 0 with holes
+src/Exec.antt: 26 declaration(s) admitted, 0 rejected, 0 with holes
+src/Steps.antt: 7 declaration(s) admitted, 0 rejected, 0 with holes
+src/Correct.antt:2:31: warning: 7 names that this file's `use` lines bring in are used by nothing in it: `compile_top`, `enc_mov`, `enc_movz` and 4 more: take them off those lines (`antt check src/Correct.antt` says where)
+src/Correct.antt: 15 declaration(s) admitted, 0 rejected, 0 with holes
+src/Theorem.antt: 19 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up/Code.antt:19:26: warning: `Item` is brought in here and nothing in this file uses it: take it off the `use` line
+src/Up/Code.antt: 42 declaration(s) admitted, 0 rejected, 0 with holes
+src/Small/Instructions.antt: 13 declaration(s) admitted, 0 rejected, 0 with holes
+src/Small/Machine.antt:9:80: warning: `◌<◌` is brought in here and nothing in this file uses it: take it off the `use` line
+src/Small/Machine.antt: 22 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up/Insns.antt: 41 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up/Arith.antt:12:52: warning: 4 names that this file's `use` lines bring in are used by nothing in it: `byte_count`, `ltb`, `mod-lt` and 1 more: take them off those lines (`antt check src/Up/Arith.antt` says where)
+src/Up/Arith.antt: 20 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up/Run.antt: 37 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up/Loops.antt: 44 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up/Calls.antt: 33 declaration(s) admitted, 0 rejected, 0 with holes
+src/Frame/Code.antt: 3 declaration(s) admitted, 0 rejected, 0 with holes
+src/Frame/Open.antt: 7 declaration(s) admitted, 0 rejected, 0 with holes
+src/Frame/Rest.antt: 17 declaration(s) admitted, 0 rejected, 0 with holes
+src/Frame/Runs.antt: 7 declaration(s) admitted, 0 rejected, 0 with holes
+src/Frame.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+src/Guard.antt: 13 declaration(s) admitted, 0 rejected, 0 with holes
+src/Replay.antt: 8 declaration(s) admitted, 0 rejected, 0 with holes
+src/Harness.antt: 11 declaration(s) admitted, 0 rejected, 0 with holes
+src/Lang/Words.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+src/Lang/Code.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+src/Small/Loaded.antt:7:5: warning: 3 names that this file's `use` lines bring in are used by nothing in it: `A64.Insn`, `AluOp`, `Option`: take them off those lines (`antt check src/Small/Loaded.antt` says where)
+src/Small/Loaded.antt: 7 declaration(s) admitted, 0 rejected, 0 with holes
+src/Lang/Proof.antt: 18 declaration(s) admitted, 0 rejected, 0 with holes
+src/Lang.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+src/Lib.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+src/Long/Divide.antt: 19 declaration(s) admitted, 0 rejected, 0 with holes
+src/Long.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+src/Proc/Processor.antt: 13 declaration(s) admitted, 0 rejected, 0 with holes
+src/Proc/Aapcs.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+src/Proc/Reaches.antt: 11 declaration(s) admitted, 0 rejected, 0 with holes
+src/Proc/Ranged.antt: 3 declaration(s) admitted, 0 rejected, 0 with holes
+src/Small/Follows.antt: 34 declaration(s) admitted, 0 rejected, 0 with holes
+src/Small/Running.antt: 15 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up/Carry.antt: 37 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up/Divide.antt: 12 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up/Words.antt: 44 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up/Commands.antt: 18 declaration(s) admitted, 0 rejected, 0 with holes
+src/Proc/Commands.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+src/Proc/Backend.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+src/Proc/Enter.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes
+src/Proc/Function.antt: 7 declaration(s) admitted, 0 rejected, 0 with holes
+src/Proc/Call.antt: 3 declaration(s) admitted, 0 rejected, 0 with holes
+src/Proc/Framed.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+src/Proc/FromX86.antt: 3 declaration(s) admitted, 0 rejected, 0 with holes
+src/Proc/Kept.antt: 3 declaration(s) admitted, 0 rejected, 0 with holes
+src/Proc/Leaf.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+src/Proc.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+src/Small.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up/Emits.antt:22:26: warning: 3 names that this file's `use` lines bring in are used by nothing in it: `max`, `◌^◌`, `refl`: take them off those lines (`antt check src/Up/Emits.antt` says where)
+src/Up/Emits.antt: 38 declaration(s) admitted, 0 rejected, 0 with holes
+src/Up.antt: 0 declaration(s) admitted, 0 rejected, 0 with holes
+antt-project.json: library `A64`: 57 module(s), 807 declaration(s) admitted, 0 not, with 217 module(s) of its dependencies (217 elaborated); native code enabled (nat, char, string: "native-extensions" in the project file): it answered in the checks of 6270 kernel item(s) of this library or of what it reaches
+antt-project.json: 1 library checked together: 57 module(s), 807 declaration(s) admitted, 0 not, in 17.23 s
+check exit 0

@@ -1,0 +1,25 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- THE STATEMENT; this file proves nothing.
+--
+-- `ImplementsOn seat f`: upstream's `Implements` (RattleFunction.Function) for the function f, on the A64
+-- chip, with the processor, convention and setting that upstream's own bootstrap theorem uses for x86
+-- (bootstrap/proof/src/Theorem/Backed.antt, `implements`: the same three arguments, for its x86 host).
+-- It is the conclusion of `implements_a64` (A64Slice.Simulates), for a function that is any number of simple
+-- statements and then the return of one word, from what the image holds (`Laid`); of `implements_function_a64`
+-- (A64Slice.Function), from an image that holds the code of `function_code_a64`; and of `example_implements`
+-- (A64Slice.Example), for one closed program, image and seat. The pieces: `prologue_runs_a64`
+-- (A64Slice.Prologue), `simple_runs_a64` (A64Slice.Statement), `return_runs_a64` (A64Slice.Returning),
+-- `body_runs_a64` (A64Slice.Walk).
+from A64Slice.Seat use host_of
+from Rattle.assembler.specs.Lemmas.Running use the_processor
+from Rattle.assembler.specs.Loaded use Linked
+from RattleFunction.Function use Implements
+from RattleLanguage.Syntax use FunctionId
+from RattleMiniProof.Host use runner_of
+from RattleNeutral.Seat use Seat
+
+abbrev pub ImplementsOn : {linked : Linked} (seat : Seat linked) (f : FunctionId) → Type 1
+ImplementsOn seat f = Implements (the_processor (runner_of (host_of seat))) seat.setting f

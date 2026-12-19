@@ -1,0 +1,136 @@
+{
+ "bootstrap/proof/src/Control/Continuing.antt": {
+  "0": [
+   "IsLoop",
+   "is_loop"
+  ],
+  "1": [
+   "continues_before",
+   "continues_in_block",
+   "continues_in_storage",
+   "leave"
+  ]
+ },
+ "bootstrap/proof/src/Control/Entering.antt": {
+  "0": [
+   "Running",
+   "along",
+   "begins",
+   "is_waiting",
+   "overflow_is_low",
+   "overflows",
+   "past_tables",
+   "unless_fault",
+   "waits_in",
+   "whole_body",
+   "with_thread"
+  ]
+ },
+ "bootstrap/proof/src/Control/Entering/Opening.antt": {
+  "0": [
+   "IsOpen",
+   "KeepsRest",
+   "first_heap",
+   "in_frame",
+   "is_free",
+   "is_laid_out",
+   "link",
+   "notes"
+  ]
+ },
+ "bootstrap/proof/src/Control/Running.antt": {
+  "0": [
+   "is_aside",
+   "is_at",
+   "station_of",
+   "still_has_registers"
+  ]
+ },
+ "bootstrap/proof/src/Control/Statements.antt": {
+  "1": [
+   "CorrectBody",
+   "CorrectStatement",
+   "Runs",
+   "the_goal"
+  ]
+ },
+ "bootstrap/proof/src/Control/Storage.antt": {
+  "2": [
+   "storage_is_freed"
+  ]
+ },
+ "bootstrap/proof/src/Functions.antt": {
+  "1": [
+   "IsRunning",
+   "Progresses",
+   "forgets",
+   "processor",
+   "progresses"
+  ]
+ },
+ "bootstrap/proof/src/Machine/Commands/Bulk.antt": {
+  "0": [
+   "Spreads",
+   "Writes"
+  ]
+ },
+ "bootstrap/proof/src/Machine/Commands/Ending.antt": {
+  "0": [
+   "Ends",
+   "can_read",
+   "ends",
+   "finds"
+  ]
+ },
+ "bootstrap/proof/src/Machine/Commands/Moves.antt": {
+  "0": [
+   "Copied",
+   "Finds"
+  ]
+ },
+ "bootstrap/proof/src/Machine/Commands/Registers.antt": {
+  "0": [
+   "CanComputeAll",
+   "HoldAll",
+   "Holds",
+   "still_hold"
+  ]
+ },
+ "bootstrap/proof/src/Machine/Commands/Steps.antt": {
+  "0": [
+   "may_write"
+  ]
+ },
+ "bootstrap/proof/src/Machine/Commands/Streams.antt": {
+  "0": [
+   "CanGo",
+   "Finds",
+   "Finished",
+   "HasSource",
+   "Progress",
+   "Then",
+   "WrittenBy",
+   "starts"
+  ]
+ },
+ "bootstrap/proof/src/Machine/Commands/Theorem.antt": {
+  "0": [
+   "Performs"
+  ]
+ },
+ "bootstrap/proof/src/Machine/X64/Operators.antt": {
+  "2": [
+   "Gives"
+  ]
+ },
+ "bootstrap/proof/src/Machine/X64/Parts.antt": {
+  "0": [
+   "Tests"
+  ]
+ },
+ "bootstrap/proof/src/Machine/X64/Theorem.antt": {
+  "1": [
+   "Bases"
+  ]
+ }
+}

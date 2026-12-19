@@ -1,0 +1,123 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- THEOREMS `run_command`, `run_owed` and `simple_runs` for any backend: upstream's `run_command` and
+-- `run_owed` (bootstrap/proof/src/Control/Running.antt) with the backend's code in place of the x86 code,
+-- and from them the statements that upstream's bootstrap compiler turns into one command (`simple`).
+-- They join upstream's invariant between statements (`IsLaidOut`, `HasRegisters`, `IsOwed`, `Ready`, `At`,
+-- all upstream's and unchanged) to a backend with `Joins` (RattleNeutral.Joins): where upstream's proofs
+-- call the x86 `command_runs`, these call the neutral `command_runs`.
+--
+-- What differs from upstream's statements: the code is the backend's (`backend.code`, `backend.Placed`,
+-- `backend.past`); the command must be one the backend covers (`joins.Covers`); and what else the backend
+-- asks of a station (`joins.Asks`) is a hypothesis, `Asked`. This file names no processor.
+from Prim.Native.Nat use ℕ, ◌-◌
+from Rattle.assembler.specs.Lemmas.Running use From, Goal, assume_valid
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Machine use Core, load
+from Rattle.assembler.specs.Running use the_processor
+from RattleDenotation.Denotation use Flow, normally, run_statement
+from RattleDenotation.Expressions use Locals
+from RattleFunction.Agreement use IsWellFormed
+use RattleFunction.Frames as Stack
+from RattleLanguage.Syntax use Statement, local_types
+from RattleMachine.Thread use Computation, Thread
+from RattleMini.Frames use image_depth
+from RattleMini.Simple use simple
+from RattleMini.Words use Command
+from RattleMiniProof.Activation.Trees use world_on
+from RattleMiniProof.Control.Running use is_aside, is_at, station_of, still_has_registers
+from RattleMiniProof.Host use runner_of
+from RattleMiniProof.Invariant use
+    Activation, AgreeOutside, At, HasRegisters, Heap, IsLaidOut, IsOwed, Ready, Scope, frame_pointer,
+    rights_in, the_frame
+from RattleMiniProof.Machine.Meaning use CanRun, after
+from RattleMiniProof.Simple use simple_is_done
+from RattleNeutral.Joins use Joins, command_runs
+from RattleNeutral.Neutral use Backend
+from RattleTrees.Tree use ◌>>=◌
+from std.List use List
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+mod _ {linked : Linked} {this : Activation linked}
+    (backend : Backend (the_processor (runner_of this.host)))
+    (joins : Joins (runner_of this.host) backend) where
+  -- What the backend asks, at every station of this activation.
+  abbrev pub Asked : Scope this → Type 0
+  Asked scope =
+      (frames : List Stack.Frame) (thread : Thread) (h : Heap) (bytes other : ℕ → ℕ)
+      (frame : IsLaidOut this scope h.memory bytes)
+      (well_formed : IsWellFormed this.host.setting h.memory other)
+      → joins.Asks (world_on this frames thread h) (station_of frames thread h frame well_formed)
+
+  mod _ {scope : Scope this} (asked : Asked scope) {goal : Goal (runner_of this.host)}
+      {frames : List Stack.Frame} {thread : Thread} {h : Heap} {from : ℕ} {s : Core} where
+    abbrev Reaching : (pc : ℕ) → Core → Type 0
+    Reaching = From goal (world_on this frames thread h)
+
+    pub run_command : (command : Command) {bytes : ℕ → ℕ}
+        → IsLaidOut this scope h.memory bytes
+        → joins.Covers command
+        → backend.Placed this.host.setting.image (backend.code this.host.places command) from
+        → HasRegisters this s
+        → load 8 (frame_pointer this - image_depth) s.bytes ≡ linked.start
+        → CanRun (the_frame this) (rights_in this h) s.bytes command
+        → ((t : Core)
+            → HasRegisters this t
+            → AgreeOutside this t.bytes (after (the_frame this) command s.bytes)
+            → Reaching (backend.past (backend.code this.host.places command) from) t)
+        → Reaching from s
+    run_command command frame covers placed has image can rest = assume_valid λ valid.
+        command_runs (runner_of this.host) backend joins goal (world_on this frames thread h)
+          (station_of frames thread h frame valid.well_formed) command from s covers
+          (asked frames thread h _ _ frame valid.well_formed) can placed
+          (is_at {linked = linked} {this = this} has image)
+          λ t (now, keeps).
+            rest t (still_has_registers {linked = linked} {this = this} has keeps) λ address is_not.
+              now.has_bytes address (is_aside {linked = linked} {this = this} address is_not)
+
+    pub run_owed : (command : Command) {changed : Locals}
+        → joins.Covers command
+        → backend.Placed this.host.setting.image (backend.code this.host.places command) from
+        → IsOwed this scope command changed h s
+        → ((t : Core)
+            → Ready this scope changed h.memory t
+            → Reaching (backend.past (backend.code this.host.places command) from) t)
+        → Reaching from s
+    run_owed command covers placed owed rest =
+        run_command command (owed.gives _ λ _ _. refl).is_laid_out covers placed owed.registers
+          owed.has_image owed.can_run
+          λ t has same. rest t (record { registers = has; frame = owed.gives t.bytes same })
+
+  -- A statement that upstream's bootstrap compiler turns into one command which the backend covers: from a
+  -- core that is `Ready` at the start of the command's placed code, with the statement next in MIR's tree,
+  -- the goal is reached if it is reached from every `Ready` core at the end of the code with the statement
+  -- done. It joins upstream's `simple_is_done` (bootstrap/proof/src/Simple.antt, which mentions no
+  -- instruction) and `run_owed`.
+  pub simple_runs :
+      (scope : Scope this) (asked : Asked scope) (statement : Statement) (command : Command)
+      (goal : Goal (runner_of this.host)) (locals : Locals) (h : Heap) (from : ℕ) (s : Core)
+      (rest : Flow → Computation)
+      → simple this.context this.plan this.host.places statement ≡ some command
+      → joins.Covers command
+      → backend.Placed this.host.setting.image (backend.code this.host.places command) from
+      → Ready this scope locals h.memory s
+      → ((changed : Locals) (later : Heap) (t : Core)
+          → Ready this scope changed later.memory t
+          → At this goal scope.frames
+              (rest (normally changed))
+              later
+              (backend.past (backend.code this.host.places command) from)
+              t)
+      → At this goal scope.frames
+          (run_statement this.context (local_types this.f) statement locals >>= rest)
+          h from s
+  simple_runs scope asked statement command goal locals h from s rest found covers placed ready next =
+      simple_is_done this scope statement command found goal locals h from s rest ready
+        λ changed later t owed. record {
+          from =
+              run_owed asked command covers placed owed
+                λ u now. (next changed later u now).from;
+        }

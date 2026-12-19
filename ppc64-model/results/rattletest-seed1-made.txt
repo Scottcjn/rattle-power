@@ -1,0 +1,75 @@
+500 commands, 0 to 472 words; 489 change memory; in all 590 stores and 174 long stores done; branch tests 95 zero, 79 not zero; choose tests 213 zero, 147 not zero
+drawn again: 3 that divide by zero, 7 that store outside the bytes
+operations computed by the Python evaluator, by kind:
+  add                      290
+  address_of placed        270
+  address_of unplaced      74
+  and                      96
+  count_ones               23
+  divide                   34
+  is_below                 31
+  is_equal                 32
+  is_less                  31
+  leading_zeros            21
+  multiply                 75
+  multiply_high            32
+  or                       92
+  remainder                33
+  shift_left               43
+  shift_right              32
+  shift_right_signed       27
+  sign_extend_from Bits16  15
+  sign_extend_from Bits32  23
+  sign_extend_from Bits64  25
+  sign_extend_from Bits8   21
+  subtract                 80
+  trailing_zeros           33
+  xor                      77
+  zero_extend Bits16       19
+  zero_extend Bits32       35
+  zero_extend Bits64       19
+  zero_extend Bits8        21
+instruction words in the commands' code, by form:
+  add          1885
+  adde         49
+  addis        4488
+  and          131
+  andi.        201
+  b            1522
+  bc           761
+  cmpli        761
+  cntlzd       32
+  cnttzd       42
+  divdu        102
+  extsb        30
+  extsh        24
+  extsw        31
+  lbz          112
+  ld           126
+  lhz          119
+  lwz          157
+  mulhdu       47
+  mulld        164
+  neg          85
+  or           721
+  ori          8976
+  oris         4488
+  popcntd      34
+  rld*         4530
+  sld          60
+  srad         42
+  srd          42
+  stb          201
+  std          696
+  sth          188
+  stw          185
+  subf         870
+  subfc        85
+  subfe        85
+  subfic       49
+  xor          109
+
+real	0m23.270s
+user	0m16.466s
+sys	0m5.439s
+bundle.tgz sha256 84f9901fd02ebf74a564a28ce8144f9d3779b42a066af623632f708ea197719e

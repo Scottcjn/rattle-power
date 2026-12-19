@@ -1,0 +1,110 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- `Avoids`, the part of `Suited` that says a command writes no byte of the image's code,
+-- from one fact about the accesses that Rattle's state lists as touched. Rattle's
+-- `IsWellFormed` does not give that fact; it is a hypothesis here.
+
+from PPC64.Core use Profile
+use PPC64Rattle.Performs
+from PPC64Rattle.Performs use Avoids, Suited, writable_under
+from PPC64Rattle.Target use Abi, power
+from Prim.Native.Nat use ℕ
+from RattleFunction.Agreement use IsWellFormed, has_byte
+from RattleFunction.Operations use is_writable, touched_after
+from RattleFunction.Processor use Setting
+from RattleFunction.Simulation use State, plain_rights
+from RattleLanguage.Bytes use in_range
+from RattleLanguage.Options use any
+use RattleMachine.History
+from RattleMemory.Memory use Block, Memory
+use RattleMiniProof.Machine.Meaning as Meaning
+from RattleMiniProof.Machine.Meaning use Frame
+from RattleMiniProof.Machine.Scene use Fits
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- The fact: a byte of a block that a touched access writes lies in a block that may be
+-- written.
+abbrev pub WritesWritable : Memory → List History.Access → Type 0
+WritesWritable memory touched =
+    (address : ℕ)
+    → any (has_byte address) memory ≡ true
+    → any (λ (it : History.Access). it.writes && in_range it.location.addresses address) touched
+      ≡ true
+    → any (λ (block : Block). has_byte address block && block.writable) memory ≡ true
+
+-- Where the fact comes from along a simulation. Three cases need nothing of memory: no
+-- access is touched; an access that does not write is added; an access is added (or not)
+-- as `touched_after` does it, and it does not write.
+
+-- With nothing touched the fact holds of any memory.
+pub writes_writable_fresh : (memory : Memory) → WritesWritable memory []
+writes_writable_fresh memory address held wrote = absurd (cc wrote)
+
+-- An access that does not write keeps the fact.
+pub writes_writable_read : (memory : Memory) (touched : List History.Access) (it : History.Access)
+    → it.writes ≡ false
+    → WritesWritable memory touched
+    → WritesWritable memory (it ∷ touched)
+writes_writable_read memory touched it reads inside address held wrote =
+    inside address held (grind_qf only (wrote, reads))
+
+-- So does the step that `Reaches.by_memory` makes of `touched`, if memory stays as it is
+-- and the access, if there is one, does not write.
+pub writes_writable_after : (memory : Memory) (touched : List History.Access)
+    (new : Option History.Access)
+    → ((it : History.Access) → new ≡ some it → it.writes ≡ false)
+    → WritesWritable memory touched
+    → WritesWritable memory (touched_after new touched)
+writes_writable_after memory touched none reads inside = inside
+writes_writable_after memory touched (some it) reads inside =
+    writes_writable_read memory touched it (reads it refl) inside
+
+pub in_code : (inside : Bool) (byte : Option ℕ) (n : ℕ) → cond inside byte none ≡ some n → byte ≡ some n
+in_code true byte n e = e
+in_code false byte n e = absurd (cc e)
+
+-- one value or the other
+split : (b : Bool) → (b ≡ true → ⊥) → b ≡ false
+split true deny = absurd (deny refl)
+split false deny = refl
+
+mod _ (p : Profile) (abi : Abi) (setting : Setting) where
+  pub avoids_from : (rights : Meaning.Rights) (now : State (power p abi)) {bytes : ℕ → ℕ}
+      → IsWellFormed setting now.memory bytes
+      → WritesWritable now.memory now.touched
+      → ((address : ℕ)
+          → rights.may_write address ≡ true
+          → writable_under (plain_rights (power p abi) setting now) address ≡ true)
+      → Avoids setting.image rights
+  avoids_from rights now well_formed inside within address n is_code =
+      let is_image : setting.image.bytes address ≡ some n = in_code _ _ n is_code in
+      let apart = well_formed.image_is_apart address (grind_qf only is_image) in
+      split (rights.may_write address) λ may.
+        let can : is_writable setting now.memory now.touched address ≡ true = within address may in
+        let held : any (has_byte address) now.memory ≡ true = grind_qf only (can, apart) in
+        let wrote :
+              any (λ (it : History.Access). it.writes && in_range it.location.addresses address)
+                now.touched
+              ≡ true = grind_qf only (can, apart) in
+        let no : ⊥ = grind_qf only (inside address held wrote, apart) in
+        absurd no
+
+  -- so the whole of `Suited` follows from the fit of the frame and the two inclusions
+  pub suited_from : (frame : Frame) (rights : Meaning.Rights) (now : State (power p abi))
+      {bytes : ℕ → ℕ}
+      → IsWellFormed setting now.memory bytes
+      → WritesWritable now.memory now.touched
+      → Fits frame
+      → ((address : ℕ)
+          → rights.may_read address ≡ true
+          → Performs.readable_under (plain_rights (power p abi) setting now) address ≡ true)
+      → ((address : ℕ)
+          → rights.may_write address ≡ true
+          → writable_under (plain_rights (power p abi) setting now) address ≡ true)
+      → Suited p abi setting frame rights now
+  suited_from frame rights now well_formed inside fits reads writes =
+      (fits, reads, writes, avoids_from rights now well_formed inside writes)

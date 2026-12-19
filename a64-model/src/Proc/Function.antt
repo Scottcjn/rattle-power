@@ -1,0 +1,211 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- A whole function in upstream's `Reaches`: the prologue of A64.Frame, then the code of a command of the
+-- word language as its body (`performs` of A64.Proc.Backend), then the epilogue. The 24 bytes where the
+-- prologue keeps X29, X30 and X27 are outside the command's rights (`Suits.saved`), so the epilogue reads
+-- back what the prologue wrote; the locals below the frame pointer are within those rights.
+from A64.Frame.Code use epilogue, prologue
+from A64.Frame.Runs use restored, saved
+from A64.Proc.Backend use held_rights, performs
+from A64.Proc.Enter use enters, frame_of, leaves
+from A64.Proc.Processor use Abi, a64, cpu_of
+from A64.Proc.Reaches use Placed, model_of
+use A64.State
+from A64.State use load
+from A64.Theorem use len
+from A64.Up.Code use Compiles, command_code
+from A64.Up.Loops use Bytes, Low, by_test
+from A64.Width use Narrow
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Processor use Setting
+from RattleFunction.Simulation use Reaches, State
+from RattleMini.Item use Places
+from RattleMini.Words use Command
+use RattleMiniProof.Machine.Meaning as Meaning
+from RattleMiniProof.Machine.Meaning use AllIn, CanRun, Frame, after
+from RattleMiniProof.Machine.Scene use Fits
+from RattleMiniProof.Machine.Words use AreWithin, after_keeps
+from native.Bool use leb
+from std.Bool use cond, false, true
+from std.List use List
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- the rights of a function's body: what `full` allows, but for writing the 24 bytes from `pointer`
+abbrev pub body_rights : Meaning.Rights → (pointer : ℕ) → Meaning.Rights
+body_rights full pointer = record {
+  may_read = full.may_read;
+  may_write = λ a.
+      cond (leb pointer a) (cond (leb (pointer + 24) a) (full.may_write a) false)
+        (full.may_write a);
+}
+
+pub body_within : (full : Meaning.Rights) (pointer : ℕ) → AreWithin (body_rights full pointer) full
+body_within full pointer = record {
+  reads = λ a h. h;
+  writes = λ a h.
+      by_test (leb pointer a)
+        (λ e. by_test (leb (pointer + 24) a) (λ f. grind (h, e, f)) λ f. absurd (grind (h, e, f)))
+        λ e. grind (h, e);
+}
+
+-- the save area may not be written under the body's rights
+pub body_saved : (full : Meaning.Rights) (pointer a : ℕ)
+    → pointer ≤ a
+    → a < pointer + 24
+    → (body_rights full pointer).may_write a ≡ false
+body_saved full pointer a h1 h2 = grind
+
+-- The locals, the `locals` bytes below the frame pointer, are within the body's rights wherever they are
+-- within `full` (the frame pointer is not below their size).
+pub locals_writable : (full : Meaning.Rights) (pointer locals : ℕ)
+    → locals ≤ pointer
+    → AllIn full.may_write (pointer - locals) locals
+    → AllIn (body_rights full pointer).may_write (pointer - locals) locals
+locals_writable full pointer locals fits all a h1 h2 =
+    let w : full.may_write a ≡ true = all a h1 h2 in let below : a < pointer = omega in grind
+
+pub locals_readable : (full : Meaning.Rights) (pointer locals : ℕ)
+    → AllIn full.may_read (pointer - locals) locals
+    → AllIn (body_rights full pointer).may_read (pointer - locals) locals
+locals_readable full pointer locals all = all
+
+-- The state t after the function, entered in s with these places and this body.
+pub record Returned (quads : ℕ) (places : Places) (c : Command) (s t : State.State) : Type 0 where
+  pub pc : t.pc ≡ s.regs 30
+  pub sp : t.sp ≡ s.sp
+  pub frame : t.regs 29 ≡ s.regs 29
+  pub link : t.regs 30 ≡ s.regs 30
+  pub image : t.regs 27 ≡ s.regs 27
+  pub others : (k : ℕ) → 17 < k → (k ≡ 27 → ⊥) → (k ≡ 29 → ⊥) → (k ≡ 30 → ⊥) → t.regs k ≡ s.regs k
+  pub mem :
+      t.mem ≡ after
+        (frame_of quads places s)
+        c
+        (saved s.sp (s.regs 29) (s.regs 30) (s.regs 27) s.mem)
+
+mod _ (abi : Abi) (setting : Setting) where
+  -- THEOREM (a function with a body). Let the image's code hold, from the program counter of `now`, a
+  -- prologue, the code of the command c for the frame the prologue sets up, and an epilogue. Let memory be
+  -- bytes; let the rights of a plain instruction in `now` reach no address from 2^64 - 1 on, and let the 24
+  -- bytes from SP - 32 be read and written.
+  -- Let the command's rights be within those and not let these 24 bytes be written, and let c be able to run
+  -- under them in the memory the prologue leaves. Let X29, X30, X27 be below 2^64, X30 a multiple of 4 and SP a multiple of 16.
+  -- Then `now` reaches every goal that is reached from each state whose processor is a model state t as
+  -- `Returned` says: at the address in X30, with SP, X29, X30, X27 and the other registers from X18 up as
+  -- they were, and memory what c means over the memory with the three registers saved.
+  pub runs_function :
+      (Goal : State (a64 abi) → Type 0) (locals quads : ℕ) (places : Places)
+      (rights : Meaning.Rights) (c : Command) (now : State (a64 abi))
+      → Placed setting.image now.cpu.registers.pc (prologue locals quads)
+      → Placed setting.image (now.cpu.registers.pc + 28) (command_code places c)
+      → Placed setting.image (now.cpu.registers.pc + 28 + 4 * len (command_code places c)) epilogue
+      → Bytes now.cpu.bytes
+      → Compiles c
+      → Fits (frame_of quads places (model_of abi setting now))
+      → Low (held_rights abi setting now)
+      → AllIn (held_rights abi setting now).may_write (now.cpu.registers.sp - 32) 24
+      → AllIn (held_rights abi setting now).may_read (now.cpu.registers.sp - 32) 24
+      → AreWithin rights (held_rights abi setting now)
+      → ((a : ℕ)
+          → now.cpu.registers.sp - 32 ≤ a
+          → a < now.cpu.registers.sp - 32 + 24
+          → rights.may_write a ≡ false)
+      → CanRun
+          (frame_of quads places (model_of abi setting now))
+          rights
+          (saved now.cpu.registers.sp
+            (now.cpu.registers.regs 29)
+            (now.cpu.registers.regs 30)
+            (now.cpu.registers.regs 27)
+            now.cpu.bytes)
+          c
+      → locals < 4096
+      → 32 + locals ≤ now.cpu.registers.sp
+      → now.cpu.registers.sp < 2 ^ 64
+      → now.cpu.registers.sp % 16 ≡ 0
+      → quads < 2 ^ 18 - 6
+      → 4 * quads ≤ now.cpu.registers.pc
+      → len (command_code places c) < 2 ^ 18
+      → now.cpu.registers.pc + 28 + 4 * len (command_code places c) + 24 < 2 ^ 64
+      → now.cpu.registers.pc % 4 ≡ 0
+      → now.cpu.registers.regs 29 < 2 ^ 64
+      → now.cpu.registers.regs 30 < 2 ^ 64
+      → now.cpu.registers.regs 27 < 2 ^ 64
+      → now.cpu.registers.regs 30 % 4 ≡ 0
+      → ((t : State.State) (fit : Narrow t) (steps instructions : ℕ)
+          → now.steps ≤ steps
+          → now.instructions ≤ instructions
+          → Returned quads places c (model_of abi setting now) t
+          → Reaches
+              (a64 abi)
+              setting Goal
+              (record now { cpu = cpu_of t fit; steps = steps; instructions = instructions }))
+      → Reaches (a64 abi) setting Goal now
+  runs_function Goal locals quads places rights c now placed_p placed_b placed_e bytes cov fits low
+        writable readable within outside can h1 h2 h3 al16 h4 h5 small ends al b29 b30 b27 al30
+        goal =
+      let s : State.State = model_of abi setting now in
+      let frame : Frame = frame_of quads places s in
+      let code : List ℕ = command_code places c in
+      let m0 : ℕ → ℕ = saved s.sp (s.regs 29) (s.regs 30) (s.regs 27) s.mem in
+      enters abi setting Goal locals quads places now placed_p bytes writable al16 h1 h2 h3 h4 h5
+        omega al
+        λ t fit count more e at.
+          let now1 : State (a64 abi) = record now { cpu = cpu_of t fit; instructions = count } in
+          let can1 : CanRun frame rights t.mem c =
+            subst (λ m. CanRun frame rights m c) (sym e.mem) can in
+          let at_pc : s.pc + 28 ≡ t.pc = sym e.pc in
+          performs abi setting frame rights c cov Goal now1 t.mem can1
+            (record { fits = fits; within = within; low = low; saved = outside })
+            (record {
+              words = subst (λ x. Placed setting.image x code) at_pc placed_b;
+              aligned = omega (e.pc, al);
+              ends = omega (e.pc, ends);
+              small = small;
+            })
+            at
+            λ cpu steps instructions at2 keeps pc_is more_steps more_instructions.
+              let now2 : State (a64 abi) = record now1 {
+                cpu = cpu;
+                steps = steps;
+                instructions = instructions;
+              } in
+              let p29 : cpu.registers.regs 29 ≡ s.sp - 32 = at2.pointer in
+              let kept : (x : ℕ) → s.sp - 32 ≤ x → x < s.sp - 8 → cpu.bytes x ≡ m0 x = λ x p q.
+                ap (λ m. m x) at2.mem
+                ∙ after_keeps {frame = frame} {rights = rights} {bytes = t.mem} c can1 x
+                    (outside x p omega)
+                ∙ ap (λ m. m x) e.mem in
+              let back : (load 8 (s.sp - 32 + 0 * 8) cpu.bytes ≡ s.regs 29)
+                  × (load 8 (s.sp - 32 + 1 * 8) cpu.bytes ≡ s.regs 30)
+                  × (load 8 (s.sp - 32 + 2 * 8) cpu.bytes ≡ s.regs 27) =
+                restored s.sp (s.regs 29) (s.regs 30) (s.regs 27) s.mem cpu.bytes omega b29 b30 b27
+                  kept in
+              let at_e : s.pc + 28 + 4 * len code ≡ cpu.registers.pc = omega (pc_is, e.pc) in
+              leaves abi setting Goal now2
+                (subst (λ x. Placed setting.image x epilogue) at_e placed_e)
+                (subst (λ x. AllIn s.may_read x 24) (sym p29) readable) (omega (p29, al16, h2))
+                (omega (p29, h2, h3))
+                (subst (λ x. load 8 (x + 1 * 8) cpu.bytes % 4 ≡ 0) (sym p29) (omega (back.1, al30)))
+                (omega (at_e, ends)) (omega (at_e, al))
+                λ u fit2 count2 more2 left.
+                  goal u fit2 steps count2 more_steps (omega (more, more_instructions, more2))
+                    (record {
+                      pc =
+                          left.pc
+                          ∙ subst (λ x. load 8 (x + 1 * 8) cpu.bytes ≡ s.regs 30) (sym p29) back.1;
+                      sp = left.sp ∙ omega (p29, h2);
+                      frame =
+                          left.frame
+                          ∙ subst (λ x. load 8 (x + 0 * 8) cpu.bytes ≡ s.regs 29) (sym p29) back.0;
+                      link =
+                          left.link
+                          ∙ subst (λ x. load 8 (x + 1 * 8) cpu.bytes ≡ s.regs 30) (sym p29) back.1;
+                      image =
+                          left.image
+                          ∙ subst (λ x. load 8 (x + 2 * 8) cpu.bytes ≡ s.regs 27) (sym p29) back.2;
+                      others = λ k big n27 n29 n30.
+                          left.others k n27 n29 n30 ∙ keeps.0 k big ∙ e.others k n27 n29;
+                      mem = left.mem ∙ at2.mem ∙ ap (after frame c) e.mem;
+                    })

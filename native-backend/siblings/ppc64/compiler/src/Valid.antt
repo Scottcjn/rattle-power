@@ -1,0 +1,54 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The instructions whose fields fit their places in the word.
+
+from PPC64.Decode use has_oe, one_operand
+from PPC64.Insn use
+    Bits64, Branch, BranchCond, BranchCtr, BranchLr, Load, Store,
+    Addi, Addic, Addis, Arith, Cmp, Cmpi, Cmpl, Cmpli, Imm, Insn, Isel, Logic, Mfcr, Mfspr, Mtcrf,
+    Mtocrf, Mtspr, Mulli, Popcntd, Rldcl, Rotate, Sc, Sradi, Subfic, Unary
+from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌, ◌^◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+
+abbrev pub is_reg : ℕ → Bool
+is_reg r = ltb r 32
+
+abbrev pub is_imm : ℕ → Bool
+is_imm i = ltb i 65536
+
+unfoldable pub valid : Insn → Bool
+valid (Addi rt ra si) = is_reg rt && is_reg ra && is_imm si
+valid (Addis rt ra si) = is_reg rt && is_reg ra && is_imm si
+valid (Addic rt ra si rc) = is_reg rt && is_reg ra && is_imm si
+valid (Subfic rt ra si) = is_reg rt && is_reg ra && is_imm si
+valid (Mulli rt ra si) = is_reg rt && is_reg ra && is_imm si
+valid (Cmpi bf l ra si) = ltb bf 8 && is_reg ra && is_imm si
+valid (Cmpli bf l ra ui) = ltb bf 8 && is_reg ra && is_imm ui
+valid (Imm op rs ra ui) = is_reg rs && is_reg ra && is_imm ui
+valid (Arith op rt ra rb oe rc) =
+    is_reg rt && is_reg ra && is_reg rb && (not (one_operand op) || eqb rb 0) && (has_oe op || not oe)
+valid (Logic op rs ra rb rc) = is_reg rs && is_reg ra && is_reg rb
+valid (Unary Popcntd rs ra rc) = is_reg rs && is_reg ra && not rc
+valid (Unary op rs ra rc) = is_reg rs && is_reg ra
+valid (Cmp bf l ra rb) = ltb bf 8 && is_reg ra && is_reg rb
+valid (Cmpl bf l ra rb) = ltb bf 8 && is_reg ra && is_reg rb
+valid (Sradi rs ra sh rc) = is_reg rs && is_reg ra && ltb sh 64
+valid (Rotate op rs ra sh mb rc) = is_reg rs && is_reg ra && ltb sh 64 && ltb mb 64
+valid (Rldcl rs ra rb mb rc) = is_reg rs && is_reg ra && is_reg rb && ltb mb 64
+valid (Isel rt ra rb bc) = is_reg rt && is_reg ra && is_reg rb && is_reg bc
+valid (Mfspr rt r) = is_reg rt
+valid (Mtspr rs r) = is_reg rs
+valid (Mfcr rt) = is_reg rt
+valid (Mtcrf rs fxm) = is_reg rs && ltb fxm 256
+valid (Mtocrf rs fxm) = is_reg rs && ltb fxm 256
+valid (Sc lev) = ltb lev 128
+valid (Load Bits64 rt ra d) = is_reg rt && is_reg ra && is_imm d && eqb (d % 4) 0
+valid (Load w rt ra d) = is_reg rt && is_reg ra && is_imm d
+valid (Store Bits64 rs ra d) = is_reg rs && is_reg ra && is_imm d && eqb (d % 4) 0
+valid (Store w rs ra d) = is_reg rs && is_reg ra && is_imm d
+valid (Branch li aa lk) = ltb li (2 ^ 24)
+valid (BranchCond bo bi bd aa lk) = is_reg bo && is_reg bi && ltb bd (2 ^ 14)
+valid (BranchLr bo bi lk) = is_reg bo && is_reg bi
+valid (BranchCtr bo bi lk) = is_reg bo && is_reg bi && eqb (bo / 4 % 2) 1

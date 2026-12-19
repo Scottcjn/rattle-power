@@ -1,0 +1,25 @@
+m00  programs 300  failures 0  as it must be  (no change)
+m01  programs 300  failures 64  as it must be  (subtract compiled as add)
+m02  programs 300  failures 172  as it must be  (is_below with the inverse condition)
+m03  programs 300  failures 177  as it must be  (forward copy steps its source by two)
+m04  programs 300  failures 174  as it must be  (fork's jump is one instruction short)
+m05  programs 300  failures 111  as it must be  (store_long writes the high word over the low)
+m06  programs 300  failures 130  as it must be  (shift_right compiled as the signed shift)
+m07  programs 300  failures 74  as it must be  (compare_bytes takes bit 62 for the sign)
+m08  programs 300  failures 66  as it must be  (backward move starts from a wrong source end)
+m09  programs 300  failures 50  as it must be  (trailing_zeros without the bit reversal)
+m10  programs 300  failures 81  as it must be  (fill_bytes stores the count, not the byte)
+m11  programs 300  failures 188  as it must be  (`below` adds the offset)
+m12  programs 300  failures 101  as it must be  (spread copies one element too many)
+m13  programs 300  failures 67  as it must be  (remainder multiplies by the dividend)
+m14  programs 300  failures 72  as it must be  (sign extension compiled as zero extension)
+m15  programs 300  failures 83  as it must be  (long division chooses the remainder's high word with the inverse condition)
+m16  programs 300  failures 75  as it must be  (long division runs 127 rounds)
+m17  programs 300  failures 65  as it must be  (the high half of the long remainder is taken from its low word)
+m18  programs 300  failures 71  as it must be  (long division subtracts the divisor's low word from the remainder's high word)
+m19  programs 300  failures 75  as it must be  (long division shifts in the top bit of the dividend's low word)
+mutants caught: 19 of 19; unchanged compiler failures: 0; machine: aarch64
+status 0
+CPU implementer	: 0x61
+left in VM folder: 0
+left in Mac folder: 0

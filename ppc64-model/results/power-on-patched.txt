@@ -1,0 +1,22 @@
+== rattle64 + patches/neutral-follows/{PowerChip,PowerSimple,PowerJoins,PowerOwed}.antt, mounted on the scratch copy (upstream + the RunsX86 pair + public-helpers + in-frame-pub), with RattleNeutral instantiated on it
+PowerChip.antt: same as the file in patches/ (fd4adc5a9467d9fd…)
+PowerSimple.antt: same as the file in patches/ (7dd527677be52194…)
+PowerJoins.antt: same as the file in patches/ (fc91b0b0f1b8f46f…)
+PowerOwed.antt: same as the file in patches/ (63c2022f868ef822…)
+$ antt check --no-cache -j 4 --process-memory 12GiB .
+2026-12-19T09:46:13Z
+neutral-c/src/Neutral.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+neutral-c/src/Joins.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+neutral-c/src/LongDivision.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+neutral-c/src/Owed.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes
+neutral-c/src/Seat.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Framed.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+./src/PowerChip.antt: 4 declaration(s) admitted, 0 rejected, 0 with holes
+./src/PowerJoins.antt: 8 declaration(s) admitted, 0 rejected, 0 with holes
+./src/PowerOwed.antt: 6 declaration(s) admitted, 0 rejected, 0 with holes
+./src/PowerSimple.antt: 2 declaration(s) admitted, 0 rejected, 0 with holes
+./src/Table.antt: 10 declaration(s) admitted, 0 rejected, 0 with holes
+./antt-project.json: 74 libraries checked together: 2824 module(s), 52176 declaration(s) admitted, 0 not, in 60.19 s
+exit status: 0
+$ antt report .
+report exit status: 0

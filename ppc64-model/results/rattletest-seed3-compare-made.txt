@@ -1,0 +1,95 @@
+500 commands, 0 to 941 words; 447 change memory; in all 451 stores and 110 long stores done; branch tests 95 zero, 102 not zero; choose tests 118 zero, 96 not zero
+drawn again: 0 that divide by zero, 4 that store outside the bytes
+block commands done, by kind:
+  compare_bytes above at the first byte 38
+  compare_bytes above at the inner byte 13
+  compare_bytes above at the last byte 10
+  compare_bytes below at the first byte 41
+  compare_bytes below at the inner byte 13
+  compare_bytes below at the last byte 8
+  compare_bytes equal            42
+  compare_bytes of none          9
+  copy                           106
+  copy of none                   10
+  copy onto itself               11
+  fill_bytes                     58
+  fill_bytes of none             13
+  move_bytes down, apart         9
+  move_bytes down, overlapping   15
+  move_bytes of none             17
+  move_bytes onto itself         4
+  move_bytes up, apart           11
+  move_bytes up, overlapping     20
+  spread                         33
+  spread once                    29
+operations computed by the Python evaluator, by kind:
+  add                      312
+  address_of placed        656
+  address_of unplaced      58
+  and                      47
+  count_ones               15
+  divide                   20
+  is_below                 21
+  is_equal                 27
+  is_less                  33
+  leading_zeros            14
+  multiply                 65
+  multiply_high            30
+  or                       53
+  remainder                18
+  shift_left               16
+  shift_right              17
+  shift_right_signed       33
+  sign_extend_from Bits16  18
+  sign_extend_from Bits32  12
+  sign_extend_from Bits64  18
+  sign_extend_from Bits8   14
+  subtract                 43
+  trailing_zeros           17
+  xor                      51
+  zero_extend Bits16       132
+  zero_extend Bits32       22
+  zero_extend Bits64       15
+  zero_extend Bits8        18
+instruction words in the commands' code, by form:
+  add          3158
+  adde         30
+  addi         2939
+  addis        5102
+  and          66
+  andi.        286
+  b            2912
+  bc           1456
+  cmpl         226
+  cmpli        1456
+  cntlzd       20
+  cnttzd       27
+  divdu        59
+  extsb        20
+  extsh        24
+  extsw        12
+  isel         452
+  lbz          999
+  ld           84
+  lhz          72
+  lwz          89
+  mulhdu       42
+  mulld        110
+  neg          175
+  or           1042
+  ori          10204
+  oris         5102
+  popcntd      25
+  rld*         5127
+  sld          28
+  srad         41
+  srd          23
+  stb          671
+  std          582
+  sth          118
+  stw          112
+  subf         830
+  subfc        175
+  subfe        175
+  subfic       30
+  xor          73

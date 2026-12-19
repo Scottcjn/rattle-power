@@ -1,0 +1,388 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Calls: the instructions that call and return, the ones that save and restore registers in
+-- memory, and the two pieces of code that a function that uses the commands of R64 begins
+-- and ends with.
+--
+-- The function is a leaf. It moves no stack pointer: it keeps what it saves, and its frame,
+-- in the 288 bytes below the stack pointer that the convention leaves to a leaf, and the
+-- return address in its caller's frame, 16 bytes above the stack pointer. With S the stack
+-- pointer at the call:
+--     S + 16 .. S + 24     the return address
+--     S - 8 .. S           register 31 as the caller had it
+--     S - 16 .. S - 8      register 30 as the caller had it
+--     S - 272 .. S - 16    the frame of the commands; register 31 holds S - 144
+--     S - 144 .. S - 136   the first argument, as it was in register 3
+-- Register 30 takes the image's address. Register 13 is left as it is.
+
+from PPC64.Bits use sext
+from PPC64.Core use Core, Profile, Rights, advance, gpr_or_zero, set_gpr
+from PPC64.Exec use
+    access_of, byte_count as bytes_of, count_down, counts, destination, effective, execute, holds,
+    keeps_count, link, next, read_spr, taken, write_spr
+from PPC64.Insn use Addi, Bits64 as Eight, Branch, BranchLr, Insn, Load, Lr, Mfspr, Mtspr, Store
+from PPC64.Machine use allowed, call_level, done, perform, step_insn, wraps
+from PPC64.Memory use all_pass, load as read, stored as put
+from PPC64Compiler.Compile use load_constant
+from PPC64Proof.Code use constant_ran
+from PPC64Proof.Loaded use HasCode, Is, Lies, Text
+from PPC64Proof.Runs use len
+from PPC64Rattle.Bridge use all_in
+from PPC64Rattle.Loops use step_addi
+from PPC64Rattle.Protect use Protected, has_after
+from PPC64Words.Jumps use one_reaches
+from PPC64Words.Pieces use Went, lies_head, lies_low, lies_tail, went_ran
+from PPC64Words.Reaches use Reaches, lies_at, lies_left, lies_right, reaches_self, reaches_then
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleMiniProof.Machine.Meaning use AllIn
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- eight bytes in memory
+
+pub stored_below : (count address word : ℕ) (bytes : ℕ → ℕ) (x : ℕ)
+    → x < address
+    → put count address word bytes x ≡ bytes x
+unfolding put
+stored_below zero address word bytes x low = refl
+stored_below (suc count) address word bytes x low =
+    grind (low, stored_below count (address + 1) (word / 256) bytes x omega)
+
+pub stored_above : (count address word : ℕ) (bytes : ℕ → ℕ) (x : ℕ)
+    → address + count ≤ x
+    → put count address word bytes x ≡ bytes x
+unfolding put
+stored_above zero address word bytes x high = refl
+stored_above (suc count) address word bytes x high =
+    grind (high, stored_above count (address + 1) (word / 256) bytes x omega)
+
+-- the same bytes make the same number
+pub load_same : (count a : ℕ) (b c : ℕ → ℕ)
+    → ((x : ℕ) → a ≤ x → x < a + count → b x ≡ c x)
+    → read count a b ≡ read count a c
+unfolding read
+load_same zero a b c same = refl
+load_same (suc count) a b c same =
+    grind (same a omega omega, load_same count (a + 1) b c (λ x low high. same x omega omega))
+
+-- the number that the low `count` bytes of a word make
+unfoldable low_bytes : (count word : ℕ) → ℕ
+low_bytes zero word = 0
+low_bytes (suc count) word = word % 256 + 256 * low_bytes count (word / 256)
+
+load_low : (count a v : ℕ) (b : ℕ → ℕ) → read count a (put count a v b) ≡ low_bytes count v
+unfolding read put low_bytes
+load_low zero a v b = refl
+load_low (suc count) a v b =
+    let rest : read count (a + 1) (put (suc count) a v b) ≡ read count (a + 1) (put count (a + 1) (v / 256) b) =
+          load_same count (a + 1) (put (suc count) a v b) (put count (a + 1) (v / 256) b)
+            (λ x low high. grind low) in
+    grind (rest, load_low count (a + 1) (v / 256) b)
+
+eight_low : (v : ℕ) → low_bytes 8 v ≡ v % 2 ^ 64
+unfolding low_bytes
+eight_low v = omega
+
+-- what is stored is what is loaded from there
+pub load_stored : (a v : ℕ) (b : ℕ → ℕ) → read 8 a (put 8 a v b) ≡ v % 2 ^ 64
+load_stored a v b = load_low 8 a v b ∙ eight_low v
+
+-- ---- single instructions
+
+-- mflr
+pub step_mflr : (p : Profile) (rights : Rights) (rt : ℕ) (s : Core)
+    → step_insn p rights (Mfspr rt Lr) s ≡ done (advance (set_gpr rt s.lr s))
+unfolding step_insn perform call_level wraps allowed access_of destination next advance execute set_gpr read_spr
+step_mflr p rights rt s = refl
+
+-- mtlr
+pub step_mtlr : (p : Profile) (rights : Rights) (rs : ℕ) (s : Core)
+    → step_insn p rights (Mtspr rs Lr) s ≡ done (advance (record s { lr = s.gpr rs }))
+unfolding step_insn perform call_level wraps allowed access_of destination next advance execute write_spr
+step_mtlr p rights rs s = refl
+
+-- std
+pub step_std : (p : Profile) (rights : Rights) (rs ra d address : ℕ) (s : Core)
+    → effective ra d s ≡ address
+    → all_pass rights.writable 8 address ≡ true
+    → address + 8 ≤ 2 ^ 64
+    → step_insn p rights (Store Eight rs ra d) s
+      ≡ done (advance (record s { bytes = put 8 address (s.gpr rs) s.bytes }))
+unfolding step_insn perform call_level wraps allowed access_of destination next advance execute
+step_std p rights rs ra d address s at pass low = rw at (grind (pass, low))
+
+-- ld
+pub step_ld : (p : Profile) (rights : Rights) (rt ra d address : ℕ) (s : Core)
+    → effective ra d s ≡ address
+    → all_pass rights.readable 8 address ≡ true
+    → address + 8 ≤ 2 ^ 64
+    → step_insn p rights (Load Eight rt ra d) s
+      ≡ done (advance (set_gpr rt (read 8 address s.bytes) s))
+unfolding step_insn perform call_level wraps allowed access_of destination next advance execute set_gpr
+step_ld p rights rt ra d address s at pass low = rw at (grind (pass, low))
+
+-- bl: the link register takes the address after the branch
+pub step_bl : (p : Profile) (rights : Rights) (li : ℕ) (s : Core)
+    → step_insn p rights (Branch li false true) s
+      ≡ done (record s { lr = next s; cia = (s.cia + sext 26 (li * 4)) % 2 ^ 64 })
+unfolding step_insn perform call_level wraps allowed access_of destination next execute link
+step_bl p rights li s = refl
+
+-- branch to the link register, always
+abbrev pub blr : Insn
+blr = BranchLr 20 0 false
+
+-- where `blr` leaves the processor
+abbrev pub back : Core → Core
+back s = record (link false (count_down 20 s)) {
+  cia = cond (taken 20 0 s) (s.lr / 4 * 4 % 2 ^ 64) (next s);
+}
+
+pub step_blr : (p : Profile) (rights : Rights) (s : Core)
+    → step_insn p rights blr s ≡ done (back s)
+unfolding step_insn perform call_level wraps allowed access_of destination next execute
+step_blr p rights s = refl
+
+-- it goes to the address in the link register and changes nothing else
+pub back_cia : (s : Core) → s.lr % 4 ≡ 0 → s.lr < 2 ^ 64 → (back s).cia ≡ s.lr
+unfolding taken counts holds keeps_count
+back_cia s aligned low = grind (aligned, low)
+
+pub back_gpr : (s : Core) (k : ℕ) → (back s).gpr k ≡ s.gpr k
+unfolding link count_down keeps_count
+back_gpr s k = refl
+
+pub back_bytes : (s : Core) → (back s).bytes ≡ s.bytes
+unfolding link count_down keeps_count
+back_bytes s = refl
+
+pub back_lr : (s : Core) → (back s).lr ≡ s.lr
+unfolding link count_down keeps_count
+back_lr s = refl
+
+-- the address that a base register and a displacement make: upward, and downward
+pub at_up : (ra d : ℕ) (s : Core)
+    → 0 < ra → d < 2 ^ 15 → s.gpr ra + d < 2 ^ 64 → effective ra d s ≡ s.gpr ra + d
+unfolding effective gpr_or_zero sext
+at_up ra d s pos small low = grind (pos, small, low)
+
+pub at_down : (ra d : ℕ) (s : Core)
+    → 0 < ra → 0 < d → d ≤ 2 ^ 15 → d ≤ s.gpr ra → s.gpr ra < 2 ^ 64
+    → effective ra (65536 - d) s ≡ s.gpr ra - d
+unfolding effective gpr_or_zero sext
+at_down ra d s pos any most room low = grind (pos, any, most, room, low)
+
+-- ---- one instruction after another, stores among them
+
+-- From s the processor has got to t, where the rest of the code lies.
+pub record Got (p : Profile) (rights : Rights) (text : Text) (s : Core) (rest : List Insn)
+    (t : Core) : Type 0 where
+  pub reaches : Reaches p rights s t
+  pub lies : Lies text t.cia rest
+  pub has : HasCode text rights t.bytes
+
+pub got_step : (p : Profile) (rights : Rights) (text : Text) (i : Insn) (rest : List Insn)
+    (s t u : Core)
+    → Got p rights text s (i ∷ rest) t
+    → step_insn p rights i t ≡ done u
+    → u.cia ≡ (t.cia + 4) % 2 ^ 64
+    → HasCode text rights u.bytes
+    → Got p rights text s rest u
+got_step p rights text i rest s t u got step cia has =
+    let is = lies_head text i rest t.cia got.lies in
+    record {
+      reaches =
+        reaches_then p rights s t u got.reaches
+          (one_reaches p rights text i t.cia t u got.has is refl step);
+      lies = lies_at text rest (t.cia + 4) u.cia (omega (cia, is.is_low)) (lies_tail text i rest t.cia got.lies);
+      has = has;
+    }
+
+-- ---- the start of a function
+
+unfoldable pub prologue : (image : ℕ) → List Insn
+prologue image =
+    Mfspr 0 Lr
+      ∷ Store Eight 0 1 16
+      ∷ Store Eight 31 1 65528
+      ∷ Store Eight 30 1 65520
+      ∷ Addi 31 1 65392
+      ∷ Store Eight 3 31 0
+      ∷ load_constant 30 image
+
+-- memory once the code at the start has run from s
+abbrev pub saved : Core → ℕ → ℕ
+saved s =
+    put 8 (s.gpr 1 - 144) (s.gpr 3)
+      (put 8 (s.gpr 1 - 16) (s.gpr 30)
+        (put 8 (s.gpr 1 - 8) (s.gpr 31)
+          (put 8 (s.gpr 1 + 16) s.lr s.bytes)))
+
+pub record Entered (p : Profile) (rights : Rights) (text : Text) (image : ℕ) (s : Core)
+    : Type 0 where
+  pub last : Core
+  pub reaches : Reaches p rights s last
+  pub has : HasCode text rights last.bytes
+  pub cia : last.cia ≡ s.cia + 4 * len (prologue image)
+  pub pointer : last.gpr 31 ≡ s.gpr 1 - 144
+  pub base : last.gpr 30 ≡ image % 2 ^ 64
+  pub others : (i : ℕ) → 0 < i → i < 30 → last.gpr i ≡ s.gpr i
+  pub lr : last.lr ≡ s.lr
+  pub ctr : last.ctr ≡ s.ctr
+  pub bytes : last.bytes ≡ saved s
+
+pub prologue_runs : (p : Profile) (rights : Rights) (text : Text) (image : ℕ) (s : Core)
+    → Protected text rights
+    → Lies text s.cia (prologue image)
+    → HasCode text rights s.bytes
+    → 272 ≤ s.gpr 1
+    → s.gpr 1 + 24 ≤ 2 ^ 64
+    → AllIn rights.writable (s.gpr 1 - 272) 272
+    → AllIn rights.writable (s.gpr 1 + 16) 8
+    → Entered p rights text image s
+unfolding prologue len advance set_gpr gpr_or_zero sext
+prologue_runs p rights text image s protected lies has room top below above =
+    let sp : ℕ = s.gpr 1 in
+    let k : List Insn = load_constant 30 image in
+    let i1 : Insn = Mfspr 0 Lr in
+    let i2 : Insn = Store Eight 0 1 16 in
+    let i3 : Insn = Store Eight 31 1 65528 in
+    let i4 : Insn = Store Eight 30 1 65520 in
+    let i5 : Insn = Addi 31 1 65392 in
+    let i6 : Insn = Store Eight 3 31 0 in
+    let u1 : Core = advance (set_gpr 0 s.lr s) in
+    let u2 : Core = advance (record u1 { bytes = put 8 (sp + 16) (u1.gpr 0) u1.bytes }) in
+    let u3 : Core = advance (record u2 { bytes = put 8 (sp - 8) (u2.gpr 31) u2.bytes }) in
+    let u4 : Core = advance (record u3 { bytes = put 8 (sp - 16) (u3.gpr 30) u3.bytes }) in
+    let u5 : Core = advance (set_gpr 31 ((gpr_or_zero u4 1 + sext 16 65392) % 2 ^ 64) u4) in
+    let u6 : Core = advance (record u5 { bytes = put 8 (sp - 144) (u5.gpr 3) u5.bytes }) in
+    let pass2 : all_pass rights.writable 8 (sp + 16) ≡ true =
+          all_in rights.writable 8 (sp + 16) (λ a low high. above a low high) in
+    let pass3 : all_pass rights.writable 8 (sp - 8) ≡ true =
+          all_in rights.writable 8 (sp - 8) (λ a low high. below a omega omega) in
+    let pass4 : all_pass rights.writable 8 (sp - 16) ≡ true =
+          all_in rights.writable 8 (sp - 16) (λ a low high. below a omega omega) in
+    let pass6 : all_pass rights.writable 8 (sp - 144) ≡ true =
+          all_in rights.writable 8 (sp - 144) (λ a low high. below a omega omega) in
+    let g0 : Got p rights text s (i1 ∷ i2 ∷ i3 ∷ i4 ∷ i5 ∷ i6 ∷ k) s =
+          record { reaches = reaches_self p rights s; lies = lies; has = has } in
+    let g1 : Got p rights text s (i2 ∷ i3 ∷ i4 ∷ i5 ∷ i6 ∷ k) u1 =
+          got_step p rights text i1 _ s s u1 g0 (step_mflr p rights 0 s) refl has in
+    let g2 : Got p rights text s (i3 ∷ i4 ∷ i5 ∷ i6 ∷ k) u2 =
+          got_step p rights text i2 _ s u1 u2 g1
+            (step_std p rights 0 1 16 (sp + 16) u1 (at_up 1 16 u1 omega omega (omega top)) pass2 (omega top))
+            refl (has_after text rights 8 (sp + 16) (u1.gpr 0) u1.bytes protected has pass2) in
+    let g3 : Got p rights text s (i4 ∷ i5 ∷ i6 ∷ k) u3 =
+          got_step p rights text i3 _ s u2 u3 g2
+            (step_std p rights 31 1 65528 (sp - 8) u2 (at_down 1 8 u2 omega omega omega (omega room) (omega top)) pass3 (omega top))
+            refl (has_after text rights 8 (sp - 8) (u2.gpr 31) u2.bytes protected g2.has pass3) in
+    let g4 : Got p rights text s (i5 ∷ i6 ∷ k) u4 =
+          got_step p rights text i4 _ s u3 u4 g3
+            (step_std p rights 30 1 65520 (sp - 16) u3 (at_down 1 16 u3 omega omega omega (omega room) (omega top)) pass4 (omega top))
+            refl (has_after text rights 8 (sp - 16) (u3.gpr 30) u3.bytes protected g3.has pass4) in
+    let g5 : Got p rights text s (i6 ∷ k) u5 =
+          got_step p rights text i5 _ s u4 u5 g4 (step_addi p rights 31 1 65392 u4) refl g4.has in
+    let at31 : u5.gpr 31 ≡ sp - 144 = grind (room, top) in
+    let g6 : Got p rights text s k u6 =
+          got_step p rights text i6 _ s u5 u6 g5
+            (step_std p rights 3 31 0 (sp - 144) u5
+              (at_up 31 0 u5 omega omega (omega (at31, top)) ∙ omega at31) pass6 (omega top))
+            refl (has_after text rights 8 (sp - 144) (u5.gpr 3) u5.bytes protected g5.has pass6) in
+    let c : Went p rights k 30 1 (image % 2 ^ 64) u6 =
+          went_ran p rights text k 30 1 (image % 2 ^ 64) 5 u6 (constant_ran p rights image 30 u6)
+            g6.lies g6.has in
+    let low = lies_low text i1 (i2 ∷ i3 ∷ i4 ∷ i5 ∷ i6 ∷ k) s.cia lies in
+    record {
+      last = c.last;
+      reaches = reaches_then p rights s u6 c.last g6.reaches c.reaches;
+      has = rw c.bytes g6.has;
+      cia = omega (c.cia, low);
+      pointer = c.above 31 omega ∙ at31;
+      base = c.value;
+      others = λ i pos far. c.below i (omega far) ∙ grind (pos, far);
+      lr = c.lr;
+      ctr = c.ctr;
+      bytes = c.bytes;
+    }
+
+-- ---- the end of a function
+
+unfoldable pub epilogue : List Insn
+epilogue =
+    Load Eight 0 1 16
+      ∷ Mtspr 0 Lr
+      ∷ Load Eight 30 1 65520
+      ∷ Load Eight 31 1 65528
+      ∷ blr
+      ∷ []
+
+pub record Left (p : Profile) (rights : Rights) (to : ℕ) (s : Core) : Type 0 where
+  pub last : Core
+  pub reaches : Reaches p rights s last
+  pub cia : last.cia ≡ to
+  pub pointer : last.gpr 31 ≡ read 8 (s.gpr 1 - 8) s.bytes
+  pub base : last.gpr 30 ≡ read 8 (s.gpr 1 - 16) s.bytes
+  pub others : (i : ℕ) → 0 < i → i < 30 → last.gpr i ≡ s.gpr i
+  pub bytes : last.bytes ≡ s.bytes
+
+pub epilogue_runs : (p : Profile) (rights : Rights) (text : Text) (to : ℕ) (s : Core)
+    → Lies text s.cia epilogue
+    → HasCode text rights s.bytes
+    → 16 ≤ s.gpr 1
+    → s.gpr 1 + 24 ≤ 2 ^ 64
+    → AllIn rights.readable (s.gpr 1 - 16) 16
+    → AllIn rights.readable (s.gpr 1 + 16) 8
+    → read 8 (s.gpr 1 + 16) s.bytes ≡ to
+    → to % 4 ≡ 0
+    → to < 2 ^ 64
+    → Left p rights to s
+unfolding epilogue advance set_gpr
+epilogue_runs p rights text to s lies has room top below above is_to aligned low =
+    let sp : ℕ = s.gpr 1 in
+    let i1 : Insn = Load Eight 0 1 16 in
+    let i2 : Insn = Mtspr 0 Lr in
+    let i3 : Insn = Load Eight 30 1 65520 in
+    let i4 : Insn = Load Eight 31 1 65528 in
+    let u1 : Core = advance (set_gpr 0 (read 8 (sp + 16) s.bytes) s) in
+    let u2 : Core = advance (record u1 { lr = u1.gpr 0 }) in
+    let u3 : Core = advance (set_gpr 30 (read 8 (sp - 16) u2.bytes) u2) in
+    let u4 : Core = advance (set_gpr 31 (read 8 (sp - 8) u3.bytes) u3) in
+    let u5 : Core = back u4 in
+    let pass1 : all_pass rights.readable 8 (sp + 16) ≡ true =
+          all_in rights.readable 8 (sp + 16) (λ a low high. above a low high) in
+    let pass3 : all_pass rights.readable 8 (sp - 16) ≡ true =
+          all_in rights.readable 8 (sp - 16) (λ a low high. below a omega omega) in
+    let pass4 : all_pass rights.readable 8 (sp - 8) ≡ true =
+          all_in rights.readable 8 (sp - 8) (λ a low high. below a omega omega) in
+    let g0 : Got p rights text s (i1 ∷ i2 ∷ i3 ∷ i4 ∷ blr ∷ []) s =
+          record { reaches = reaches_self p rights s; lies = lies; has = has } in
+    let g1 : Got p rights text s (i2 ∷ i3 ∷ i4 ∷ blr ∷ []) u1 =
+          got_step p rights text i1 _ s s u1 g0
+            (step_ld p rights 0 1 16 (sp + 16) s (at_up 1 16 s omega omega (omega top)) pass1 (omega top))
+            refl has in
+    let g2 : Got p rights text s (i3 ∷ i4 ∷ blr ∷ []) u2 =
+          got_step p rights text i2 _ s u1 u2 g1 (step_mtlr p rights 0 u1) refl has in
+    let g3 : Got p rights text s (i4 ∷ blr ∷ []) u3 =
+          got_step p rights text i3 _ s u2 u3 g2
+            (step_ld p rights 30 1 65520 (sp - 16) u2 (at_down 1 16 u2 omega omega omega (omega room) (omega top)) pass3 (omega top))
+            refl has in
+    let g4 : Got p rights text s (blr ∷ []) u4 =
+          got_step p rights text i4 _ s u3 u4 g3
+            (step_ld p rights 31 1 65528 (sp - 8) u3 (at_down 1 8 u3 omega omega omega (omega room) (omega top)) pass4 (omega top))
+            refl has in
+    let lr4 : u4.lr ≡ to = is_to in
+    record {
+      last = u5;
+      reaches =
+        reaches_then p rights s u4 u5 g4.reaches
+          (one_reaches p rights text blr u4.cia u4 u5 g4.has (lies_head text blr [] u4.cia g4.lies) refl
+            (step_blr p rights u4));
+      cia = back_cia u4 (rw lr4 aligned) (rw lr4 low) ∙ lr4;
+      pointer = back_gpr u4 31;
+      base = back_gpr u4 30;
+      others = λ i pos far. back_gpr u4 i ∙ grind (pos, far);
+      bytes = back_bytes u4;
+    }

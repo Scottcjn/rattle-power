@@ -1,0 +1,619 @@
+diff -ruN -x build a/rattle/bootstrap/proof/src/Control/Entering.antt b/rattle/bootstrap/proof/src/Control/Entering.antt
+--- a/rattle/bootstrap/proof/src/Control/Entering.antt
++++ b/rattle/bootstrap/proof/src/Control/Entering.antt
+@@ -70,7 +70,7 @@
+ from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+ 
+ -- The test passes only if the frame fits above the limit.
+-has_room_if : (rsp limit size lowered : ℕ)
++pub has_room_if : (rsp limit size lowered : ℕ)
+     → (rsp < 2 ^ 47) × (limit < 2 ^ 47) × (size < 2 ^ 30)
+     → lowered ≡ (rsp + (2 ^ 64 - (size + 8))) % 2 ^ 64
+     → ltb (flip_sign lowered) (flip_sign limit) ≡ false
+@@ -87,7 +87,7 @@
+     by_offset zero never = absurd (omega only never)
+     by_offset (suc _) _ = omega only
+ 
+-mod _ {linked : Linked} (host : Host linked) (x86 : RunsX86 host.chip) (site : CallSite)
++mod _ {linked : Linked} (host : Host linked) (site : CallSite)
+     (start : State (the_processor (runner_of host)))
+     (is_entry : IsOwnEntry (the_processor (runner_of host)) host.setting site start)
+     (goal : Goal (runner_of host))
+@@ -115,7 +115,7 @@
+       ∙ ap (λ tree. resumed tree site.callers) same
+       ∙ ap (λ n. at_node n site.callers) (root-node (op (inl (reserve for_frame)) λ _. next))
+ 
+-  overflows : (target : ℕ) (s : Core)
++  pub overflows : (target : ℕ) (s : Core)
+       → host.places (routine_item Runtime.Overflow) ≡ some target
+       → From goal (world_of (runner_of host) start) (linked.start + target) s
+   overflows target _ found =
+@@ -123,133 +123,164 @@
+       has_aborted (host.entry overflow _ _ refl (target, found, refl))
+         (inr (inl (ap runs_out (is_waiting next same))))
+ 
+-  overflow_is_low : (target : ℕ)
++  pub overflow_is_low : (target : ℕ)
+       → host.places (routine_item Runtime.Overflow) ≡ some target
+       → linked.start + target < 2 ^ 47
+   overflow_is_low target found = omega only (host.places_fit _ target found)
+ 
++mod _ {linked : Linked} (host : Host linked) (x86 : RunsX86 host.chip) (site : CallSite)
++    (start : State (the_processor (runner_of host)))
++    (is_entry : IsOwnEntry (the_processor (runner_of host)) host.setting site start)
++    (goal : Goal (runner_of host))
++    (counts : (goal.steps ≤ start.steps) × (goal.instructions ≤ start.instructions)) (offset : ℕ)
++    (is_at : host.chip.program_counter start.cpu.registers ≡ linked.start + offset) where
+   pub stub_runs :
+       Placed.At linked.text (stub host.places offset) (linked.start + offset)
+       → Reaches (the_processor (runner_of host)) host.setting goal.Holds start
+   unfolding stub
+   stub_runs code =
+       let (target, found, jumps) =
+-        refers_to_overflow Jump 5 offset refl host.places overflow_is_low code in
++        refers_to_overflow Jump 5 offset refl host.places (overflow_is_low host site start is_entry goal counts offset is_at) code in
+       from_state goal start counts (
+         same_address (sym is_at) (
+-          run_jump x86 jumps (overflow_is_low target found)
+-            (forget_instruction (overflows target _ found))))
++          run_jump x86 jumps (overflow_is_low host site start is_entry goal counts offset is_at target found)
++            (forget_instruction (overflows host site start is_entry goal counts offset is_at target _ found))))
++
++mod _ {linked : Linked} (host : Host linked) (site : CallSite)
++    (start : State (the_processor (runner_of host)))
++    (is_entry : IsOwnEntry (the_processor (runner_of host)) host.setting site start)
++    (goal : Goal (runner_of host))
++    (counts : (goal.steps ≤ start.steps) × (goal.instructions ≤ start.instructions)) (offset : ℕ)
++    (is_at : host.chip.program_counter start.cpu.registers ≡ linked.start + offset)
++    {pc : ℕ} {s : Core} where
++  along : {tree same : Computation} → tree ≡ same → Running host site start is_entry goal counts offset is_at same pc s → Running host site start is_entry goal counts offset is_at tree pc s
++  along equal = subst⁻¹ (λ t. Running host site start is_entry goal counts offset is_at t pc s) equal
++
++  pub unless_fault : {A : Type 0} (option : Option A) (next : A → Computation)
++      → ((a : A) → option ≡ some a → Running host site start is_entry goal counts offset is_at (next a) pc s)
++      → Running host site start is_entry goal counts offset is_at (or_fault option >>= next) pc s
++  unless_fault none next _ =
++      along (fault-bind next)
++        (has_faulted (subst⁻¹ (λ n. HasFaulted (at_node n site.callers)) (root-node fault) tt))
++  unless_fault (some a) next rest = along (pure-bind a next) (rest a refl)
++
++  pub past_tables : (needed : Bool) (next : Computation)
++      → Running host site start is_entry goal counts offset is_at next pc s
++      → Running host site start is_entry goal counts offset is_at (reserving needed for_tables next) pc s
++  past_tables false _ rest = rest
++  past_tables true next rest =
++      subst⁻¹ (λ n. From goal (with_thread host site start is_entry goal counts offset is_at (at_node n site.callers)) pc s)
++        (root-node (op (inl (reserve for_tables)) λ _. next))
++        (take_step _ (reserves for_tables (λ _. next) site.callers) (forget_step rest))
++
++mod _ {linked : Linked} (host : Host linked) (site : CallSite)
++    (start : State (the_processor (runner_of host)))
++    (is_entry : IsOwnEntry (the_processor (runner_of host)) host.setting site start)
++    (goal : Goal (runner_of host))
++    (counts : (goal.steps ≤ start.steps) × (goal.instructions ≤ start.instructions)) (offset : ℕ)
++    (is_at : host.chip.program_counter start.cpu.registers ≡ linked.start + offset)
++    (planned : Planned host site start is_entry) where
++  abbrev whole_body : Locals → Computation
++  whole_body locals =
++      run_body planned.context (local_types planned.f) planned.f.body locals >>= λ flow.
++      or_fault (returned_value planned.context planned.f.result flow)
++
++  -- MIR passes its reserves, and faults unless the call is well typed.
++  pub begins : {pc : ℕ} {s : Core}
++      → (concrete planned.context planned.f.result ≡ some site.result_type
++          → have_types planned.context site.arguments planned.f.parameters ≡ true
++          → Running host site start is_entry goal counts offset is_at (whole_body (get_elem? site.arguments)) pc s)
++      → From goal (world_of (runner_of host) start) pc s
++  begins {pc} {s} rest =
++      let context = planned.context in
++      let entered =
++        ap
++          (λ found.
++            Mir.tree_for host.setting.program found
++              (call site.callee site.arguments site.result_type))
++          planned.has_function in
++      let goes : goes_on context planned.f site.arguments site.result_type ≡ true =
++        grind_qf only planned.has_started in
++      let checked = or_fault (check_result context planned.f site.result_type) >>= λ _.
++      run_function context planned.f site.arguments in
++      subst⁻¹ (λ thread. From goal (with_thread host site start is_entry goal counts offset is_at thread) pc s) (is_waiting host site start is_entry goal counts offset is_at _ entered)
++        (take_step _ (reserves for_frame _ site.callers) (
++          forget_step (
++            past_tables host site start is_entry goal counts offset is_at (builds_tables planned.f) _ (
++              unless_fault host site start is_entry goal counts offset is_at _ _ λ own is_own.
++                let same : own ≡ context = cc only (is_own, planned.has_context) in
++                rw same (
++                  along host site start is_entry goal counts offset is_at (ap (λ b. cond b checked (aborting type_overflow)) goes) (
++                    unless_fault host site start is_entry goal counts offset is_at _ _ λ _ checks.
++                      let (result, is_result, passes) =
++                        bind_found (concrete context planned.f.result) _ checks in
++                      let is_expected =
++                        eq_of_same_type result site.result_type (only_if_found _ tt passes).0 in
++                      unless_fault host site start is_entry goal counts offset is_at _ _ λ locals is_typed.
++                        let (typed, same_locals) =
++                          only_if_found _ (get_elem? site.arguments) is_typed in
++                        subst (λ it. Running host site start is_entry goal counts offset is_at (whole_body it) pc s) same_locals
++                          (rest (is_result ∙ ap some is_expected) typed)))))))
+ 
+-  mod _ {pc : ℕ} {s : Core} where
+-    along : {tree same : Computation} → tree ≡ same → Running same pc s → Running tree pc s
+-    along equal = subst⁻¹ (λ t. Running t pc s) equal
+-
+-    unless_fault : {A : Type 0} (option : Option A) (next : A → Computation)
+-        → ((a : A) → option ≡ some a → Running (next a) pc s)
+-        → Running (or_fault option >>= next) pc s
+-    unless_fault none next _ =
+-        along (fault-bind next)
+-          (has_faulted (subst⁻¹ (λ n. HasFaulted (at_node n site.callers)) (root-node fault) tt))
+-    unless_fault (some a) next rest = along (pure-bind a next) (rest a refl)
+-
+-    past_tables : (needed : Bool) (next : Computation)
+-        → Running next pc s
+-        → Running (reserving needed for_tables next) pc s
+-    past_tables false _ rest = rest
+-    past_tables true next rest =
+-        subst⁻¹ (λ n. From goal (with_thread (at_node n site.callers)) pc s)
+-          (root-node (op (inl (reserve for_tables)) λ _. next))
+-          (take_step _ (reserves for_tables (λ _. next) site.callers) (forget_step rest))
+-
+-  mod _ (planned : Planned host site start is_entry) where
+-    abbrev whole_body : Locals → Computation
+-    whole_body locals =
+-        run_body planned.context (local_types planned.f) planned.f.body locals >>= λ flow.
+-        or_fault (returned_value planned.context planned.f.result flow)
+-
+-    -- MIR passes its reserves, and faults unless the call is well typed.
+-    begins : {pc : ℕ} {s : Core}
+-        → (concrete planned.context planned.f.result ≡ some site.result_type
+-            → have_types planned.context site.arguments planned.f.parameters ≡ true
+-            → Running (whole_body (get_elem? site.arguments)) pc s)
+-        → From goal (world_of (runner_of host) start) pc s
+-    begins {pc} {s} rest =
+-        let context = planned.context in
+-        let entered =
+-          ap
+-            (λ found.
+-              Mir.tree_for host.setting.program found
+-                (call site.callee site.arguments site.result_type))
+-            planned.has_function in
+-        let goes : goes_on context planned.f site.arguments site.result_type ≡ true =
+-          grind_qf only planned.has_started in
+-        let checked = or_fault (check_result context planned.f site.result_type) >>= λ _.
+-        run_function context planned.f site.arguments in
+-        subst⁻¹ (λ thread. From goal (with_thread thread) pc s) (is_waiting _ entered)
+-          (take_step _ (reserves for_frame _ site.callers) (
+-            forget_step (
+-              past_tables (builds_tables planned.f) _ (
+-                unless_fault _ _ λ own is_own.
+-                  let same : own ≡ context = cc only (is_own, planned.has_context) in
+-                  rw same (
+-                    along (ap (λ b. cond b checked (aborting type_overflow)) goes) (
+-                      unless_fault _ _ λ _ checks.
+-                        let (result, is_result, passes) =
+-                          bind_found (concrete context planned.f.result) _ checks in
+-                        let is_expected =
+-                          eq_of_same_type result site.result_type (only_if_found _ tt passes).0 in
+-                        unless_fault _ _ λ locals is_typed.
+-                          let (typed, same_locals) =
+-                            only_if_found _ (get_elem? site.arguments) is_typed in
+-                          subst (λ it. Running (whole_body it) pc s) same_locals
+-                            (rest (is_result ∙ ap some is_expected) typed)))))))
+-
+-    abbrev receiving : Option Command → Code
+-    receiving found = or_invalid (bind found λ it. some (command_code host.places it))
+-
+-    has_command : (found : Option Command) {from : ℕ}
+-        → Placed.At linked.text (receiving found) from
+-        → (command : Command) × (found ≡ some command)
+-    has_command (some command) _ = (command, refl)
+-    has_command none never = absurd (not_invalid never)
+-
+-    mod _ (entered : Entered host site start is_entry planned) where
+-      abbrev this : Activation linked
+-      this = activation_of host site start is_entry planned entered
+-
+-      receives : (from : ℕ) (s : Core) (tree : Computation)
+-          → let count = length planned.f.parameters in
+-            let last = receiving (receive_all planned.plan count) in
+-            have_types planned.context site.arguments planned.f.parameters ≡ true
+-            → Placed.At linked.text (spill_registers count ++ last) from
+-            → IsOpen this 0 s
+-            → ((t : Core)
+-                → Ready this (outermost this) (get_elem? site.arguments) start.memory t
+-                → Running tree (past (spill_registers count ++ last) from) t)
+-            → Running tree from s
+-      receives from s _ typed code opened rest =
+-          let count = length planned.f.parameters in
+-          let order = is_ordered this in
+-          let (command, found) = has_command _ (rest_of code) in
+-          let same = ap receiving found in
+-          let middle = past (spill_registers count) from in
+-          runs_spills this x86 count from s (first_of code) opened λ t now. assume_valid λ valid.
+-            let (can_run, frame) = receives_all this typed t now valid.well_formed command found in
+-            run_command x86 command (is_laid_out this now)
+-              (subst (λ it. Placed.At linked.text it middle) same (rest_of code)) now.registers
+-              now.has_image can_run
+-              λ u registers agrees.
+-                same_address (past-join _ _ from ∙ ap (λ it. past it middle) same) (
+-                  rest u (record {
+-                    registers = registers;
+-                    frame = with_scratch frame valid.well_formed u.bytes λ address.
+-                        by_test (is_temporary this address)
+-                          (λ is. inr (inl (
+-                              grind_qf only
+-                                (is, order.has_reserve, order.has_frame, order.has_plan))))
+-                          λ is_not. inl (agrees address is_not);
+-                  }))
++mod _ {linked : Linked} (host : Host linked) (x86 : RunsX86 host.chip) (site : CallSite)
++    (start : State (the_processor (runner_of host)))
++    (is_entry : IsOwnEntry (the_processor (runner_of host)) host.setting site start)
++    (goal : Goal (runner_of host))
++    (counts : (goal.steps ≤ start.steps) × (goal.instructions ≤ start.instructions)) (offset : ℕ)
++    (is_at : host.chip.program_counter start.cpu.registers ≡ linked.start + offset)
++    (planned : Planned host site start is_entry) where
++  abbrev receiving : Option Command → Code
++  receiving found = or_invalid (bind found λ it. some (command_code host.places it))
++
++  has_command : (found : Option Command) {from : ℕ}
++      → Placed.At linked.text (receiving found) from
++      → (command : Command) × (found ≡ some command)
++  has_command (some command) _ = (command, refl)
++  has_command none never = absurd (not_invalid never)
++
++  mod _ (entered : Entered host site start is_entry planned) where
++    abbrev this : Activation linked
++    this = activation_of host site start is_entry planned entered
++
++    receives : (from : ℕ) (s : Core) (tree : Computation)
++        → let count = length planned.f.parameters in
++          let last = receiving (receive_all planned.plan count) in
++          have_types planned.context site.arguments planned.f.parameters ≡ true
++          → Placed.At linked.text (spill_registers count ++ last) from
++          → IsOpen this 0 s
++          → ((t : Core)
++              → Ready this (outermost this) (get_elem? site.arguments) start.memory t
++              → Running host site start is_entry goal counts offset is_at tree (past (spill_registers count ++ last) from) t)
++          → Running host site start is_entry goal counts offset is_at tree from s
++    receives from s _ typed code opened rest =
++        let count = length planned.f.parameters in
++        let order = is_ordered this in
++        let (command, found) = has_command _ (rest_of code) in
++        let same = ap receiving found in
++        let middle = past (spill_registers count) from in
++        runs_spills this x86 count from s (first_of code) opened λ t now. assume_valid λ valid.
++          let (can_run, frame) = receives_all this typed t now valid.well_formed command found in
++          run_command x86 command (is_laid_out this now)
++            (subst (λ it. Placed.At linked.text it middle) same (rest_of code)) now.registers
++            now.has_image can_run
++            λ u registers agrees.
++              same_address (past-join _ _ from ∙ ap (λ it. past it middle) same) (
++                rest u (record {
++                  registers = registers;
++                  frame = with_scratch frame valid.well_formed u.bytes λ address.
++                      by_test (is_temporary this address)
++                        (λ is. inr (inl (
++                            grind_qf only
++                              (is, order.has_reserve, order.has_frame, order.has_plan))))
++                        λ is_not. inl (agrees address is_not);
++                }))
+ 
++mod _ {linked : Linked} (host : Host linked) (x86 : RunsX86 host.chip) (site : CallSite)
++    (start : State (the_processor (runner_of host)))
++    (is_entry : IsOwnEntry (the_processor (runner_of host)) host.setting site start)
++    (goal : Goal (runner_of host))
++    (counts : (goal.steps ≤ start.steps) × (goal.instructions ≤ start.instructions)) (offset : ℕ)
++    (is_at : host.chip.program_counter start.cpu.registers ≡ linked.start + offset) where
+   pub prologue_runs : (planned : Planned host site start is_entry)
+       → let code = prologue host.places planned.plan (length planned.f.parameters) offset in
+         Placed.At linked.text code (linked.start + offset)
+@@ -277,7 +308,7 @@
+       let testing = first_of (first_of code) in
+       let (target, found, jumps) =
+         refers_to_overflow (JumpIf Less) 6 (offset + size_of test) (omega only) host.places
+-          overflow_is_low (rest_of (first_of code)) in
++          (overflow_is_low host site start is_entry goal counts offset is_at) (rest_of (first_of code)) in
+       let passed = is_entry.is_call.passes in
+       from_state goal start counts (
+         same_address (sym is_at) (
+@@ -291,14 +322,14 @@
+             step x86 lower (first_of testing) tt tt refl (
+               step x86 (Alu Cmp Rax (Reg R15)) (first_of (rest_of testing)) tt tt refl (
+                 same_address (ends_after _ _ from) (
+-                  run_branch x86 jumps (overflow_is_low target found) refl
+-                    (λ _. overflows target _ found)
++                  run_branch x86 jumps (overflow_is_low host site start is_entry goal counts offset is_at target found) refl
++                    (λ _. overflows host site start is_entry goal counts offset is_at target _ found)
+                     λ passes.
+                       let (has_room, lowered) =
+                         has_room_if (first.register Rsp) (first.register R15) size _
+                           (omega only (bounds, mapped, planned.is_planned.is_ordered))
+                           (lowers size first) passes in
+-                      begins planned λ has_result typed.
++                      begins host site start is_entry goal counts offset is_at planned λ has_result typed.
+                         let entered : Entered host site start is_entry planned = record {
+                           is_valid = valid.well_formed;
+                           has_result = has_result;
+@@ -309,7 +340,7 @@
+                           runs_opening this x86 _ _ _ _ (omega only) (rest_of code)
+                             (ap (λ word. (set_register Rax word first).register) lowered) refl
+                             λ t opened.
+-                              receives planned entered _ t _ typed
++                              receives host x86 site start is_entry goal counts offset is_at planned entered _ t _ typed
+                                 (rest_of (rest_of (rest_of (rest_of code)))) opened
+                                 λ u ready.
+                                   same_address
+diff -ruN -x build a/rattle/bootstrap/proof/src/Functions.antt b/rattle/bootstrap/proof/src/Functions.antt
+--- a/rattle/bootstrap/proof/src/Functions.antt
++++ b/rattle/bootstrap/proof/src/Functions.antt
+@@ -94,26 +94,30 @@
+       after_call this x86 (goal_from this now) here.scope rest to now has_returned (omega only)
+         λ locals h s ready. continues now after (normally locals) h to s (is_end, ready)
+ 
+-mod _ {linked : Linked} (host : Host linked) (x86 : RunsX86 host.chip) (site : CallSite)
++mod _ {linked : Linked} (host : Host linked) (site : CallSite)
+     (start : State (the_processor (runner_of host)))
+     (is_entry : IsOwnEntry (the_processor (runner_of host)) host.setting site start) (offset : ℕ)
+     (is_at : host.chip.program_counter start.cpu.registers ≡ linked.start + offset) where
+   abbrev processor : Processor
+   processor = the_processor (runner_of host)
+ 
++mod _ {linked : Linked} (host : Host linked) (x86 : RunsX86 host.chip) (site : CallSite)
++    (start : State (the_processor (runner_of host)))
++    (is_entry : IsOwnEntry (the_processor (runner_of host)) host.setting site start) (offset : ℕ)
++    (is_at : host.chip.program_counter start.cpu.registers ≡ linked.start + offset) where
+   abbrev Simulates : Type 1
+-  Simulates = Simulation processor host.setting start (IsExit processor host.setting site start)
++  Simulates = Simulation (processor host site start is_entry offset is_at) host.setting start (IsExit (processor host site start is_entry offset is_at) host.setting site start)
+ 
+   stub_simulates : At linked.text (stub host.places offset) (linked.start + offset) → Simulates
+   stub_simulates code = record {
+     Invariant = λ now. start ≡ now;
+     at_start = refl;
+     is_kept = λ now same.
+-        let Goal_at = λ (it : State processor) (next : State processor).
+-          IsExit processor host.setting site start next
+-          ⊎ (BothMoved processor host.setting it next
+-              × ((start ≡ next) ⊎ CallsThen processor host.setting (λ any. start ≡ any) next)) in
+-        subst (λ it. Reaches processor host.setting (Goal_at it) it) same
++        let Goal_at = λ (it : State (processor host site start is_entry offset is_at)) (next : State (processor host site start is_entry offset is_at)).
++          IsExit (processor host site start is_entry offset is_at) host.setting site start next
++          ⊎ (BothMoved (processor host site start is_entry offset is_at) host.setting it next
++              × ((start ≡ next) ⊎ CallsThen (processor host site start is_entry offset is_at) host.setting (λ any. start ≡ any) next)) in
++        subst (λ it. Reaches (processor host site start is_entry offset is_at) host.setting (Goal_at it) it) same
+           (stub_runs host x86 site start is_entry
+             (record {
+               Holds = Goal_at start;
+@@ -123,90 +127,103 @@
+             (omega only) offset is_at code);
+   }
+ 
+-  mod _ (planned : Planned host site start is_entry) where
+-    abbrev IsRunning : State processor → Type 0
+-    IsRunning now =
+-        (start ≡ now)
+-        ⊎ ((entered : Entered host site start is_entry planned) × Invariant
+-              (activation_of host site start is_entry planned entered) now)
+-
+-    abbrev Progresses : (now next : State processor) → Type 0
+-    Progresses now next =
+-        IsExit processor host.setting site start next
+-        ⊎ (BothMoved processor host.setting now next
+-            × (IsRunning next ⊎ CallsThen processor host.setting IsRunning next))
+-
+-    progresses :
+-        (entered : Entered host site start is_entry planned) (origin next : State processor)
+-        → (goal_from (activation_of host site start is_entry planned entered) origin).Holds next
+-        → Progresses origin next
+-    progresses _ _ _ (inl is_exit) = inl is_exit
+-    progresses entered _ _ (inr (moved, inl holds)) = inr (moved, inl (inr (entered, holds)))
+-    progresses entered _ _ (inr (moved, inr (callee, begins, returns))) =
+-        inr (moved, inr (callee, begins, λ after is_exit. inr (entered, returns after is_exit)))
+-
+-    forgets : (entered : Entered host site start is_entry planned) (origin now : State processor)
+-        → Reaches processor host.setting
+-            (goal_from (activation_of host site start is_entry planned entered) origin).Holds
+-            now
+-        → Reaches processor host.setting (Progresses origin) now
+-    forgets entered origin _ reaches =
+-        reaches_then 0 0 (λ next _ _ holds. arrives (progresses entered origin next holds)) reaches
+-          (omega only) (omega only)
+-
+-    abbrev first_code : Code
+-    first_code = prologue host.places planned.plan (length planned.f.parameters) offset
+-
+-    abbrev body_code : (result : Concrete) → Code
+-    body_code result =
+-        run_body host.places planned.context planned.plan result planned.f.body
+-          planned.plan.homes_end [] 0
+-
+-    body_simulates : (result : Concrete)
+-        → concrete planned.context planned.f.result ≡ some result
+-        → At linked.text (first_code ++ body_code result) (linked.start + offset)
+-        → Simulates
+-    body_simulates result has_result code = record {
+-      Invariant = IsRunning;
+-      at_start = inl refl;
+-      is_kept = λ now. elim [
+-        | inl same ↦
+-            subst (λ it. Reaches processor host.setting (Progresses it) it) same
+-              (prologue_runs host x86 site start is_entry
+-                (record {
+-                  Holds = Progresses start;
+-                  steps = start.steps;
+-                  instructions = start.instructions;
++mod _ {linked : Linked} (host : Host linked) (site : CallSite)
++    (start : State (the_processor (runner_of host)))
++    (is_entry : IsOwnEntry (the_processor (runner_of host)) host.setting site start) (offset : ℕ)
++    (is_at : host.chip.program_counter start.cpu.registers ≡ linked.start + offset)
++    (planned : Planned host site start is_entry) where
++  abbrev pub IsRunning : State (processor host site start is_entry offset is_at) → Type 0
++  IsRunning now =
++      (start ≡ now)
++      ⊎ ((entered : Entered host site start is_entry planned) × Invariant
++            (activation_of host site start is_entry planned entered) now)
++
++  abbrev Progresses : (now next : State (processor host site start is_entry offset is_at)) → Type 0
++  Progresses now next =
++      IsExit (processor host site start is_entry offset is_at) host.setting site start next
++      ⊎ (BothMoved (processor host site start is_entry offset is_at) host.setting now next
++          × (IsRunning next ⊎ CallsThen (processor host site start is_entry offset is_at) host.setting IsRunning next))
++
++  pub progresses :
++      (entered : Entered host site start is_entry planned) (origin next : State (processor host site start is_entry offset is_at))
++      → (goal_from (activation_of host site start is_entry planned entered) origin).Holds next
++      → Progresses origin next
++  progresses _ _ _ (inl is_exit) = inl is_exit
++  progresses entered _ _ (inr (moved, inl holds)) = inr (moved, inl (inr (entered, holds)))
++  progresses entered _ _ (inr (moved, inr (callee, begins, returns))) =
++      inr (moved, inr (callee, begins, λ after is_exit. inr (entered, returns after is_exit)))
++
++  pub forgets : (entered : Entered host site start is_entry planned) (origin now : State (processor host site start is_entry offset is_at))
++      → Reaches (processor host site start is_entry offset is_at) host.setting
++          (goal_from (activation_of host site start is_entry planned entered) origin).Holds
++          now
++      → Reaches (processor host site start is_entry offset is_at) host.setting (Progresses origin) now
++  forgets entered origin _ reaches =
++      reaches_then 0 0 (λ next _ _ holds. arrives (progresses entered origin next holds)) reaches
++        (omega only) (omega only)
++
++mod _ {linked : Linked} (host : Host linked) (x86 : RunsX86 host.chip) (site : CallSite)
++    (start : State (the_processor (runner_of host)))
++    (is_entry : IsOwnEntry (the_processor (runner_of host)) host.setting site start) (offset : ℕ)
++    (is_at : host.chip.program_counter start.cpu.registers ≡ linked.start + offset)
++    (planned : Planned host site start is_entry) where
++  abbrev first_code : Code
++  first_code = prologue host.places planned.plan (length planned.f.parameters) offset
++
++  abbrev body_code : (result : Concrete) → Code
++  body_code result =
++      run_body host.places planned.context planned.plan result planned.f.body
++        planned.plan.homes_end [] 0
++
++  body_simulates : (result : Concrete)
++      → concrete planned.context planned.f.result ≡ some result
++      → At linked.text (first_code ++ body_code result) (linked.start + offset)
++      → (Simulates host x86 site start is_entry offset is_at)
++  body_simulates result has_result code = record {
++    Invariant = IsRunning host site start is_entry offset is_at planned;
++    at_start = inl refl;
++    is_kept = λ now. elim [
++      | inl same ↦
++          subst (λ it. Reaches (processor host site start is_entry offset is_at) host.setting (Progresses host site start is_entry offset is_at planned it) it) same
++            (prologue_runs host x86 site start is_entry
++              (record {
++                Holds = Progresses host site start is_entry offset is_at planned start;
++                steps = start.steps;
++                instructions = start.instructions;
++              })
++              (omega only) offset is_at planned (first_of code)
++              λ entered h s ready.
++                let this = activation_of host site start is_entry planned entered in
++                let from = past first_code (linked.start + offset) in
++                let body : At linked.text (body_code site.result_type) from =
++                  subst (λ it. At linked.text (body_code it) from)
++                    (some-injective _ _ (sym has_result ∙ entered.has_result)) (rest_of code) in
++                let here : Position this = record {
++                  scope = outermost this;
++                  exits = [];
++                  end = past (body_code site.result_type) from;
++                  is_low = ends_low body;
++                } in
++                record {
++                  from = record {
++                    reaches = λ registers steps instructions shows counts.
++                        forgets host site start is_entry offset is_at planned entered start _ (
++                          (body_correct this x86 start planned.f.body here from 0
++                              (record { is_at = body; ends = omega only }) _
++                              (function_ends here 0 (λ _. refl) refl)
++                              (function_ending this x86 start here 0 (λ _. refl) refl) _ h s
++                              ready).from.reaches
++                            registers steps instructions shows counts);
++                  };
+                 })
+-                (omega only) offset is_at planned (first_of code)
+-                λ entered h s ready.
+-                  let this = activation_of host site start is_entry planned entered in
+-                  let from = past first_code (linked.start + offset) in
+-                  let body : At linked.text (body_code site.result_type) from =
+-                    subst (λ it. At linked.text (body_code it) from)
+-                      (some-injective _ _ (sym has_result ∙ entered.has_result)) (rest_of code) in
+-                  let here : Position this = record {
+-                    scope = outermost this;
+-                    exits = [];
+-                    end = past (body_code site.result_type) from;
+-                    is_low = ends_low body;
+-                  } in
+-                  record {
+-                    from = record {
+-                      reaches = λ registers steps instructions shows counts.
+-                          forgets entered start _ (
+-                            (body_correct this x86 start planned.f.body here from 0
+-                                (record { is_at = body; ends = omega only }) _
+-                                (function_ends here 0 (λ _. refl) refl)
+-                                (function_ending this x86 start here 0 (λ _. refl) refl) _ h s
+-                                ready).from.reaches
+-                              registers steps instructions shows counts);
+-                    };
+-                  })
+-        | inr (entered, holds) ↦ forgets entered now now (is_kept_inside _ x86 holds)
+-      ];
+-    }
++      | inr (entered, holds) ↦ forgets host site start is_entry offset is_at planned entered now now (is_kept_inside _ x86 holds)
++    ];
++  }
+ 
++mod _ {linked : Linked} (host : Host linked) (x86 : RunsX86 host.chip) (site : CallSite)
++    (start : State (the_processor (runner_of host)))
++    (is_entry : IsOwnEntry (the_processor (runner_of host)) host.setting site start) (offset : ℕ)
++    (is_at : host.chip.program_counter start.cpu.registers ≡ linked.start + offset) where
+   compiled_simulates :
+       site.way ≡ 1
+       → At linked.text
+@@ -214,7 +231,7 @@
+             (host.setting.program.functions site.callee.id)
+             site.callee offset)
+           (linked.start + offset)
+-      → Simulates
++      → (Simulates host x86 site start is_entry offset is_at)
+   unfolding compiled compiled_in
+   compiled_simulates by_words = by_code _ refl
+     where
+@@ -225,7 +242,7 @@
+               λ context. compiled_in host.setting.program.declarations host.places context f offset)
+             ≡ found
+           → At linked.text (or_invalid found) (linked.start + offset)
+-          → Simulates
++          → (Simulates host x86 site start is_entry offset is_at)
+       by_code none _ never = absurd (not_invalid never)
+       by_code (some code) found at =
+           let declarations = host.setting.program.declarations in
+@@ -242,7 +259,7 @@
+           let (bytes, has_size, with_plan) = bind_found (size declarations result) _ sized in
+           let (plan, has_plan, is_code) = bind_found (plan_for context f) _ with_plan in
+           let is_planned = plan_is_right context f plan has_plan in
+-          body_simulates
++          body_simulates host x86 site start is_entry offset is_at
+             (record {
+               f = f;
+               context = context;
+@@ -267,7 +284,7 @@
+           (function_code host.setting.program.declarations host.places
+             host.setting.program.functions site.callee offset)
+           (linked.start + offset)
+-      → Simulates
++      → (Simulates host x86 site start is_entry offset is_at)
+   unfolding function_code or_stub
+   own_entry_simulates by_words = by_test (is_valid (
+         compiled host.setting.program.declarations host.places
+@@ -283,9 +300,9 @@
+                 | false ↦ stub host.places offset
+               ])
+               (linked.start + offset)
+-          → Simulates
++          → (Simulates host x86 site start is_entry offset is_at)
+       by_test true = compiled_simulates by_words
+-      by_test false = stub_simulates
++      by_test false = stub_simulates host x86 site start is_entry offset is_at
+ 
+ pub simulates :
+     {linked : Linked} (host : Host linked) (x86 : RunsX86 host.chip) (site : CallSite)

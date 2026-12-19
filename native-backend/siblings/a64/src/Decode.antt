@@ -1,0 +1,243 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- From a 32-bit instruction word to an instruction of the subset.
+-- `none` means: not an instruction this model covers (unallocated, or outside the subset).
+from A64.Insn use
+    AND, ANDS, ASR, AddSubCarry, AddSubExt, AddSubImm, AddSubShift, Adr, Bitfield, Branch, BranchIf,
+    BranchRegister, CompareBranch, CondCompare, CondSel, EOR, Extract, Insn, LSL, LSR, Load, LogOp,
+    Logical, LogicalImm, MOVK, MOVN, MOVZ, MovOp, MovWide, Mrs, Msr, MulAdd, MulHigh, ORR,
+    OneSource, ROR, Shift, Store, Svc, TwoSource
+from A64.Word use bitlen, repeated
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.Option use Option, none, some
+
+-- the field of n bits whose lowest bit is bit k of the word
+unfoldable pub field : ℕ → ℕ → ℕ → ℕ
+field k n w = w / 2 ^ k % 2 ^ n
+
+unfoldable pub bit : ℕ → ℕ → Bool
+bit k w = eqb (field k 1 w) 1
+
+unfoldable pub beqb : Bool → Bool → Bool
+beqb a b = cond a b (not b)
+
+unfoldable pub shift_of : ℕ → Shift
+shift_of t = cond (eqb t 0) LSL (cond (eqb t 1) LSR (cond (eqb t 2) ASR ROR))
+
+unfoldable pub logop_of : ℕ → LogOp
+logop_of t = cond (eqb t 0) AND (cond (eqb t 1) ORR (cond (eqb t 2) EOR ANDS))
+
+-- a shift amount of 32 or more has no meaning in the 32-bit form
+unfoldable pub amount_ok : Bool → ℕ → Bool
+amount_ok sf a = sf || ltb a 32
+
+-- bits 28..24 = 10001, bit 23 = 0
+unfoldable pub dec_addsub_imm : ℕ → Option Insn
+dec_addsub_imm w = cond (bit 23 w) none (
+    some (
+      AddSubImm (bit 31 w) (bit 30 w) (bit 29 w) (bit 22 w) (field 10 12 w) (field 5 5 w)
+        (field 0 5 w)))
+
+-- bits 28..24 = 01011, bit 21 = 0 (bit 21 = 1 is the extended-register form, not covered)
+unfoldable pub dec_addsub_shift : ℕ → Option Insn
+dec_addsub_shift w =
+    cond (bit 21 w || eqb (field 22 2 w) 3 || cond (amount_ok (bit 31 w) (field 10 6 w)) false true)
+      none
+      (some (
+        AddSubShift (bit 31 w) (bit 30 w) (bit 29 w) (shift_of (field 22 2 w)) (field 10 6 w)
+          (field 16 5 w) (field 5 5 w) (field 0 5 w)))
+
+-- bits 28..24 = 01010
+unfoldable pub dec_logical : ℕ → Option Insn
+dec_logical w =
+    cond (amount_ok (bit 31 w) (field 10 6 w))
+      (some (
+        Logical (bit 31 w) (logop_of (field 29 2 w)) (bit 21 w) (shift_of (field 22 2 w))
+          (field 10 6 w) (field 16 5 w) (field 5 5 w) (field 0 5 w)))
+      none
+
+unfoldable pub movop_of : ℕ → Option MovOp
+movop_of t =
+    cond (eqb t 0) (some MOVN) (cond (eqb t 2) (some MOVZ) (cond (eqb t 3) (some MOVK) none))
+
+unfoldable pub mov_with : ℕ → MovOp → Option Insn
+mov_with w o = some (MovWide (bit 31 w) o (field 21 2 w) (field 5 16 w) (field 0 5 w))
+
+-- bits 28..23 = 100101; in the 32-bit form hw is 0 or 1
+unfoldable pub dec_movwide : ℕ → Option Insn
+dec_movwide w =
+    cond (bit 31 w || ltb (field 21 2 w) 2)
+      (elim (movop_of (field 29 2 w)) [ none ↦ none | some o ↦ mov_with w o ]) none
+
+-- bits 30..21 = 0011011000
+unfoldable pub dec_muladd : ℕ → Option Insn
+dec_muladd w =
+    cond (eqb (field 21 10 w) 0xd8)
+      (some
+        (MulAdd (bit 31 w) (bit 15 w) (field 16 5 w) (field 10 5 w) (field 5 5 w) (field 0 5 w)))
+      none
+
+-- bits 28..24 = 11010: conditional select, two-source, one-source, add with carry, conditional compare
+unfoldable pub dec_1a : ℕ → Option Insn
+dec_1a w =
+    let g : ℕ = field 21 3 w in
+    cond (eqb g 0)
+      (cond (eqb (field 10 6 w) 0)
+        (some
+          (AddSubCarry (bit 31 w) (bit 30 w) (bit 29 w) (field 16 5 w) (field 5 5 w) (field 0 5 w)))
+        none)
+      (cond (eqb g 2)
+        (cond (bit 29 w && not (bit 10 w) && not (bit 4 w))
+          (some (
+            CondCompare (bit 31 w) (bit 30 w) (bit 11 w) (field 16 5 w) (field 12 4 w) (field 5 5 w)
+              (field 0 4 w)))
+          none)
+        (cond (eqb g 4)
+          (cond (not (bit 29 w) && not (bit 11 w))
+            (some (
+              CondSel (bit 31 w) (bit 30 w) (bit 10 w) (field 16 5 w) (field 12 4 w) (field 5 5 w)
+                (field 0 5 w)))
+            none)
+          (cond (eqb g 6 && not (bit 29 w))
+            (cond (bit 30 w)
+              (cond
+                (eqb (field 16 5 w) 0
+                  && ltb (field 10 6 w) 6
+                  && (bit 31 w || not (eqb (field 10 6 w) 3)))
+                (some (OneSource (bit 31 w) (field 10 6 w) (field 5 5 w) (field 0 5 w))) none)
+              (cond
+                (eqb (field 10 6 w) 2
+                  || eqb (field 10 6 w) 3
+                  || (ltb 7 (field 10 6 w) && ltb (field 10 6 w) 12))
+                (some
+                  (TwoSource (bit 31 w) (field 10 6 w) (field 16 5 w) (field 5 5 w) (field 0 5 w)))
+                none))
+            none)))
+
+-- SMULH and UMULH: bits 31..21 = 10011011 010 or 110, bits 15..10 = 011111
+unfoldable pub dec_mulhigh : ℕ → Option Insn
+dec_mulhigh w =
+    cond (eqb (field 10 6 w) 31 && (eqb (field 21 11 w) 0x4da || eqb (field 21 11 w) 0x4de))
+      (some (MulHigh (bit 23 w) (field 16 5 w) (field 5 5 w) (field 0 5 w))) none
+
+-- bits 28..23 = 100110: SBFM, BFM, UBFM. bit 22 (N) equals sf; in the 32-bit form both positions are below 32.
+unfoldable pub dec_bitfield : ℕ → Option Insn
+dec_bitfield w =
+    cond
+      (ltb (field 29 2 w) 3
+        && beqb (bit 22 w) (bit 31 w)
+        && (bit 31 w || (ltb (field 16 6 w) 32 && ltb (field 10 6 w) 32)))
+      (some (
+        Bitfield (bit 31 w) (field 29 2 w) (field 16 6 w) (field 10 6 w) (field 5 5 w)
+          (field 0 5 w)))
+      none
+
+-- bits 28..23 = 100111, bits 30..29 = 00, bit 21 = 0: EXTR
+unfoldable pub dec_extract : ℕ → Option Insn
+dec_extract w =
+    cond
+      (eqb (field 29 2 w) 0
+        && not (bit 21 w)
+        && beqb (bit 22 w) (bit 31 w)
+        && (bit 31 w || ltb (field 10 6 w) 32))
+      (some (Extract (bit 31 w) (field 16 5 w) (field 10 6 w) (field 5 5 w) (field 0 5 w))) none
+
+-- The mask of a logical immediate from N, immr, imms: ones = S + 1 low bits of an element of 2 ^ len bits,
+-- rotated right by R, repeated across the register. None if the fields name no mask.
+unfoldable pub mask_of : Bool → ℕ → ℕ → ℕ → Option ℕ
+mask_of sf n immr imms =
+    let len : ℕ = bitlen 7 (n * 64 + (63 - imms)) - 1 in
+    let e : ℕ = 2 ^ len in
+    let s : ℕ = imms % e in
+    let r : ℕ = immr % e in
+    let ones : ℕ = 2 ^ (s + 1) - 1 in
+    cond (ltb (bitlen 7 (n * 64 + (63 - imms))) 2 || eqb s (e - 1) || (eqb n 1 && not sf)) none
+      (some (repeated (cond sf 64 32 / e) e ((ones / 2 ^ r + ones * 2 ^ (e - r)) % 2 ^ e)))
+
+-- bits 28..23 = 100100: AND, ORR, EOR, ANDS (immediate)
+unfoldable pub dec_logical_imm : ℕ → Option Insn
+dec_logical_imm w = elim (mask_of (bit 31 w) (field 22 1 w) (field 16 6 w) (field 10 6 w)) [
+  | none ↦ none
+  | some m ↦ some (LogicalImm (bit 31 w) (logop_of (field 29 2 w)) m (field 5 5 w) (field 0 5 w))
+]
+
+-- bits 28..24 = 01011, bit 21 = 1, bits 23..22 = 00: the extended-register form; a shift above 4 has no meaning
+unfoldable pub dec_addsub_ext : ℕ → Option Insn
+dec_addsub_ext w =
+    cond (eqb (field 22 2 w) 0 && ltb (field 10 3 w) 5)
+      (some (
+        AddSubExt (bit 31 w) (bit 30 w) (bit 29 w) (field 16 5 w) (field 13 3 w) (field 10 3 w)
+          (field 5 5 w) (field 0 5 w)))
+      none
+
+-- bit 31 = 0, bits 28..24 = 10000: ADR. The 21-bit signed offset is immhi (bits 23..5) then immlo (bits 30..29).
+unfoldable pub dec_adr : ℕ → Option Insn
+dec_adr w =
+    let v : ℕ = field 5 19 w * 4 + field 29 2 w in
+    cond (bit 31 w) none
+      (some (Adr (cond (ltb v (2 ^ 20)) v (2 ^ 64 - (2 ^ 21 - v))) (field 0 5 w)))
+
+-- MRS Xt, NZCV and MSR NZCV, Xt
+unfoldable pub dec_system : ℕ → Option Insn
+dec_system w =
+    cond (eqb (field 5 27 w) 0x6a9da10) (some (Mrs (field 0 5 w)))
+      (cond (eqb (field 5 27 w) 0x6a8da10) (some (Msr (field 0 5 w))) none)
+
+-- bits 31..21 = 11010100000, bits 4..0 = 00001
+unfoldable pub dec_svc : ℕ → Option Insn
+dec_svc w = cond (eqb (field 21 11 w) 0x6a0 && eqb (field 0 5 w) 1) (some (Svc (field 5 16 w))) none
+
+-- a signed field of n bits, counted in instructions, as a byte offset modulo 2 ^ 64
+unfoldable pub offset_of : ℕ → ℕ → ℕ
+offset_of n v = cond (ltb v (2 ^ (n - 1))) (v * 4) (2 ^ 64 - (2 ^ n - v) * 4)
+
+-- bits 29..24 = 111001: load or store with an unsigned offset; bit 23 = 1 is a sign-extending load, not covered
+unfoldable pub dec_load_store : ℕ → Option Insn
+dec_load_store w = cond (bit 23 w) none (
+    cond (bit 22 w) (some (Load (2 ^ field 30 2 w) (field 10 12 w) (field 5 5 w) (field 0 5 w)))
+      (some (Store (2 ^ field 30 2 w) (field 10 12 w) (field 5 5 w) (field 0 5 w))))
+
+-- bits 30..26 = 00101: B and BL
+unfoldable pub dec_branch : ℕ → Option Insn
+dec_branch w = some (Branch (bit 31 w) (offset_of 26 (field 0 26 w)))
+
+-- bits 31..24 = 01010100, bit 4 = 0: B.cond
+unfoldable pub dec_branch_if : ℕ → Option Insn
+dec_branch_if w = cond (bit 4 w) none (some (BranchIf (field 0 4 w) (offset_of 19 (field 5 19 w))))
+
+-- bits 30..25 = 011010: CBZ and CBNZ
+unfoldable pub dec_compare_branch : ℕ → Option Insn
+dec_compare_branch w =
+    some (CompareBranch (bit 31 w) (bit 24 w) (offset_of 19 (field 5 19 w)) (field 0 5 w))
+
+-- BR, BLR, RET: the word but for rn is 0xd61f0000, 0xd63f0000, 0xd65f0000
+unfoldable pub dec_branch_register : ℕ → Option Insn
+dec_branch_register w =
+    cond (eqb (w - field 5 5 w * 32) 0xd61f0000) (some (BranchRegister false (field 5 5 w))) (
+      cond (eqb (w - field 5 5 w * 32) 0xd63f0000) (some (BranchRegister true (field 5 5 w))) (
+        cond (eqb (w - field 5 5 w * 32) 0xd65f0000) (some (BranchRegister false (field 5 5 w)))
+          none))
+
+-- by bits 28..24
+unfoldable pub dispatch : ℕ → ℕ → Option Insn
+dispatch t w = cond (eqb t 0x11) (dec_addsub_imm w) (
+    cond (eqb t 0x0b) (cond (bit 21 w) (dec_addsub_ext w) (dec_addsub_shift w)) (
+      cond (eqb t 0x0a) (dec_logical w) (
+        cond (eqb t 0x12) (cond (bit 23 w) (dec_movwide w) (dec_logical_imm w)) (
+          cond (eqb t 0x1b) (cond (eqb (field 21 10 w) 0xd8) (dec_muladd w) (dec_mulhigh w)) (
+            cond (eqb t 0x19) (cond (eqb (field 26 4 w) 0xe) (dec_load_store w) none) (
+              cond (eqb (field 26 5 w) 5) (dec_branch w) (
+                cond (eqb (field 24 8 w) 0x54) (dec_branch_if w) (
+                  cond (eqb (field 25 6 w) 0x1a) (dec_compare_branch w) (
+                    cond (eqb (field 21 11 w) 0x6a0) (dec_svc w) (
+                      cond (eqb (field 25 7 w) 0x6b) (dec_branch_register w) (
+                        cond (eqb t 0x1a) (dec_1a w) (
+                          cond (eqb t 0x13) (cond (bit 23 w) (dec_extract w) (dec_bitfield w)) (
+                            cond (eqb t 0x10) (dec_adr w)
+                              (cond (eqb t 0x15) (dec_system w) none))))))))))))))
+
+unfoldable pub decode : ℕ → Option Insn
+decode w = cond (ltb w (2 ^ 32)) (dispatch (field 24 5 w) w) none

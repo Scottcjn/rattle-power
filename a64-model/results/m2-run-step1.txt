@@ -1,0 +1,7 @@
+programs: 1000  pass: 1000  fail: 0  machine: aarch64 7.0.0-44-generic
+status 0
+tests: 4300  pass: 4300  fail: 0  machine: aarch64 7.0.0-44-generic
+status 0
+0
+CPU implementer	: 0x61
+       0

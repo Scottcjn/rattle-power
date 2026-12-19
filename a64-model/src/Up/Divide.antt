@@ -1,0 +1,478 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The division of two-word numbers on the machine: the round of `divide_body` does one round of
+-- A64.Long.Divide on the registers, and the loop of 128 rounds leaves the quotient and the remainder.
+from A64.Long.Divide use
+    Inv, fits_bit, inv_end, inv_round, inv_start, less_high, less_low, next_high, next_low, round_a,
+    round_fits, round_r, round_words, shifted_high, shifted_low
+from A64.State use State, bump, set_pc
+from A64.Theorem use Loaded, len
+from A64.Up.Carry use
+    Adds, Compares, Counts, Kept, Selects, Subtracts, adcs_does, carry_in, carry_small, cmp_does,
+    csel_does, same_of, sbcs_does, subi_does
+from A64.Up.Code use divide_body, enc_adcs, enc_cmp, enc_csel, enc_sbcs, enc_subi, loop
+from A64.Up.Run use
+    Ran, Reaches, Same, loaded_next, loaded_split, loop_runs, ran_append, ran_in, ran_one,
+    same_bump, same_refl, same_trans
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- what the seven registers of the division at depth d hold
+pub record Held (d a1 a2 b1 b2 r1 r2 c : ℕ) (s : State) : Type 0 where
+  pub al : s.regs (d + 1) ≡ a1
+  pub ah : s.regs (d + 2) ≡ a2
+  pub bl : s.regs (d + 3) ≡ b1
+  pub bh : s.regs (d + 4) ≡ b2
+  pub rl : s.regs (d + 5) ≡ r1
+  pub rh : s.regs (d + 6) ≡ r2
+  pub count : s.regs (d + 7) ≡ c
+
+-- the remainder moves up by one and takes the top bit of the dividend
+shift_code : ℕ → List ℕ
+shift_code d = [ enc_adcs 16 (d + 2) (d + 2), enc_adcs (d + 5) (d + 5) (d + 5),
+    enc_adcs (d + 6) (d + 6) (d + 6) ]
+
+shifts : (d a1 a2 b1 b2 r1 r2 c : ℕ) (s : State)
+    → d + 7 ≤ 15
+    → a2 < 2 ^ 64
+    → r1 < 2 ^ 64
+    → r2 < 2 ^ 64
+    → Held d a1 a2 b1 b2 r1 r2 c s
+    → Loaded s.code s.pc (shift_code d)
+    → (t : State) × Ran (shift_code d) d s t
+      × Held d a1 a2 b1 b2 (shifted_low r1 a2) (shifted_high r1 r2 a2) c t
+unfolding shift_code
+shifts d a1 a2 b1 b2 r1 r2 c s room h2 h3 h4 held l =
+    let w1 : ℕ = enc_adcs 16 (d + 2) (d + 2) in
+    let w2 : ℕ = enc_adcs (d + 5) (d + 5) (d + 5) in
+    let w3 : ℕ = enc_adcs (d + 6) (d + 6) (d + 6) in
+    let e1 : Adds 16 (d + 2) (d + 2) s =
+      adcs_does 16 (d + 2) (d + 2) s omega omega omega (omega (held.ah, h2))
+        (omega (held.ah, h2)) in
+    let s1 : State = e1.0 in
+    let k1 : Kept 16 s s1 = e1.2 in
+    let ran1 : Ran [ w1 ] d s s1 = ran_one w1 d s s1 l.0 e1.1 (same_of d 16 s s1 omega omega k1) in
+    let l1 : Loaded s1.code s1.pc [ w2, w3 ] = loaded_next [ w1 ] [ w2, w3 ] d s s1 l ran1 in
+    let rl1 : s1.regs (d + 5) ≡ r1 = k1.below (d + 5) omega ∙ held.rl in
+    let e2 : Adds (d + 5) (d + 5) (d + 5) s1 =
+      adcs_does (d + 5) (d + 5) (d + 5) s1 omega omega omega (omega (rl1, h3)) (omega (rl1, h3)) in
+    let s2 : State = e2.0 in
+    let k2 : Kept (d + 5) s1 s2 = e2.2 in
+    let ran2 : Ran [ w2 ] d s1 s2 =
+      ran_one w2 d s1 s2 l1.0 e2.1 (same_of d (d + 5) s1 s2 omega omega k2) in
+    let l2 : Loaded s2.code s2.pc [ w3 ] = loaded_next [ w2 ] [ w3 ] d s1 s2 l1 ran2 in
+    let rh2 : s2.regs (d + 6) ≡ r2 = k2.above (d + 6) omega ∙ k1.below (d + 6) omega ∙ held.rh in
+    let e3 : Adds (d + 6) (d + 6) (d + 6) s2 =
+      adcs_does (d + 6) (d + 6) (d + 6) s2 omega omega omega (omega (rh2, h4)) (omega (rh2, h4)) in
+    let s3 : State = e3.0 in
+    let k3 : Kept (d + 6) s2 s3 = e3.2 in
+    let ran3 : Ran [ w3 ] d s2 s3 =
+      ran_one w3 d s2 s3 l2.0 e3.1 (same_of d (d + 6) s2 s3 omega omega k3) in
+    let low : s3.regs (d + 5) ≡ shifted_low r1 a2 =
+      omega (k3.below (d + 5) omega, e2.3, rl1, e1.4, held.ah, carry_small s, h2) in
+    let high : s3.regs (d + 6) ≡ shifted_high r1 r2 a2 =
+      omega (e3.3, rh2, e2.4, rl1, e1.4, held.ah, carry_small s, h2) in
+    (s3,
+      ran_append [ w1 ] [ w2, w3 ] d s s1 s3 ran1 (ran_append [ w2 ] [ w3 ] d s1 s2 s3 ran2 ran3),
+      record {
+        al = k3.below (d + 1) omega ∙ k2.below (d + 1) omega ∙ k1.below (d + 1) omega ∙ held.al;
+        ah = k3.below (d + 2) omega ∙ k2.below (d + 2) omega ∙ k1.below (d + 2) omega ∙ held.ah;
+        bl = k3.below (d + 3) omega ∙ k2.below (d + 3) omega ∙ k1.below (d + 3) omega ∙ held.bl;
+        bh = k3.below (d + 4) omega ∙ k2.below (d + 4) omega ∙ k1.below (d + 4) omega ∙ held.bh;
+        rl = low;
+        rh = high;
+        count =
+            k3.above (d + 7) omega ∙ k2.above (d + 7) omega ∙ k1.below (d + 7) omega ∙ held.count;
+      })
+
+-- the divisor is subtracted where it fits
+take_code : ℕ → List ℕ
+take_code d = [ enc_cmp (d + 3) (d + 3), enc_sbcs 16 (d + 5) (d + 3), enc_sbcs 17 (d + 6) (d + 4),
+    enc_csel (d + 5) 16 (d + 5) 2, enc_csel (d + 6) 17 (d + 6) 2 ]
+
+takes : (d a1 a2 b1 b2 x1 x2 c : ℕ) (s : State)
+    → d + 7 ≤ 15
+    → b1 < 2 ^ 64
+    → b2 < 2 ^ 64
+    → x1 < 2 ^ 64
+    → x2 < 2 ^ 64
+    → Held d a1 a2 b1 b2 x1 x2 c s
+    → Loaded s.code s.pc (take_code d)
+    → (t : State) × Ran (take_code d) d s t
+      × Held d a1 a2 b1 b2 (t.regs (d + 5)) (t.regs (d + 6)) c t
+      × (carry_in t ≡ fits_bit x1 x2 b1 b2)
+      × (fits_bit x1 x2 b1 b2 ≡ 1
+          → (t.regs (d + 5) ≡ less_low x1 b1) × (t.regs (d + 6) ≡ less_high x1 x2 b1 b2))
+      × (fits_bit x1 x2 b1 b2 ≡ 0 → (t.regs (d + 5) ≡ x1) × (t.regs (d + 6) ≡ x2))
+      × (t.regs (d + 5) < 2 ^ 64)
+      × (t.regs (d + 6) < 2 ^ 64)
+unfolding take_code
+takes d a1 a2 b1 b2 x1 x2 c s room h1 h2 h3 h4 held l =
+    let w1 : ℕ = enc_cmp (d + 3) (d + 3) in
+    let w2 : ℕ = enc_sbcs 16 (d + 5) (d + 3) in
+    let w3 : ℕ = enc_sbcs 17 (d + 6) (d + 4) in
+    let w4 : ℕ = enc_csel (d + 5) 16 (d + 5) 2 in
+    let w5 : ℕ = enc_csel (d + 6) 17 (d + 6) 2 in
+    let e1 : Compares (d + 3) s = cmp_does (d + 3) s omega (omega (held.bl, h1)) in
+    let s1 : State = e1.0 in
+    let ran1 : Ran [ w1 ] d s s1 = ran_one w1 d s s1 l.0 e1.1 (record {
+      low = λ k q. e1.2 k;
+      high = λ k q. e1.2 k;
+      sp = e1.3;
+      mem = e1.4;
+      may_read = e1.5;
+      may_write = e1.6;
+    }) in
+    let l1 : Loaded s1.code s1.pc [ w2, w3, w4, w5 ] =
+      loaded_next [ w1 ] [ w2, w3, w4, w5 ] d s s1 l ran1 in
+    let e2 : Subtracts 16 (d + 5) (d + 3) s1 =
+      sbcs_does 16 (d + 5) (d + 3) s1 omega omega omega (omega (e1.2 (d + 5), held.rl, h3))
+        (omega (e1.2 (d + 3), held.bl, h1)) in
+    let s2 : State = e2.0 in
+    let k2 : Kept 16 s1 s2 = e2.2 in
+    let ran2 : Ran [ w2 ] d s1 s2 =
+      ran_one w2 d s1 s2 l1.0 e2.1 (same_of d 16 s1 s2 omega omega k2) in
+    let l2 : Loaded s2.code s2.pc [ w3, w4, w5 ] =
+      loaded_next [ w2 ] [ w3, w4, w5 ] d s1 s2 l1 ran2 in
+    let d0 : s2.regs 16 ≡ less_low x1 b1 =
+      omega (e2.3, e1.7, e1.2 (d + 5), held.rl, e1.2 (d + 3), held.bl) in
+    let e3 : Subtracts 17 (d + 6) (d + 4) s2 =
+      sbcs_does 17 (d + 6) (d + 4) s2 omega omega omega
+        (omega (k2.below (d + 6) omega, e1.2 (d + 6), held.rh, h4))
+        (omega (k2.below (d + 4) omega, e1.2 (d + 4), held.bh, h2)) in
+    let s3 : State = e3.0 in
+    let k3 : Kept 17 s2 s3 = e3.2 in
+    let ran3 : Ran [ w3 ] d s2 s3 =
+      ran_one w3 d s2 s3 l2.0 e3.1 (same_of d 17 s2 s3 omega omega k3) in
+    let l3 : Loaded s3.code s3.pc [ w4, w5 ] = loaded_next [ w3 ] [ w4, w5 ] d s2 s3 l2 ran3 in
+    let d1 : s3.regs 17 ≡ less_high x1 x2 b1 b2 = omega (e3.3, e2.4, e1.7, k2.below (d + 6) omega,
+      e1.2 (d + 6), held.rh, k2.below (d + 4) omega, e1.2 (d + 4), held.bh, e1.2 (d + 5), held.rl,
+      e1.2 (d + 3), held.bl) in
+    let bit : carry_in s3 ≡ fits_bit x1 x2 b1 b2 = omega (e3.4, e2.4, e1.7, k2.below (d + 6) omega,
+      e1.2 (d + 6), held.rh, k2.below (d + 4) omega, e1.2 (d + 4), held.bh, e1.2 (d + 5), held.rl,
+      e1.2 (d + 3), held.bl) in
+    let xl3 : s3.regs (d + 5) ≡ x1 =
+      k3.below (d + 5) omega ∙ k2.below (d + 5) omega ∙ e1.2 (d + 5) ∙ held.rl in
+    let xh3 : s3.regs (d + 6) ≡ x2 =
+      k3.below (d + 6) omega ∙ k2.below (d + 6) omega ∙ e1.2 (d + 6) ∙ held.rh in
+    let d03 : s3.regs 16 ≡ less_low x1 b1 = k3.below 16 omega ∙ d0 in
+    let e4 : Selects (d + 5) 16 (d + 5) s3 =
+      csel_does (d + 5) 16 (d + 5) s3 omega omega omega (omega d03) (omega (xl3, h3)) in
+    let s4 : State = e4.0 in
+    let k4 : Kept (d + 5) s3 s4 = e4.2 in
+    let ran4 : Ran [ w4 ] d s3 s4 =
+      ran_one w4 d s3 s4 l3.0 e4.1 (same_of d (d + 5) s3 s4 omega omega k4) in
+    let l4 : Loaded s4.code s4.pc [ w5 ] = loaded_next [ w4 ] [ w5 ] d s3 s4 l3 ran4 in
+    let d14 : s4.regs 17 ≡ less_high x1 x2 b1 b2 = k4.above 17 omega ∙ d1 in
+    let xh4 : s4.regs (d + 6) ≡ x2 = k4.above (d + 6) omega ∙ xh3 in
+    let e5 : Selects (d + 6) 17 (d + 6) s4 =
+      csel_does (d + 6) 17 (d + 6) s4 omega omega omega (omega d14) (omega (xh4, h4)) in
+    let s5 : State = e5.0 in
+    let k5 : Kept (d + 6) s4 s5 = e5.2 in
+    let ran5 : Ran [ w5 ] d s4 s5 =
+      ran_one w5 d s4 s5 l4.0 e5.1 (same_of d (d + 6) s4 s5 omega omega k5) in
+    let low5 : s5.regs (d + 5) ≡ s4.regs (d + 5) = k5.below (d + 5) omega in
+    (s5,
+      ran_append [ w1 ] [ w2, w3, w4, w5 ] d s s1 s5 ran1 (
+        ran_append [ w2 ] [ w3, w4, w5 ] d s1 s2 s5 ran2 (
+          ran_append [ w3 ] [ w4, w5 ] d s2 s3 s5 ran3
+            (ran_append [ w4 ] [ w5 ] d s3 s4 s5 ran4 ran5))),
+      record {
+        al =
+            k5.below (d + 1) omega
+            ∙ k4.below (d + 1) omega
+            ∙ k3.below (d + 1) omega
+            ∙ k2.below (d + 1) omega
+            ∙ e1.2 (d + 1)
+            ∙ held.al;
+        ah =
+            k5.below (d + 2) omega
+            ∙ k4.below (d + 2) omega
+            ∙ k3.below (d + 2) omega
+            ∙ k2.below (d + 2) omega
+            ∙ e1.2 (d + 2)
+            ∙ held.ah;
+        bl =
+            k5.below (d + 3) omega
+            ∙ k4.below (d + 3) omega
+            ∙ k3.below (d + 3) omega
+            ∙ k2.below (d + 3) omega
+            ∙ e1.2 (d + 3)
+            ∙ held.bl;
+        bh =
+            k5.below (d + 4) omega
+            ∙ k4.below (d + 4) omega
+            ∙ k3.below (d + 4) omega
+            ∙ k2.below (d + 4) omega
+            ∙ e1.2 (d + 4)
+            ∙ held.bh;
+        rl = refl;
+        rh = refl;
+        count =
+            k5.above (d + 7) omega
+            ∙ k4.above (d + 7) omega
+            ∙ k3.below (d + 7) omega
+            ∙ k2.below (d + 7) omega
+            ∙ e1.2 (d + 7)
+            ∙ held.count;
+      },
+      e5.5 ∙ e4.5 ∙ bit, λ one. (low5 ∙ e4.3 (bit ∙ one) ∙ d03, e5.3 (e4.5 ∙ bit ∙ one) ∙ d14),
+      λ none. (low5 ∙ e4.4 (bit ∙ none) ∙ xl3, e5.4 (e4.5 ∙ bit ∙ none) ∙ xh4), omega (low5, e4.6),
+      e5.6)
+
+-- the dividend moves up by one and takes the new bit of the quotient; one round fewer is left
+move_code : ℕ → List ℕ
+move_code d = [ enc_adcs (d + 1) (d + 1) (d + 1), enc_adcs (d + 2) (d + 2) (d + 2),
+    enc_subi (d + 7) (d + 7) 1 ]
+
+moves : (d a1 a2 b1 b2 r1 r2 c bit : ℕ) (s : State)
+    → d + 7 ≤ 15
+    → a1 < 2 ^ 64
+    → a2 < 2 ^ 64
+    → c < 2 ^ 64
+    → Held d a1 a2 b1 b2 r1 r2 c s
+    → carry_in s ≡ bit
+    → Loaded s.code s.pc (move_code d)
+    → (t : State) × Ran (move_code d) d s t
+      × Held d (next_low a1 bit) (next_high a1 a2 bit) b1 b2 r1 r2 ((c + (2 ^ 64 - 1)) % 2 ^ 64) t
+unfolding move_code
+moves d a1 a2 b1 b2 r1 r2 c bit s room h1 h2 h3 held carry l =
+    let w1 : ℕ = enc_adcs (d + 1) (d + 1) (d + 1) in
+    let w2 : ℕ = enc_adcs (d + 2) (d + 2) (d + 2) in
+    let w3 : ℕ = enc_subi (d + 7) (d + 7) 1 in
+    let e1 : Adds (d + 1) (d + 1) (d + 1) s =
+      adcs_does (d + 1) (d + 1) (d + 1) s omega omega omega (omega (held.al, h1))
+        (omega (held.al, h1)) in
+    let s1 : State = e1.0 in
+    let k1 : Kept (d + 1) s s1 = e1.2 in
+    let ran1 : Ran [ w1 ] d s s1 =
+      ran_one w1 d s s1 l.0 e1.1 (same_of d (d + 1) s s1 omega omega k1) in
+    let l1 : Loaded s1.code s1.pc [ w2, w3 ] = loaded_next [ w1 ] [ w2, w3 ] d s s1 l ran1 in
+    let ah1 : s1.regs (d + 2) ≡ a2 = k1.above (d + 2) omega ∙ held.ah in
+    let e2 : Adds (d + 2) (d + 2) (d + 2) s1 =
+      adcs_does (d + 2) (d + 2) (d + 2) s1 omega omega omega (omega (ah1, h2)) (omega (ah1, h2)) in
+    let s2 : State = e2.0 in
+    let k2 : Kept (d + 2) s1 s2 = e2.2 in
+    let ran2 : Ran [ w2 ] d s1 s2 =
+      ran_one w2 d s1 s2 l1.0 e2.1 (same_of d (d + 2) s1 s2 omega omega k2) in
+    let l2 : Loaded s2.code s2.pc [ w3 ] = loaded_next [ w2 ] [ w3 ] d s1 s2 l1 ran2 in
+    let c2 : s2.regs (d + 7) ≡ c = k2.above (d + 7) omega ∙ k1.above (d + 7) omega ∙ held.count in
+    let e3 : Counts (d + 7) (d + 7) 1 s2 =
+      subi_does (d + 7) (d + 7) 1 s2 omega omega omega (omega (c2, h3)) in
+    let s3 : State = e3.0 in
+    let k3 : Kept (d + 7) s2 s3 = e3.2 in
+    let ran3 : Ran [ w3 ] d s2 s3 =
+      ran_one w3 d s2 s3 l2.0 e3.1 (same_of d (d + 7) s2 s3 omega omega k3) in
+    (s3,
+      ran_append [ w1 ] [ w2, w3 ] d s s1 s3 ran1 (ran_append [ w2 ] [ w3 ] d s1 s2 s3 ran2 ran3),
+      record {
+        al = omega (k3.below (d + 1) omega, k2.below (d + 1) omega, e1.3, held.al, carry);
+        ah = omega (k3.below (d + 2) omega, e2.3, ah1, e1.4, held.al, carry);
+        bl = k3.below (d + 3) omega ∙ k2.above (d + 3) omega ∙ k1.above (d + 3) omega ∙ held.bl;
+        bh = k3.below (d + 4) omega ∙ k2.above (d + 4) omega ∙ k1.above (d + 4) omega ∙ held.bh;
+        rl = k3.below (d + 5) omega ∙ k2.above (d + 5) omega ∙ k1.above (d + 5) omega ∙ held.rl;
+        rh = k3.below (d + 6) omega ∙ k2.above (d + 6) omega ∙ k1.above (d + 6) omega ∙ held.rh;
+        count = omega (e3.3, c2);
+      })
+
+-- What holds at the head of the loop with k rounds to go: the registers hold the numbers of A64.Long.Divide
+-- after 128 - k rounds on the dividend a0 and the divisor b1 + 2^64 b2.
+pub record Dividing (a0 b1 b2 d : ℕ) (s0 : State) (k : ℕ) (u : State) : Type 0 where
+  pub count : u.regs (d + 7) ≡ k
+  pub most : k ≤ 128
+  pub al : u.regs (d + 1) < 2 ^ 64
+  pub ah : u.regs (d + 2) < 2 ^ 64
+  pub bl : u.regs (d + 3) ≡ b1
+  pub bh : u.regs (d + 4) ≡ b2
+  pub rl : u.regs (d + 5) < 2 ^ 64
+  pub rh : u.regs (d + 6) < 2 ^ 64
+  pub inv :
+      Inv a0
+        (b1 + 2 ^ 64 * b2)
+        (128 - k)
+        (u.regs (d + 5) + 2 ^ 64 * u.regs (d + 6))
+        (u.regs (d + 1) + 2 ^ 64 * u.regs (d + 2))
+  pub same : Same d s0 u
+
+inv_moved :
+    (a0 b k k' r r' a a' : ℕ) → k ≡ k' → r ≡ r' → a ≡ a' → Inv a0 b k r a → Inv a0 b k' r' a'
+inv_moved a0 b k k' r r' a a' e1 e2 e3 inv =
+    subst (λ z. Inv a0 b z r' a') e1
+      (subst (λ z. Inv a0 b k z a') e2 (subst (λ z. Inv a0 b k r z) e3 inv))
+
+dividing_moved : (a0 b1 b2 d : ℕ) (s0 : State) (k : ℕ) (u : State) (pc : ℕ)
+    → Dividing a0 b1 b2 d s0 k u
+    → Dividing a0 b1 b2 d s0 k (set_pc pc u)
+unfolding set_pc
+dividing_moved a0 b1 b2 d s0 k u pc i = record {
+  count = i.count;
+  most = i.most;
+  al = i.al;
+  ah = i.ah;
+  bl = i.bl;
+  bh = i.bh;
+  rl = i.rl;
+  rh = i.rh;
+  inv = i.inv;
+  same = record {
+    low = i.same.low;
+    high = i.same.high;
+    sp = i.same.sp;
+    mem = i.same.mem;
+    may_read = i.same.may_read;
+    may_write = i.same.may_write;
+  };
+}
+
+divide_round : (a0 b1 b2 d : ℕ) (s0 : State) (lo hi : ℕ)
+    → d + 7 ≤ 15
+    → b1 < 2 ^ 64
+    → b2 < 2 ^ 64
+    → (k : ℕ) (u : State) → Dividing a0 b1 b2 d s0 (suc k) u
+    → Loaded u.code (u.pc + 4) (divide_body d)
+    → lo ≤ u.pc
+    → u.pc + 4 * (len (divide_body d) + 2) ≤ hi
+    → (v : State) × Reaches lo hi (bump u) v
+      × (v.pc ≡ u.pc + 4 + 4 * len (divide_body d))
+      × Dividing a0 b1 b2 d s0 k v
+unfolding divide_body shift_code take_code move_code bump len
+divide_round a0 b1 b2 d s0 lo hi room hb1 hb2 k u i l lows top =
+    let s : State = bump u in
+    let a1 : ℕ = u.regs (d + 1) in
+    let a2 : ℕ = u.regs (d + 2) in
+    let r1 : ℕ = u.regs (d + 5) in
+    let r2 : ℕ = u.regs (d + 6) in
+    let x1 : ℕ = shifted_low r1 a2 in
+    let x2 : ℕ = shifted_high r1 r2 a2 in
+    let bit : ℕ = fits_bit x1 x2 b1 b2 in
+    let held : Held d a1 a2 b1 b2 r1 r2 (suc k) s = record {
+      al = refl;
+      ah = refl;
+      bl = i.bl;
+      bh = i.bh;
+      rl = refl;
+      rh = refl;
+      count = i.count;
+    } in
+    let c1 : (t : State) × Ran (shift_code d) d s t × Held d a1 a2 b1 b2 x1 x2 (suc k) t =
+      shifts d a1 a2 b1 b2 r1 r2 (suc k) s room i.ah i.rl i.rh held
+        (loaded_split s.code s.pc (shift_code d) (take_code d ++ move_code d) l).0 in
+    let t1 : State = c1.0 in
+    let l1 : Loaded t1.code t1.pc (take_code d ++ move_code d) =
+      loaded_next (shift_code d) (take_code d ++ move_code d) d s t1 l c1.1 in
+    let c2 : (t : State) × Ran (take_code d) d t1 t
+        × Held d a1 a2 b1 b2 (t.regs (d + 5)) (t.regs (d + 6)) (suc k) t
+        × (carry_in t ≡ bit)
+        × (bit ≡ 1 → (t.regs (d + 5) ≡ less_low x1 b1) × (t.regs (d + 6) ≡ less_high x1 x2 b1 b2))
+        × (bit ≡ 0 → (t.regs (d + 5) ≡ x1) × (t.regs (d + 6) ≡ x2))
+        × (t.regs (d + 5) < 2 ^ 64)
+        × (t.regs (d + 6) < 2 ^ 64) =
+      takes d a1 a2 b1 b2 x1 x2 (suc k) t1 room hb1 hb2 omega omega c1.2
+        (loaded_split t1.code t1.pc (take_code d) (move_code d) l1).0 in
+    let t2 : State = c2.0 in
+    let l2 : Loaded t2.code t2.pc (move_code d) =
+      loaded_next (take_code d) (move_code d) d t1 t2 l1 c2.1 in
+    let c3 : (t : State) × Ran (move_code d) d t2 t
+        × Held d (next_low a1 bit) (next_high a1 a2 bit) b1 b2 (t2.regs (d + 5)) (t2.regs (d + 6))
+            ((suc k + (2 ^ 64 - 1)) % 2 ^ 64) t =
+      moves d a1 a2 b1 b2 (t2.regs (d + 5)) (t2.regs (d + 6)) (suc k) bit t2 room i.al i.ah
+        (omega i.most) c2.2 c2.3 l2 in
+    let v : State = c3.0 in
+    let ran : Ran (divide_body d) d s v =
+      ran_append (shift_code d) (take_code d ++ move_code d) d s t1 v c1.1
+        (ran_append (take_code d) (move_code d) d t1 t2 v c2.1 c3.1) in
+    let before : Inv a0 (b1 + 2 ^ 64 * b2) (128 - suc k) (r1 + 2 ^ 64 * r2) (a1 + 2 ^ 64 * a2) =
+      i.inv in
+    let small : (r1 + 2 ^ 64 * r2 < 2 ^ 127)
+        × (round_r (b1 + 2 ^ 64 * b2) (r1 + 2 ^ 64 * r2) (a1 + 2 ^ 64 * a2) < b1 + 2 ^ 64 * b2) =
+      round_fits a0 (b1 + 2 ^ 64 * b2) (128 - suc k) (r1 + 2 ^ 64 * r2) (a1 + 2 ^ 64 * a2) before
+        omega in
+    let words : (t2.regs (d + 5) + 2 ^ 64 * t2.regs (d + 6)
+          ≡ round_r (b1 + 2 ^ 64 * b2) (r1 + 2 ^ 64 * r2) (a1 + 2 ^ 64 * a2))
+        × (next_low a1 bit + 2 ^ 64 * next_high a1 a2 bit
+            ≡ round_a (b1 + 2 ^ 64 * b2) (r1 + 2 ^ 64 * r2) (a1 + 2 ^ 64 * a2)) =
+      round_words a1 a2 r1 r2 b1 b2 (t2.regs (d + 5)) (t2.regs (d + 6)) i.al i.ah hb1 hb2 i.rl
+        small.0 c2.4 c2.5 in
+    let after : Inv a0 (b1 + 2 ^ 64 * b2) (suc (128 - suc k))
+        (round_r (b1 + 2 ^ 64 * b2) (r1 + 2 ^ 64 * r2) (a1 + 2 ^ 64 * a2))
+        (round_a (b1 + 2 ^ 64 * b2) (r1 + 2 ^ 64 * r2) (a1 + 2 ^ 64 * a2)) =
+      inv_round a0 (b1 + 2 ^ 64 * b2) (128 - suc k) (r1 + 2 ^ 64 * r2) (a1 + 2 ^ 64 * a2) before
+        omega in
+    let h : Held d (next_low a1 bit) (next_high a1 a2 bit) b1 b2 (t2.regs (d + 5)) (t2.regs (d + 6))
+        ((suc k + (2 ^ 64 - 1)) % 2 ^ 64) v =
+      c3.2 in
+    (v, ran_in (divide_body d) d lo hi s v ran (omega lows) (omega (ran.pc, top)), omega ran.pc,
+      record {
+        count = omega (h.count, i.most);
+        most = omega i.most;
+        al = omega h.al;
+        ah = omega h.ah;
+        bl = h.bl;
+        bh = h.bh;
+        rl = omega (h.rl, c2.6);
+        rh = omega (h.rh, c2.7);
+        inv =
+            inv_moved a0 (b1 + 2 ^ 64 * b2) (suc (128 - suc k)) (128 - k) _ _ _ _ (omega i.most)
+              (sym words.0 ∙ omega (h.rl, h.rh)) (sym words.1 ∙ omega (h.al, h.ah)) after;
+        same = same_trans d s0 u v i.same (same_trans d u s v (same_bump d u) ran.same);
+      })
+
+-- The loop. With the dividend in X(d+2):X(d+1), the divisor in X(d+4):X(d+3), 0 in X(d+6):X(d+5) and 128 in
+-- X(d+7), the machine reaches the end of the loop with the remainder in X(d+6):X(d+5) and, if the divisor
+-- is not 0, the quotient in X(d+2):X(d+1).
+pub divide_runs : (d a1 a2 b1 b2 : ℕ) (s : State) (lo hi : ℕ)
+    → d + 7 ≤ 15
+    → hi < 2 ^ 64
+    → a1 < 2 ^ 64
+    → a2 < 2 ^ 64
+    → b1 < 2 ^ 64
+    → b2 < 2 ^ 64
+    → 0 < b1 + 2 ^ 64 * b2
+    → Held d a1 a2 b1 b2 0 0 128 s
+    → Loaded s.code s.pc (loop (d + 7) (divide_body d))
+    → lo ≤ s.pc
+    → s.pc + 4 * (len (divide_body d) + 2) ≤ hi
+    → (t : State) × Reaches lo hi s t
+      × (t.pc ≡ s.pc + 4 * (len (divide_body d) + 2))
+      × Same d s t
+      × (t.regs (d + 5) + 2 ^ 64 * t.regs (d + 6) ≡ (a1 + 2 ^ 64 * a2) % (b1 + 2 ^ 64 * b2))
+      × (t.regs (d + 1) + 2 ^ 64 * t.regs (d + 2) ≡ (a1 + 2 ^ 64 * a2) / (b1 + 2 ^ 64 * b2))
+      × (t.regs (d + 1) < 2 ^ 64)
+      × (t.regs (d + 2) < 2 ^ 64)
+      × (t.regs (d + 5) < 2 ^ 64)
+      × (t.regs (d + 6) < 2 ^ 64)
+unfolding divide_body len
+divide_runs d a1 a2 b1 b2 s lo hi room ends h1 h2 h3 h4 pos held l lows top =
+    let a0 : ℕ = a1 + 2 ^ 64 * a2 in
+    let b : ℕ = b1 + 2 ^ 64 * b2 in
+    let start : Dividing a0 b1 b2 d s 128 s = record {
+      count = held.count;
+      most = omega;
+      al = omega (held.al, h1);
+      ah = omega (held.ah, h2);
+      bl = held.bl;
+      bh = held.bh;
+      rl = omega held.rl;
+      rh = omega held.rh;
+      inv =
+          inv_moved a0 b 0 (128 - 128) 0 _ a0 _ omega (omega (held.rl, held.rh))
+            (omega (held.al, held.ah)) (inv_start a0 b (omega (h1, h2)) pos);
+      same = same_refl d s;
+    } in
+    let r : (t : State) × Reaches lo hi s t
+        × (t.pc ≡ s.pc + 4 * (len (divide_body d) + 2))
+        × Dividing a0 b1 b2 d s 0 t =
+      loop_runs (divide_body d) (Dividing a0 b1 b2 d s) lo hi (d + 7) omega omega ends
+        (λ k u pc i. dividing_moved a0 b1 b2 d s k u pc i) (λ k u i. (i.count, omega i.most))
+        (divide_round a0 b1 b2 d s lo hi room h3 h4) 128 s start l lows top in
+    let t : State = r.0 in
+    let i : Dividing a0 b1 b2 d s 0 t = r.3 in
+    let done : Inv a0 b 128 (t.regs (d + 5) + 2 ^ 64 * t.regs (d + 6))
+        (t.regs (d + 1) + 2 ^ 64 * t.regs (d + 2)) =
+      inv_moved a0 b (128 - 0) 128 _ _ _ _ omega refl refl i.inv in
+    let both : (t.regs (d + 5) + 2 ^ 64 * t.regs (d + 6) ≡ a0 % b)
+        × (t.regs (d + 1) + 2 ^ 64 * t.regs (d + 2) ≡ a0 / b) =
+      inv_end a0 b _ _ done in
+    (t, r.1, r.2, i.same, both.0, both.1, i.al, i.ah, i.rl, i.rh)

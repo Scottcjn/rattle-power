@@ -1,0 +1,8 @@
+// Copyright 2026 Elyan Labs
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Lab-written: a division by zero, which panics.
+#![dialect(Rust)]
+
+fn divide(a: u8, b: u8) -> u8 { a / b }
+
+fn main() -> u8 { divide(9, 0) }

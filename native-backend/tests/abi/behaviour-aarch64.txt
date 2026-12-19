@@ -1,0 +1,31 @@
+ok   openat makes a file
+ok   write
+ok   mkdir
+ok   symlink
+ok   O_DIRECTORY refuses a file with ENOTDIR
+ok   O_DIRECTORY opens a directory
+ok   O_NOFOLLOW refuses a link with ELOOP
+ok   a link opens without it
+ok   F_GETFL has O_LARGEFILE's bit, which Linux sets for a 64-bit program
+ok   F_GETFL has none of the other three bits
+ok   O_DIRECT's bit comes back from F_GETFL
+ok   fstat
+ok   nothing is written past the struct
+ok   st_dev
+ok   st_ino
+ok   st_nlink
+ok   st_mode
+ok   st_uid
+ok   st_gid
+ok   st_rdev
+ok   st_size
+ok   st_blksize
+ok   st_blocks
+ok   st_atime
+ok   st_mtime
+ok   st_ctime
+ok   newfstatat of the directory
+0 failures
+rc=0
+Linux 7.0.0-44-generic aarch64
+2026-12-19T08:37:42Z

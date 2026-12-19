@@ -1,0 +1,39 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- A text that may not be written stays in memory through every store.
+
+from PPC64.Core use Rights
+from PPC64.Memory use all_pass, stored as put
+from PPC64Proof.Loaded use HasCode, Text
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌
+from std.Bool use Bool, false, true
+from std.Option use some
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+-- No byte of the text may be written.
+abbrev pub Protected : Text → Rights → Type 0
+Protected text rights = (address n : ℕ) → text address ≡ some n → rights.writable address ≡ false
+
+-- a store leaves alone every byte that may not be written
+pub put_other : (allows : ℕ → Bool) (count address word : ℕ) (bytes : ℕ → ℕ) (x : ℕ)
+    → all_pass allows count address ≡ true
+    → allows x ≡ false
+    → put count address word bytes x ≡ bytes x
+unfolding put all_pass
+put_other allows zero address word bytes x pass deny = refl
+put_other allows (suc count) address word bytes x pass deny =
+    grind (pass, deny, put_other allows count (address + 1) (word / 256) bytes x grind deny)
+
+-- the text is still in memory after a store that it allowed
+pub has_after :
+    (text : Text) (rights : Rights) (count address word : ℕ) (bytes : ℕ → ℕ)
+    → Protected text rights
+    → HasCode text rights bytes
+    → all_pass rights.writable count address ≡ true
+    → HasCode text rights (put count address word bytes)
+has_after text rights count address word bytes protected has pass = record {
+  byte = λ x n e.
+    put_other rights.writable count address word bytes x pass (protected x n e) ∙ has.byte x n e;
+  may_run = has.may_run;
+}

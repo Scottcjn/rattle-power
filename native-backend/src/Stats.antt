@@ -1,0 +1,57 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Counts, for the README's table: of a function's bytes, how many the lab's proved compiler for the
+-- target made. Those lie between the marks of `Base.marked`.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.object.types use symbol-Runtime as Runtime
+from RattleMini.Code use Code, Parts, both, bytes_in, need, of_size, size_of
+from RattleMini.Item use Item, function_item, routine_item
+from RattleMini.Source use Source
+from RattleNative.Base use close_mark, open_mark
+from RattleNative.Control use compiled, or_stub
+from RattleNative.Linker.Directory use hash
+from RattleNative.Program use anywhere
+from native.Bool use eqb
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+
+pub data Tally : Type 0 where
+  tally : (inside : Bool) (marked : ℕ) → Tally
+
+inside_after : Runtime → (inside : Bool) → Bool
+inside_after (Runtime.SystemCall id) inside = elim (eqb id open_mark) [
+  | true ↦ true
+  | false ↦ elim (eqb id close_mark) [ true ↦ false | false ↦ inside ]
+]
+inside_after _ inside = inside
+
+at_item : Item → Tally → Tally
+at_item (routine_item routine) (tally inside n) = tally (inside_after routine inside) n
+at_item _ t = t
+
+add_bytes : (size : ℕ) → Tally → Tally
+add_bytes size (tally true n) = tally true (n + size)
+add_bytes _ t = t
+
+pub walk : Code → Tally → Tally
+walk (of_size size (bytes_in _)) t = add_bytes size t
+walk (of_size _ (both first second)) t = walk second (walk first t)
+walk (of_size _ (need item)) t = at_item item t
+walk _ t = t
+
+marked_of : Tally → ℕ
+marked_of (tally _ n) = n
+
+mod _ (source : Source) where
+  -- For each function: its hash, the size of its code, and the bytes between marks.
+  pub stats : List Item → List ℕ
+  stats [] = []
+  stats (function_item it ∷ rest) =
+      let code =
+        or_stub source.declarations anywhere
+          (compiled source.declarations anywhere (source.functions it.id) it 0) 0 in
+      hash (function_item it) ∷ size_of code ∷ marked_of (walk code (tally false 0)) ∷ stats rest
+  stats (_ ∷ rest) = stats rest

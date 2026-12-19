@@ -1,0 +1,10 @@
+// Copyright 2026 Elyan Labs
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Lab-written: the harness of the suite with a wrong expectation for the second case, so 2 is right.
+mod case0;
+mod case1;
+fn main() -> u8 {
+    if case0::main() != 1 { return 1; }
+    if case1::main() != 9 { return 2; }
+    0
+}

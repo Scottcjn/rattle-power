@@ -1,0 +1,5 @@
+f00  no change: commands: 100  instruction words emitted by AnTT: 20178  commands whose meaning (upstream `after`) changes memory: 100
+f01  no prefix: X27 is not loaded: commands: 100  instruction words emitted by AnTT: 19978  commands whose meaning (upstream `after`) changes memory: 100
+f02  the slot is taken 16 below the frame pointer: commands: 100  instruction words emitted by AnTT: 20178  commands whose meaning (upstream `after`) changes memory: 100
+f03  the image's address is loaded into X26: commands: 100  instruction words emitted by AnTT: 20178  commands whose meaning (upstream `after`) changes memory: 100
+f04  the word at the frame pointer is loaded, not the slot: commands: 100  instruction words emitted by AnTT: 20178  commands whose meaning (upstream `after`) changes memory: 100

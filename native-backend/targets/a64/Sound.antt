@@ -1,0 +1,112 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The tests of `Machine.proved_command` are sound: a command that passes them satisfies the
+-- premises about the command alone of `A64.Up.Commands.command_runs`.
+
+from A64.Theorem use len
+from A64.Up.Code use Compiles, Covered, command_code, height
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌, ◌≤◌
+from RattleMini.Item use Places
+from RattleMini.Words use
+    Command, Word, above, address_of, below, binary, branch, choose, compare_bytes, copy,
+    fill_bytes, load, long_quotient, long_remainder, move_bytes, number, skip, spread, store,
+    store_long, then, thread_pointer, unary
+from RattleNative.Machine use compiles, fits, is_covered, takes
+from native.Bool use leb, ltb
+from std.Bool use Bool, false, true, ◌&&◌
+from std.Path use refl, ◌≡◌
+
+split : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+split true true e = (refl, refl)
+split true false e = grind e
+split false b e = grind e
+
+pub fits_sound : (n m : ℕ) → leb n m ≡ true → n ≤ m
+fits_sound n m e = grind e
+
+pub short_sound : (n m : ℕ) → ltb n m ≡ true → n < m
+short_sound n m e = grind e
+
+pub covered_sound : (w : Word) → is_covered w ≡ true → Covered w
+unfolding is_covered Covered
+covered_sound (number n) e = tt
+covered_sound (below offset) e = tt
+covered_sound (above offset) e = tt
+covered_sound (address_of item) e = tt
+covered_sound thread_pointer e = tt
+covered_sound (load w address) e = covered_sound address e
+covered_sound (unary op a) e = covered_sound a e
+covered_sound (binary op a b) e =
+    let both = split (is_covered a) (is_covered b) e in
+    (covered_sound a both.0, covered_sound b both.1)
+covered_sound (choose test a b) e =
+    let first = split (is_covered test) (is_covered a && is_covered b) e in
+    let rest = split (is_covered a) (is_covered b) first.1 in
+    (covered_sound test first.0, covered_sound a rest.0, covered_sound b rest.1)
+covered_sound (long_quotient half a b c d) e = grind e
+covered_sound (long_remainder half a b c d) e = grind e
+covered_sound (compare_bytes left right count) e =
+    let first = split (is_covered left) (is_covered right && is_covered count) e in
+    let rest = split (is_covered right) (is_covered count) first.1 in
+    (covered_sound left first.0, covered_sound right rest.0, covered_sound count rest.1)
+
+-- A word that fits is covered and no higher than the room.
+pub room_sound : (w : Word) (room : ℕ) → fits w room ≡ true → Covered w × (height w ≤ room)
+unfolding fits
+room_sound w room e =
+    let both = split (is_covered w) (leb (height w) room) e in
+    (covered_sound w both.0, fits_sound (height w) room both.1)
+
+pub compiles_sound : (c : Command) → compiles c ≡ true → Compiles c
+unfolding compiles Compiles
+compiles_sound skip e = tt
+compiles_sound (then first rest) e =
+    let both = split (compiles first) (compiles rest) e in
+    (compiles_sound first both.0, compiles_sound rest both.1)
+compiles_sound (branch test a b) e =
+    let first = split (fits test 15) (compiles a && compiles b) e in
+    let rest = split (compiles a) (compiles b) first.1 in
+    let t = room_sound test 15 first.0 in
+    (t.0, t.1, compiles_sound a rest.0, compiles_sound b rest.1)
+compiles_sound (store w to a) e =
+    let both = split (fits to 15) (fits a 14) e in
+    let t = room_sound to 15 both.0 in
+    let v = room_sound a 14 both.1 in
+    (t.0, v.0, t.1, v.1)
+compiles_sound (store_long to a b) e =
+    let first = split (fits to 15) (fits a 14 && fits b 13) e in
+    let rest = split (fits a 14) (fits b 13) first.1 in
+    let t = room_sound to 15 first.0 in
+    let v = room_sound a 14 rest.0 in
+    let u = room_sound b 13 rest.1 in
+    (t.0, v.0, u.0, t.1, v.1, u.1)
+compiles_sound (copy size to from) e =
+    let both = split (fits to 15) (fits from 14) e in
+    let t = room_sound to 15 both.0 in
+    let v = room_sound from 14 both.1 in
+    (t.0, v.0, t.1, v.1)
+compiles_sound (move_bytes to from count) e =
+    let first = split (fits to 15) (fits from 14 && fits count 13) e in
+    let rest = split (fits from 14) (fits count 13) first.1 in
+    let t = room_sound to 15 first.0 in
+    let v = room_sound from 14 rest.0 in
+    let u = room_sound count 13 rest.1 in
+    (t.0, v.0, u.0, t.1, v.1, u.1)
+compiles_sound (fill_bytes to byte count) e =
+    let first = split (fits to 15) (fits byte 14 && fits count 13) e in
+    let rest = split (fits byte 14) (fits count 13) first.1 in
+    let t = room_sound to 15 first.0 in
+    let v = room_sound byte 14 rest.0 in
+    let u = room_sound count 13 rest.1 in
+    (t.0, v.0, u.0, t.1, v.1, u.1)
+compiles_sound (spread to size count) e = room_sound to 14 e
+
+-- What `Machine.proved_command` asks of a command before it uses the proved compiler's code.
+pub takes_sound : (places : Places) (c : Command)
+    → takes places c ≡ true
+    → Compiles c × (len (command_code places c) < 2 ^ 18)
+unfolding takes
+takes_sound places c e =
+    let both = split (compiles c) (ltb (len (command_code places c)) (2 ^ 18)) e in
+    (compiles_sound c both.0, short_sound (len (command_code places c)) (2 ^ 18) both.1)

@@ -1,0 +1,29 @@
+g00  programs 100  failures 0  as it must be  (no change)
+f01  programs 100  failures 100  as it must be  (the prologue saves X30 and X27 in each other's place)
+f02  programs 100  failures 100  as it must be  (the epilogue gives back 16 bytes of the save area only)
+f03  programs 100  failures 100  as it must be  (the prologue's ADR is one word off)
+f04  programs 100  failures 100  as it must be  (the epilogue reloads X29 from the return address's place)
+m01  programs 100  failures 23  as it must be  (subtract compiled as add)
+m02  programs 100  failures 64  as it must be  (is_below with the inverse condition)
+m03  programs 100  failures 54  as it must be  (forward copy steps its source by two)
+m04  programs 100  failures 42  as it must be  (fork's jump is one instruction short)
+m05  programs 100  failures 40  as it must be  (store_long writes the high word over the low)
+m06  programs 100  failures 34  as it must be  (shift_right compiled as the signed shift)
+m07  programs 100  failures 23  as it must be  (compare_bytes takes bit 62 for the sign)
+m08  programs 100  failures 28  as it must be  (backward move starts from a wrong source end)
+m09  programs 100  failures 27  as it must be  (trailing_zeros without the bit reversal)
+m10  programs 100  failures 31  as it must be  (fill_bytes stores the count, not the byte)
+m11  programs 100  failures 70  as it must be  (`below` adds the offset)
+m12  programs 100  failures 34  as it must be  (spread copies one element too many)
+m13  programs 100  failures 22  as it must be  (remainder multiplies by the dividend)
+m14  programs 100  failures 24  as it must be  (sign extension compiled as zero extension)
+m15  programs 100  failures 29  as it must be  (long division chooses the remainder's high word with the inverse condition)
+m16  programs 100  failures 22  as it must be  (long division runs 127 rounds)
+m17  programs 100  failures 18  as it must be  (the high half of the long remainder is taken from its low word)
+m18  programs 100  failures 23  as it must be  (long division subtracts the divisor's low word from the remainder's high word)
+m19  programs 100  failures 21  as it must be  (long division shifts in the top bit of the dividend's low word)
+mutants caught: 23 of 23; unchanged compiler failures: 0; machine: aarch64
+status 0
+CPU implementer	: 0x61
+left in VM folder: 0
+left in Mac folder: 0

@@ -1,0 +1,75 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- What each instruction that the compiler emits does, as the model runs its word.
+from A64.Compile use enc_bin, enc_mov, enc_movk, enc_movz
+from A64.Decode use
+    amount_ok, bit, dec_addsub_shift, dec_logical, dec_movwide, dec_muladd, decode, dispatch, field,
+    logop_of, mov_with, movop_of, shift_of
+from A64.Exec use
+    add_sub, exec, insert16, logical, mov_wide, mul_add, next, plain, plain_word, shifted, width
+from A64.Expr use Op, add, and, apply, mul, or, sub, xor
+from A64.State use State, bump, read_zr, set_reg, write_zr
+from A64.Word use lsl, trunc, wadd, wadd3, wand, wmul, wnot, wor, wsub, wxor
+from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bits use zero-bit_or
+from std.Path use ◌≡◌
+
+pub unfolding model = (decode, dispatch, field, bit, dec_addsub_shift, dec_logical, dec_movwide,
+    dec_muladd, amount_ok, shift_of, logop_of, movop_of, mov_with, plain_word, plain, exec, width,
+    shifted, add_sub, logical, mov_wide, mul_add, read_zr, write_zr, lsl, trunc, wadd3, wnot)
+
+pub step_bin : (o : Op) (rd rn rm : ℕ) (s : State)
+    → rd ≤ 30
+    → rn ≤ 30
+    → rm ≤ 30
+    → s.regs rn < 2 ^ 64
+    → s.regs rm < 2 ^ 64
+    → plain_word (enc_bin o rd rn rm) s
+      ≡ next (bump (set_reg rd (apply o (s.regs rn) (s.regs rm)) s))
+unfolding model enc_bin apply wadd wsub wmul wand wor wxor
+step_bin add rd rn rm s h1 h2 h3 b1 b2 = grind
+step_bin sub rd rn rm s h1 h2 h3 b1 b2 = grind
+step_bin mul rd rn rm s h1 h2 h3 b1 b2 = grind
+step_bin and rd rn rm s h1 h2 h3 b1 b2 = grind
+step_bin or rd rn rm s h1 h2 h3 b1 b2 = grind
+step_bin xor rd rn rm s h1 h2 h3 b1 b2 = grind
+
+-- MOV Xrd, Xrm
+pub step_mov : (rd rm : ℕ) (s : State)
+    → rd ≤ 30
+    → rm ≤ 30
+    → plain_word (enc_mov rd rm) s ≡ next (bump (set_reg rd (trunc 64 (s.regs rm)) s))
+unfolding model enc_mov
+step_mov rd rm s h1 h2 = grind zero-bit_or
+
+-- the first quarter of a constant
+pub step_movz : (rd c : ℕ) (s : State)
+    → rd ≤ 30
+    → plain_word (enc_movz rd (c % 65536) 0) s ≡ next (bump (set_reg rd (c % 2 ^ 16) s))
+unfolding model enc_movz
+step_movz rd c s h = grind
+
+-- the later quarters: the register holds the constant's low 16 * hw bits and gains 16 more
+pub step_movk1 : (rd c : ℕ) (s : State)
+    → rd ≤ 30
+    → s.regs rd ≡ c % 2 ^ 16
+    → plain_word (enc_movk rd (c / 65536 % 65536) 1) s ≡ next (bump (set_reg rd (c % 2 ^ 32) s))
+unfolding model enc_movk insert16
+step_movk1 rd c s h e = grind
+
+pub step_movk2 : (rd c : ℕ) (s : State)
+    → rd ≤ 30
+    → s.regs rd ≡ c % 2 ^ 32
+    → plain_word (enc_movk rd (c / 4294967296 % 65536) 2) s
+      ≡ next (bump (set_reg rd (c % 2 ^ 48) s))
+unfolding model enc_movk insert16
+step_movk2 rd c s h e = grind
+
+pub step_movk3 : (rd c : ℕ) (s : State)
+    → rd ≤ 30
+    → s.regs rd ≡ c % 2 ^ 48
+    → plain_word (enc_movk rd (c / 281474976710656 % 65536) 3) s
+      ≡ next (bump (set_reg rd (trunc 64 c) s))
+unfolding model enc_movk insert16
+step_movk3 rd c s h e = grind

@@ -1,0 +1,145 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- A second A64 backend of the word language, for frames laid out as upstream's bootstrap compiler lays them
+-- out (bootstrap/backend/src/Frames.antt): the address of the executable's first byte is not kept in a
+-- register between commands but in the frame, in the word 8 bytes below the frame pointer. The code of a
+-- command first takes it from there into X27 (two instructions) and then is the code of A64.Up.Code.
+--
+-- So between commands only X28 (thread) and X29 (frame pointer) are fixed; X27 is a scratch register of
+-- this backend and is not among the registers a command keeps. What the backend asks instead: the word
+-- below the frame pointer may be read, and the command's rights do not let it be written.
+from A64.Exec use next, run
+from A64.Proc.Backend use IsPlaced, held_rights, performs_on
+from A64.Proc.Processor use Abi, Registers, a64, cpu_of
+from A64.Proc.Reaches use Placed, ahead, ahead_is, line_reaches, model_of
+use A64.State
+from A64.State use bump, set_reg
+from A64.Theorem use len
+from A64.Up.Arith use allowed_of, load_is
+from A64.Up.Calls use load_same
+from A64.Up.Code use Compiles, command_code, enc_load, enc_subi
+from A64.Up.Insns use step_load, step_subi
+from A64.Up.Loops use Bytes, Low
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Instructions use Bits64
+from Rattle.assembler.specs.Machine use load
+from RattleFunction.Processor use Cpu, Setting
+from RattleFunction.Simulation use State
+from RattleMini.Frames use image_depth
+from RattleMini.Item use Places
+from RattleMini.Words use Command
+use RattleMiniProof.Machine.Meaning as Meaning
+from RattleMiniProof.Machine.Meaning use AllIn, Frame, after
+from RattleMiniProof.Machine.Scene use Fits
+from RattleMiniProof.Machine.Words use AreWithin, after_keeps
+from RattleNeutral.Neutral use Backend, Performs
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- SUB X27, X29, #8 ; LDR X27, [X27] ; then the command's code
+unfoldable pub framed_code : Places → Command → List ℕ
+framed_code places c = enc_subi 27 29 image_depth ∷ enc_load Bits64 27 27 ∷ command_code places c
+
+-- X28 and X29 hold the frame; the word below the frame pointer holds the image's address; memory is these
+-- bytes, each below 256.
+pub record IsSeated (setting : Setting) (frame : Frame) (bytes : ℕ → ℕ) (cpu : Cpu Registers)
+    : Type 0 where
+  pub pointer : cpu.registers.regs 29 ≡ frame.pointer
+  pub thread : cpu.registers.regs 28 ≡ frame.thread
+  pub image : load 8 (frame.pointer - image_depth) bytes ≡ frame.image
+  pub mem : cpu.bytes ≡ bytes
+  pub are_bytes : Bytes bytes
+
+-- X18 and up but X27, and the stack pointer, are as they were.
+abbrev pub KeepsFramed : (before after : Cpu Registers) → Type 0
+KeepsFramed before after =
+    ((k : ℕ) → 17 < k → (k ≡ 27 → ⊥) → after.registers.regs k ≡ before.registers.regs k)
+    × (after.registers.sp ≡ before.registers.sp)
+
+mod _ (abi : Abi) where
+  -- The frame fits; the command's rights are within the rights upstream gives a plain instruction in this
+  -- state; those reach no address from 2^64 - 1 on; the word
+  -- below the frame pointer may be read, and the command's rights do not let it be written.
+  pub record SuitsFramed (setting : Setting) (frame : Frame) (rights : Meaning.Rights)
+      (now : State (a64 abi)) : Type 0 where
+    pub fits : Fits frame
+    pub within : AreWithin rights (held_rights abi setting now)
+    pub low : Low (held_rights abi setting now)
+    pub room : image_depth ≤ frame.pointer
+    pub reads_image : AllIn (held_rights abi setting now).may_read (frame.pointer - image_depth) 8
+    pub keeps_image :
+        (a : ℕ) → frame.pointer - image_depth ≤ a → a < frame.pointer → rights.may_write a ≡ false
+
+  abbrev pub framed_backend : Backend (a64 abi)
+  framed_backend = record {
+    Code = List ℕ;
+    code = framed_code;
+    Placed = IsPlaced;
+    past = λ code from. from + 4 * len code;
+    Suits = SuitsFramed;
+    IsAt = IsSeated;
+    KeepsSaved = KeepsFramed;
+  }
+
+mod _ (abi : Abi) (setting : Setting) where
+  -- THEOREM. For the framed A64 backend, every command that the compiler covers performs, in the neutral
+  -- sense, what upstream's `after` says it means.
+  pub performs_framed : (frame : Frame) (rights : Meaning.Rights) (c : Command)
+      → Compiles c
+      → Performs (a64 abi) setting (framed_backend abi) frame rights c
+  unfolding framed_code len bump set_reg run Placed
+  performs_framed frame rights c cov Goal now bytes can suits placed at goal =
+      let s : State.State = model_of abi setting now in
+      let w1 : ℕ = enc_subi 27 29 image_depth in
+      let w2 : ℕ = enc_load Bits64 27 27 in
+      let slot : ℕ = frame.pointer - image_depth in
+      let s1 : State.State = bump (set_reg 27 ((s.regs 29 + (2 ^ 64 - image_depth)) % 2 ^ 64) s) in
+      let is_slot : s1.regs 27 ≡ slot = omega (at.pointer, suits.room, suits.fits.pointer) in
+      let t : State.State = bump (set_reg 27 (State.load 8 (s1.regs 27) s1.mem) s1) in
+      let e1 : A64.Exec.plain_word w1 s ≡ next s1 =
+        step_subi 27 29 image_depth s omega omega omega (omega (at.pointer, suits.fits.pointer)) in
+      let e2 : A64.Exec.plain_word w2 s1 ≡ next t =
+        step_load Bits64 27 27 s1 omega omega (omega (is_slot, suits.fits.pointer)) (
+          allowed_of s.may_read (s1.regs 27) 8
+            λ x p q. suits.reads_image x (omega (is_slot, p)) (omega (is_slot, q))) in
+      let ran : run [ w1, w2 ] s ≡ some t = rw e1 (rw e2 refl) in
+      let has_image : t.regs 27 ≡ frame.image =
+        rw is_slot (load_is 8 slot s.mem ∙ ap (load 8 slot) at.mem ∙ at.image) in
+      line_reaches abi setting Goal [ w1, w2 ] now t (placed.words.0, (placed.words.1.0, tt)) ran
+        λ fit.
+          performs_on abi setting frame rights c cov Goal
+            (record now { cpu = cpu_of t fit; instructions = ahead [ w1, w2 ] now.instructions })
+            bytes can suits.fits suits.within suits.low
+            (record {
+              words = placed.words.1.1;
+              aligned = omega placed.aligned;
+              ends = omega placed.ends;
+              small = omega placed.small;
+            })
+            (record {
+              pointer = at.pointer;
+              thread = at.thread;
+              image = has_image;
+              mem = at.mem;
+              are_bytes = at.are_bytes;
+            })
+            λ cpu steps instructions there keeps pc more_steps more.
+              goal cpu steps instructions
+                (record {
+                  pointer = there.pointer;
+                  thread = there.thread;
+                  image =
+                      sym (load_is 8 slot (after frame c bytes))
+                      ∙ load_same 8 slot bytes (after frame c bytes) (λ x p q.
+                        after_keeps {frame = frame} {rights = rights} {bytes = bytes} c can x
+                          (suits.keeps_image x p (omega (q, suits.room))))
+                      ∙ load_is 8 slot bytes
+                      ∙ at.image;
+                  mem = there.mem;
+                  are_bytes = there.are_bytes;
+                })
+                (λ k high other. keeps.0 k high ∙ grind other, keeps.1) (omega pc) more_steps
+                (omega (more, ahead_is [ w1, w2 ] now.instructions))

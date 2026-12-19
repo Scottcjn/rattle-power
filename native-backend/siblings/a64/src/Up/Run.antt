@@ -1,0 +1,470 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- Running code that lies in memory: reaching one state from another, and what a piece of code leaves alone.
+from A64.Correct use run_cons
+from A64.Exec use Outcome, fault, next, plain_word, run, step, steps, stuck, trap
+from A64.Small.Running use word_same
+from A64.State use State, bump, set_flags, set_pc, set_reg, word_at
+from A64.Theorem use Loaded, len, len_append, word_keeps
+from A64.Up.Code use enc_b, enc_back, enc_cbz, fork, loop
+from A64.Up.Insns use step_b, step_back, step_cbz
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What holds on the way from s to t in n steps: in every state before t the program counter is at least lo,
+-- below hi and a multiple of 4; and in t it is a multiple of 4.
+abbrev pub Track : (lo hi n : ℕ) → State → State → Type 0
+Track lo hi n s t =
+    ((k : ℕ) (u : State) → k < n → steps k s ≡ next u → (lo ≤ u.pc) × (u.pc < hi) × (u.pc % 4 ≡ 0))
+    × (t.pc % 4 ≡ 0)
+
+-- Some number of steps of the machine, each fetching its word from memory, take s to t; and if the program
+-- counter of s is a multiple of 4, the way is as `Track` says.
+abbrev pub Reaches : (lo hi : ℕ) → State → State → Type 0
+Reaches lo hi s t = (n : ℕ) × (steps n s ≡ next t) × (s.pc % 4 ≡ 0 → Track lo hi n s t)
+
+steps_add : (n m : ℕ) (s t : State) → steps n s ≡ next t → steps (n + m) s ≡ steps m t
+unfolding steps
+steps_add zero m s t e = grind
+steps_add (suc n) m s t e = go (step s) refl λ u. steps_add n m u t
+  where
+    go : (o : Outcome)
+        → step s ≡ o
+        → ((u : State) → steps n u ≡ next t → steps (n + m) u ≡ steps m t)
+        → steps (suc n + m) s ≡ steps m t
+    go (next u) q ih = let a : suc n + m ≡ suc (n + m) = omega in rw (a, q) (ih u (grind (q, e)))
+    go (trap i u) q ih = absurd (grind (q, e))
+    go stuck q ih = absurd (grind (q, e))
+    go (fault a u) q ih = absurd (grind (q, e))
+
+-- k is below n, or n and some more
+below_or : (k n : ℕ) (P : Type 0) → (k < n → P) → ((j : ℕ) → k ≡ n + j → P) → P
+below_or k zero P a b = b k omega
+below_or zero (suc n) P a b = a omega
+below_or (suc k) (suc n) P a b = below_or k n P (λ h. a omega) λ j e. b j omega
+
+pub reach_refl : (lo hi : ℕ) (s : State) → Reaches lo hi s s
+unfolding steps
+reach_refl lo hi s = (0, refl, λ al. (λ k u h e. absurd omega, al))
+
+pub reach_trans :
+    (lo hi : ℕ) (s t u : State) → Reaches lo hi s t → Reaches lo hi t u → Reaches lo hi s u
+reach_trans lo hi s t u a b = (a.0 + b.0, steps_add a.0 b.0 s t a.1 ∙ b.1,
+    λ al.
+      let first : Track lo hi a.0 s t = a.2 al in
+      let second : Track lo hi b.0 t u = b.2 first.1 in
+      (λ k v h e.
+          below_or k a.0 ((lo ≤ v.pc) × (v.pc < hi) × (v.pc % 4 ≡ 0)) (λ less. first.0 k v less e)
+            λ j is. second.0 j v omega (sym (steps_add a.0 j s t a.1) ∙ rw (← is) e),
+        second.1))
+
+pub reach_step : (lo hi : ℕ) (s t : State)
+    → step s ≡ next t
+    → lo ≤ s.pc
+    → s.pc < hi
+    → (s.pc % 4 ≡ 0 → t.pc % 4 ≡ 0)
+    → Reaches lo hi s t
+unfolding steps
+reach_step lo hi s t e h1 h2 keeps = (1, rw e refl, λ al. (at al, keeps al))
+  where
+    at :
+        s.pc % 4 ≡ 0
+        → (k : ℕ) (u : State) → k < 1
+        → steps k s ≡ next u
+        → (lo ≤ u.pc) × (u.pc < hi) × (u.pc % 4 ≡ 0)
+    at al zero u h q =
+        let same : s ≡ u = grind q in
+        subst (λ x. (lo ≤ x.pc) × (x.pc < hi) × (x.pc % 4 ≡ 0)) same (h1, h2, al)
+    at al (suc k) u h q = absurd omega
+
+-- a wider range of addresses
+pub reach_wider : (lo hi lo' hi' : ℕ) (s t : State)
+    → lo' ≤ lo
+    → hi ≤ hi'
+    → Reaches lo hi s t
+    → Reaches lo' hi' s t
+reach_wider lo hi lo' hi' s t h1 h2 a = (a.0, a.1,
+    λ al.
+      let w : Track lo hi a.0 s t = a.2 al in
+      (λ k u h e.
+          let r : (lo ≤ u.pc) × (u.pc < hi) × (u.pc % 4 ≡ 0) = w.0 k u h e in
+          (omega (r.0, h1), omega (r.1, h2), r.2),
+        w.1))
+
+pub loaded_split : (m : ℕ → ℕ) (a : ℕ) (xs ys : List ℕ)
+    → Loaded m a (xs ++ ys)
+    → Loaded m a xs × Loaded m (a + 4 * len xs) ys
+unfolding len
+loaded_split m a [] ys l = let e : a + 4 * 0 ≡ a = omega in (tt, rw e l)
+loaded_split m a (x ∷ xs) ys l =
+    let r : Loaded m (a + 4) xs × Loaded m (a + 4 + 4 * len xs) ys =
+      loaded_split m (a + 4) xs ys l.1 in
+    let e : a + 4 * suc (len xs) ≡ a + 4 + 4 * len xs = omega in ((l.0, r.0), rw e r.1)
+
+-- Registers up to X`lo` and from X18 up, the stack pointer, memory and the rights are as they were.
+-- (X`lo`+1 .. X17 and the flags are free.)
+pub record Same (lo : ℕ) (s t : State) : Type 0 where
+  pub low : (k : ℕ) → k ≤ lo → t.regs k ≡ s.regs k
+  pub high : (k : ℕ) → 17 < k → t.regs k ≡ s.regs k
+  pub sp : t.sp ≡ s.sp
+  pub mem : t.mem ≡ s.mem
+  pub may_read : t.may_read ≡ s.may_read
+  pub may_write : t.may_write ≡ s.may_write
+
+pub same_refl : (lo : ℕ) (s : State) → Same lo s s
+same_refl lo s = record {
+  low = λ k h. refl;
+  high = λ k h. refl;
+  sp = refl;
+  mem = refl;
+  may_read = refl;
+  may_write = refl;
+}
+
+pub same_trans : (lo : ℕ) (s t u : State) → Same lo s t → Same lo t u → Same lo s u
+same_trans lo s t u a b = record {
+  low = λ k h. b.low k h ∙ a.low k h;
+  high = λ k h. b.high k h ∙ a.high k h;
+  sp = b.sp ∙ a.sp;
+  mem = b.mem ∙ a.mem;
+  may_read = b.may_read ∙ a.may_read;
+  may_write = b.may_write ∙ a.may_write;
+}
+
+pub same_less : (lo lo' : ℕ) (s t : State) → lo' ≤ lo → Same lo s t → Same lo' s t
+same_less lo lo' s t h a = record {
+  low = λ k q. a.low k omega;
+  high = a.high;
+  sp = a.sp;
+  mem = a.mem;
+  may_read = a.may_read;
+  may_write = a.may_write;
+}
+
+pub same_set : (lo r v : ℕ) (s : State) → lo < r → r ≤ 17 → Same lo s (bump (set_reg r v s))
+unfolding bump set_reg
+same_set lo r v s h1 h2 = record {
+  low = λ k h. grind;
+  high = λ k h. grind;
+  sp = refl;
+  mem = refl;
+  may_read = refl;
+  may_write = refl;
+}
+
+pub same_flags : (lo : ℕ) (n z c v : Bool) (s : State) → Same lo s (bump (set_flags n z c v s))
+unfolding bump set_flags
+same_flags lo n z c v s = record {
+  low = λ k h. refl;
+  high = λ k h. refl;
+  sp = refl;
+  mem = refl;
+  may_read = refl;
+  may_write = refl;
+}
+
+-- The code, lying at the program counter of s, has run to its end, which is t, and on the way the program
+-- counter stayed inside the code.
+pub record Ran (code : List ℕ) (lo : ℕ) (s t : State) : Type 0 where
+  pub reaches : Reaches s.pc (s.pc + 4 * len code) s t
+  pub pc : t.pc ≡ s.pc + 4 * len code
+  pub same : Same lo s t
+
+pub ran_nil : (lo : ℕ) (s : State) → Ran [] lo s s
+unfolding len
+ran_nil lo s = record { reaches = reach_refl _ _ s; pc = omega; same = same_refl lo s }
+
+-- one plain instruction
+pub ran_one : (w lo : ℕ) (s t : State)
+    → word_at s.mem s.pc ≡ w
+    → plain_word w s ≡ next t
+    → Same lo s t
+    → Ran [ w ] lo s t
+unfolding len step
+ran_one w lo s t l e same = record {
+  reaches =
+      reach_step _ _ s t (rw l (word_keeps w s t e).0) omega omega
+        λ al. omega (al, (word_keeps w s t e).2);
+  pc = omega (word_keeps w s t e).2;
+  same = same;
+}
+
+-- one piece of code after another; the second is given the state the first ends in
+pub ran_append : (xs ys : List ℕ) (lo : ℕ) (s t u : State)
+    → Ran xs lo s t
+    → Ran ys lo t u
+    → Ran (xs ++ ys) lo s u
+ran_append xs ys lo s t u a b = record {
+  reaches =
+      reach_trans _ _ s t u (reach_wider _ _ _ _ s t omega (omega (len_append xs ys)) a.reaches)
+        (reach_wider _ _ _ _ t u (omega a.pc) (omega (a.pc, len_append xs ys)) b.reaches);
+  pc = omega (a.pc, b.pc, len_append xs ys);
+  same = same_trans lo s t u a.same b.same;
+}
+
+-- where the second piece lies, once the first has run
+pub loaded_next : (xs ys : List ℕ) (lo : ℕ) (s t : State)
+    → Loaded s.mem s.pc (xs ++ ys)
+    → Ran xs lo s t
+    → Loaded t.mem t.pc ys
+loaded_next xs ys lo s t l a = rw (a.same.mem, a.pc) (loaded_split s.mem s.pc xs ys l).1
+
+pub same_bump : (lo : ℕ) (s : State) → Same lo s (bump s)
+unfolding bump
+same_bump lo s = record {
+  low = λ k h. refl;
+  high = λ k h. refl;
+  sp = refl;
+  mem = refl;
+  may_read = refl;
+  may_write = refl;
+}
+
+pub same_pc : (lo a : ℕ) (s : State) → Same lo s (set_pc a s)
+unfolding set_pc
+same_pc lo a s = record {
+  low = λ k h. refl;
+  high = λ k h. refl;
+  sp = refl;
+  mem = refl;
+  may_read = refl;
+  may_write = refl;
+}
+
+pub ran_less :
+    (code : List ℕ) (lo lo' : ℕ) (s t : State) → lo' ≤ lo → Ran code lo s t → Ran code lo' s t
+ran_less code lo lo' s t h a = record {
+  reaches = a.reaches;
+  pc = a.pc;
+  same = same_less lo lo' s t h a.same;
+}
+
+pub by_zero :
+    (x : ℕ) (P : Type 0) → (x ≡ 0 → eqb x 0 ≡ true → P) → ((x ≡ 0 → ⊥) → eqb x 0 ≡ false → P) → P
+by_zero zero P a b = a refl refl
+by_zero (suc x) P a b = b (λ e. absurd (omega e)) grind
+
+pub len_fork :
+    (r : ℕ) (first second : List ℕ) → len (fork r first second) ≡ len first + len second + 2
+unfolding fork len
+len_fork r first second = omega (len_append first (enc_b (len second + 1) ∷ second))
+
+-- where the two sides of a fork and the jump between them lie
+pub fork_parts : (m : ℕ → ℕ) (a r : ℕ) (first second : List ℕ)
+    → Loaded m a (fork r first second)
+    → (word_at m a ≡ enc_cbz r (len first + 2))
+      × Loaded m (a + 4) first
+      × (word_at m (a + 4 + 4 * len first) ≡ enc_b (len second + 1))
+      × Loaded m (a + 4 * (len first + 2)) second
+unfolding fork
+fork_parts m a r first second l =
+    let p : Loaded m (a + 4) first
+        × Loaded m (a + 4 + 4 * len first) (enc_b (len second + 1) ∷ second) =
+      loaded_split m (a + 4) first (enc_b (len second + 1) ∷ second) l.1 in
+    let e : a + 4 + 4 * len first + 4 ≡ a + 4 * (len first + 2) = omega in
+    (l.0, p.0, p.1.0, rw (← e) p.1.1)
+
+-- A fork: test in Xr. If it is not zero, the first side runs from the next instruction and then the jump
+-- passes the second side; if it is zero, the second side runs. Either way the machine reaches a state with P.
+pub fork_runs : (lo hi r : ℕ) (first second : List ℕ) (s : State) (P : State → Type 0)
+    → lo ≤ s.pc
+    → s.pc + 4 * (len first + len second + 2) ≤ hi
+    → r ≤ 30
+    → s.regs r < 2 ^ 64
+    → len first + 2 < 2 ^ 18
+    → len second + 1 < 2 ^ 25
+    → s.pc + 4 * (len first + len second + 2) < 2 ^ 64
+    → word_at s.mem s.pc ≡ enc_cbz r (len first + 2)
+    → ((s.regs r ≡ 0 → ⊥)
+        → (u : State) × Reaches lo hi (bump s) u
+          × (u.pc ≡ s.pc + 4 + 4 * len first)
+          × (word_at u.mem u.pc ≡ enc_b (len second + 1))
+          × P (set_pc (u.pc + 4 * (len second + 1)) u))
+    → (s.regs r ≡ 0 → (u : State) × Reaches lo hi (set_pc (s.pc + 4 * (len first + 2)) s) u × P u)
+    → (t : State) × Reaches lo hi s t × P t
+unfolding set_pc bump
+fork_runs lo hi r first second s P lows top h b n1 n2 fits l nonzero is_zero =
+    let st : step s
+        ≡ next (cond (eqb (s.regs r) 0) (set_pc (s.pc + 4 * (len first + 2)) s) (bump s)) =
+      step_cbz r (len first + 2) s h n1 l b omega in
+    by_zero (s.regs r) ((t : State) × Reaches lo hi s t × P t)
+      (λ z e.
+        let side : (u : State) × Reaches lo hi (set_pc (s.pc + 4 * (len first + 2)) s) u × P u =
+          is_zero z in
+        (side.0,
+          reach_trans lo hi s _ side.0
+            (reach_step lo hi s _ (st ∙ rw e refl) lows omega λ al. omega al) side.1,
+          side.2))
+      λ nz e.
+        let side : (u : State) × Reaches lo hi (bump s) u
+            × (u.pc ≡ s.pc + 4 + 4 * len first)
+            × (word_at u.mem u.pc ≡ enc_b (len second + 1))
+            × P (set_pc (u.pc + 4 * (len second + 1)) u) =
+          nonzero nz in
+        let u : State = side.0 in
+        let jump : step u ≡ next (set_pc (u.pc + 4 * (len second + 1)) u) =
+          step_b (len second + 1) u n2 side.3 (omega (side.2, fits)) in
+        (set_pc (u.pc + 4 * (len second + 1)) u,
+          reach_trans lo hi s (bump s) _
+            (reach_step lo hi s _ (st ∙ rw e refl) lows omega λ al. omega al)
+            (reach_trans lo hi (bump s) u _ side.1 (
+              reach_step lo hi u _ jump (omega (side.2, lows)) (omega (side.2, top))
+                λ al. omega al)),
+          side.4)
+
+-- No address from lo up to hi may be written.
+abbrev pub Sealed : (may_write : ℕ → Bool) (lo hi : ℕ) → Type 0
+Sealed may_write lo hi = (x : ℕ) → lo ≤ x → x < hi → may_write x ≡ false
+
+pub text_kept : (code : List ℕ) (m m' : ℕ → ℕ) (a lo hi : ℕ)
+    → Loaded m a code
+    → ((x : ℕ) → lo ≤ x → x < hi → m' x ≡ m x)
+    → lo ≤ a
+    → a + 4 * len code ≤ hi
+    → Loaded m' a code
+unfolding len
+text_kept [] m m' a lo hi l keep h1 h2 = tt
+text_kept (w ∷ ws) m m' a lo hi l keep h1 h2 =
+    (word_same m m' a (keep a omega omega) (keep (a + 1) omega omega) (keep (a + 2) omega omega)
+          (keep (a + 3) omega omega)
+        ∙ l.0,
+      text_kept ws m m' (a + 4) lo hi l.1 keep omega omega)
+
+-- A loop: while Xr is not zero, the body. `I k u` is what holds at the head of the loop with k rounds to go;
+-- it must not depend on the program counter. Each round keeps the text.
+pub loop_runs : (body : List ℕ) (I : ℕ → State → Type 0) (lo hi r : ℕ)
+    → r ≤ 30
+    → len body + 2 < 2 ^ 18
+    → hi < 2 ^ 64
+    → ((k : ℕ) (u : State) (a : ℕ) → I k u → I k (set_pc a u))
+    → ((k : ℕ) (u : State) → I k u → (u.regs r ≡ k) × (k < 2 ^ 64))
+    → ((k : ℕ) (u : State)
+        → I (suc k) u
+        → Loaded u.mem (u.pc + 4) body
+        → lo ≤ u.pc
+        → u.pc + 4 * (len body + 2) ≤ hi
+        → (v : State) × Reaches lo hi (bump u) v
+          × (v.pc ≡ u.pc + 4 + 4 * len body)
+          × I k v
+          × ((x : ℕ) → lo ≤ x → x < hi → v.mem x ≡ u.mem x))
+    → (n : ℕ) (s : State) → I n s
+    → Loaded s.mem s.pc (loop r body)
+    → lo ≤ s.pc
+    → s.pc + 4 * (len body + 2) ≤ hi
+    → (t : State) × Reaches lo hi s t × (t.pc ≡ s.pc + 4 * (len body + 2)) × I 0 t
+unfolding loop bump set_pc len
+loop_runs body I lo hi r hr small ends moved count iter zero s inv l lows top =
+    let c : (s.regs r ≡ 0) × (0 < 2 ^ 64) = count 0 s inv in
+    let st : step s
+        ≡ next (cond (eqb (s.regs r) 0) (set_pc (s.pc + 4 * (len body + 2)) s) (bump s)) =
+      step_cbz r (len body + 2) s hr small l.0 (omega c.0) omega in
+    let t : State = set_pc (s.pc + 4 * (len body + 2)) s in
+    (t, reach_step lo hi s t (st ∙ rw c.0 refl) lows omega λ al. omega al, refl,
+      moved 0 s (s.pc + 4 * (len body + 2)) inv)
+loop_runs body I lo hi r hr small ends moved count iter (suc n) s inv l lows top =
+    let c : (s.regs r ≡ suc n) × (suc n < 2 ^ 64) = count (suc n) s inv in
+    let st : step s
+        ≡ next (cond (eqb (s.regs r) 0) (set_pc (s.pc + 4 * (len body + 2)) s) (bump s)) =
+      step_cbz r (len body + 2) s hr small l.0 (omega (c.0, c.1)) omega in
+    let nz : eqb (s.regs r) 0 ≡ false = rw c.0 grind in
+    let back : ℕ = len body + 1 in
+    let parts : Loaded s.mem (s.pc + 4) body
+        × Loaded s.mem (s.pc + 4 + 4 * len body) [ enc_back back ] =
+      loaded_split s.mem (s.pc + 4) body [ enc_back back ] l.1 in
+    let round : (v : State) × Reaches lo hi (bump s) v
+        × (v.pc ≡ s.pc + 4 + 4 * len body)
+        × I n v
+        × ((x : ℕ) → lo ≤ x → x < hi → v.mem x ≡ s.mem x) =
+      iter n s inv parts.0 lows top in
+    let v : State = round.0 in
+    let jump : Loaded v.mem (s.pc + 4 + 4 * len body) [ enc_back back ] =
+      text_kept [ enc_back back ] s.mem v.mem (s.pc + 4 + 4 * len body) lo hi parts.1 round.4 omega
+        omega in
+    let w : State = set_pc (v.pc - 4 * back) v in
+    let sb : step v ≡ next w =
+      step_back back v omega omega (rw round.2 jump.0) (omega round.2) (omega round.2) in
+    let wpc : w.pc ≡ s.pc = omega round.2 in
+    let lw : Loaded w.mem w.pc (loop r body) = rw wpc (
+      text_kept (loop r body) s.mem v.mem s.pc lo hi l round.4 lows
+        (omega (len_append body [ enc_back back ]))) in
+    let rest : (t : State) × Reaches lo hi w t × (t.pc ≡ w.pc + 4 * (len body + 2)) × I 0 t =
+      loop_runs body I lo hi r hr small ends moved count iter n w
+        (moved n v (v.pc - 4 * back) round.3) lw (omega wpc) (omega wpc) in
+    (rest.0,
+      reach_trans lo hi s (bump s) rest.0
+        (reach_step lo hi s (bump s) (st ∙ rw nz refl) lows omega λ al. omega al)
+        (reach_trans lo hi (bump s) v rest.0 round.1 (
+          reach_trans lo hi v w rest.0
+            (reach_step lo hi v w sb (omega (round.2, lows)) (omega (round.2, top)) λ al. omega al)
+            rest.1)),
+      omega (rest.2, wpc), rest.3)
+
+-- one plain instruction that sets a register
+pub one_set : (w lo r v : ℕ) (s : State)
+    → Loaded s.mem s.pc [ w ]
+    → lo < r
+    → r ≤ 17
+    → plain_word w s ≡ next (bump (set_reg r v s))
+    → Ran [ w ] lo s (bump (set_reg r v s))
+one_set w lo r v s l h1 h2 e = ran_one w lo s _ l.0 e (same_set lo r v s h1 h2)
+
+pub got : (r v : ℕ) (s : State) → (bump (set_reg r v s)).regs r ≡ v
+unfolding bump set_reg
+got r v s = grind
+
+pub kept : (r v k : ℕ) (s : State) → (k < r) → (bump (set_reg r v s)).regs k ≡ s.regs k
+unfolding bump set_reg
+kept r v k s h = grind
+
+pub kept_other : (r v k : ℕ) (s : State) → r < k → (bump (set_reg r v s)).regs k ≡ s.regs k
+unfolding bump set_reg
+kept_other r v k s h = grind
+
+-- a plain word at the program counter that completes is a step
+pub plain_step :
+    (w : ℕ) (s t : State) → word_at s.mem s.pc ≡ w → plain_word w s ≡ next t → step s ≡ next t
+unfolding step
+plain_step w s t l e = rw l (word_keeps w s t e).0
+
+-- a run over a list of words that lies at the program counter stays inside the list
+pub reach_run : (ws : List ℕ) (s t : State)
+    → Loaded s.mem s.pc ws
+    → run ws s ≡ some t
+    → Reaches s.pc (s.pc + 4 * len ws) s t
+unfolding run len
+reach_run [] s t l h =
+    let same : s ≡ t = grind h in
+    subst (λ x. Reaches s.pc (s.pc + 4 * 0) s x) same (reach_refl _ _ s)
+reach_run (w ∷ ws) s t l h = go (plain_word w s) refl λ u. reach_run ws u t
+  where
+    go : (o : Outcome)
+        → plain_word w s ≡ o
+        → ((u : State)
+            → Loaded u.mem u.pc ws
+            → run ws u ≡ some t
+            → Reaches u.pc (u.pc + 4 * len ws) u t)
+        → Reaches s.pc (s.pc + 4 * suc (len ws)) s t
+    go (next u) e ih =
+        let k : (step s ≡ next u) × (u.mem ≡ s.mem) × (u.pc ≡ s.pc + 4) =
+          (plain_step w s u l.0 e, (word_keeps w s u e).1, (word_keeps w s u e).2) in
+        let rest : Reaches u.pc (u.pc + 4 * len ws) u t =
+          ih u (rw (k.1, k.2) l.1) (sym (run_cons w ws s u e) ∙ h) in
+        reach_trans _ _ s u t (reach_step _ _ s u k.0 omega omega λ al. omega al)
+          (reach_wider _ _ _ _ u t (omega k.2) (omega k.2) rest)
+    go (trap i u) e ih = absurd grind
+    go stuck e ih = absurd grind
+    go (fault a u) e ih = absurd grind
+
+-- code that has run, inside a wider range
+pub ran_in : (code : List ℕ) (d lo hi : ℕ) (s t : State)
+    → Ran code d s t
+    → lo ≤ s.pc
+    → t.pc ≤ hi
+    → Reaches lo hi s t
+ran_in code d lo hi s t a h1 h2 = reach_wider _ _ lo hi s t h1 (omega (a.pc, h2)) a.reaches

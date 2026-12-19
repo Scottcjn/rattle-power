@@ -1,0 +1,8 @@
+mutant 18 (shift_low r = Arith Addc r r r false false ∷ Arith Addc (r + 1) (r + 1) (r + 1) false false): check exit 1; commands whose bytes differ: 34; exit programs whose status differs: 0
+mutant 19 (      ∷ Arith Mulld (r + 8) (r + 2) (r + 8) false false): check exit 1; commands whose bytes differ: 104; exit programs whose status differs: 0
+mutant 20 (      ∷ Arith Subf (r + 5) (r + 3) (r + 5) false false): check exit 1; commands whose bytes differ: 71; exit programs whose status differs: 0
+mutant 21 (      ∷ Arith Addc (r + 5) (r + 5) (r + 8) false false): check exit 1; commands whose bytes differ: 99; exit programs whose status differs: 0
+mutant 22 (long_source high base = base): check exit 1; commands whose bytes differ: 34; exit programs whose status differs: 0
+mutant 23 (Addi (r + 5) 0 0 ∷ Addi (r + 6) 0 127): check exit 1; commands whose bytes differ: 66; exit programs whose status differs: 0
+mutant 24 (      ∷ Addi r r 0): check exit 1; commands whose bytes differ: 58; exit programs whose status differs: 0
+mutant 25 (    Arith Subfc (r + 4) (r + 4) (r + 2) false false): check exit 1; commands whose bytes differ: 102; exit programs whose status differs: 0

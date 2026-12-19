@@ -1,0 +1,20 @@
+--- a/antt/crates/antt-elab/src/session/checking.rs	2026-12-18 20:49:59.200487832 -0600
++++ b/antt/crates/antt-elab/src/session/checking.rs	2026-12-18 20:49:59.224406253 -0600
+@@ -1353,10 +1353,14 @@
+         // (Where the process grows: a line at each module's turn before which it has grown by 256 MB or more since the last such line.
+         // Where there is no /proc, none.)
+         if self.cache_debug {
+-            let resident = std::fs::read_to_string("/proc/self/statm")
++            // (VmRSS is in kB whatever the page size; statm counts pages, which are 64 KiB on POWER and on some Arm kernels)
++            let resident = std::fs::read_to_string("/proc/self/status")
+                 .ok()
+-                .and_then(|s| s.split_whitespace().nth(1)?.parse::<usize>().ok())
+-                .map_or(0, |pages| pages * 4096 / (1 << 20));
++                .and_then(|s| {
++                    let line = s.lines().find_map(|l| l.strip_prefix("VmRSS:"))?;
++                    line.split_whitespace().next()?.parse::<usize>().ok()
++                })
++                .map_or(0, |kib| kib / 1024);
+             if resident >= graph.told.grown_to.get() + 256 {
+                 graph.told.grown_to.set(resident);
+                 let by_need = (self.loader.as_ref()).map_or_else(Default::default, ByNeedTold::of);

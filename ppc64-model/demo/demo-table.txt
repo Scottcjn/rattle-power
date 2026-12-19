@@ -1,0 +1,193 @@
+command: (then (fill_bytes (above 16) (number 167) (number 24)) (then (copy 8 (below 32) (above 60)) (store Bits64 (below 8) (binary add (long_quotient low (load Bits64 (below 32)) (number 3) (number 1000003) (number 0)) (choose (compare_bytes (above 16) (below 32) (number 8)) (number 7) (number 100))))))
+word: (binary remainder (load Bits64 (below 8)) (number 251))
+registers of the command: 10 (the theorem asks at most 10); height of the word: 3 (at most 10)
+status that AnTT computes from Rattle's `value` and `after`: 186 (exit status 186)
+the same code over the other data (demo-other.elf): status 100 (exit status 100)
+file: 33024 bytes; pages: both segments have alignment 0x10000 (64 KiB), and their addresses
+0x10000000 and 0x10020000 and file offset 0 are multiples of it
+
+  offset    bytes  from                                 what
+       0       64  by hand                              ELF header (class 64, little-endian, EXEC, machine 21, entry 0x100000b0)
+      64       56  by hand                              program header: PT_LOAD, read and execute, file offset 0 at 0x10000000, alignment 0x10000
+     120       56  by hand                              program header: PT_LOAD, read and write, file offset 0 at 0x10020000, alignment 0x10000
+     176       24  by hand                              six words: registers 31, 30, 13 := 0x10028080, 0x10028040, 0x10028000
+     200      680  compiler; command_runs and word_runs the command's code and the word's code into register 3 (170 words)
+     880        8  compiler; program_exits_with         li 0, 234 and sc
+     888    31880  by hand                              zero bytes
+   32768      256  by hand                              the 256 bytes of data, at 0x10028000 in the second mapping
+
+bytes from the compiler whose run the theorems are about: 688 of 33024; by hand: 32336 (of which 31880 zero bytes and 256 data)
+
+instruction words:
+  0x100000c8: 3c600000  addis
+  0x100000cc: 60630000  ori
+  0x100000d0: 786307c6  rld*
+  0x100000d4: 64630000  oris
+  0x100000d8: 60630010  ori
+  0x100000dc: 7c63fa14  add
+  0x100000e0: 3c800000  addis
+  0x100000e4: 60840000  ori
+  0x100000e8: 788407c6  rld*
+  0x100000ec: 64840000  oris
+  0x100000f0: 608400a7  ori
+  0x100000f4: 3ca00000  addis
+  0x100000f8: 60a50000  ori
+  0x100000fc: 78a507c6  rld*
+  0x10000100: 64a50000  oris
+  0x10000104: 60a50018  ori
+  0x10000108: 28250000  cmpli
+  0x1000010c: 40820008  bc
+  0x10000110: 48000014  b
+  0x10000114: 98830000  stb
+  0x10000118: 38630001  addi
+  0x1000011c: 38a5ffff  addi
+  0x10000120: 4bffffe8  b
+  0x10000124: 3c600000  addis
+  0x10000128: 60630000  ori
+  0x1000012c: 786307c6  rld*
+  0x10000130: 64630000  oris
+  0x10000134: 60630020  ori
+  0x10000138: 7c63f850  subf
+  0x1000013c: 3c800000  addis
+  0x10000140: 60840000  ori
+  0x10000144: 788407c6  rld*
+  0x10000148: 64840000  oris
+  0x1000014c: 6084003c  ori
+  0x10000150: 7c84fa14  add
+  0x10000154: 3ca00000  addis
+  0x10000158: 60a50000  ori
+  0x1000015c: 78a507c6  rld*
+  0x10000160: 64a50000  oris
+  0x10000164: 60a50008  ori
+  0x10000168: 28250000  cmpli
+  0x1000016c: 40820008  bc
+  0x10000170: 4800001c  b
+  0x10000174: 88c40000  lbz
+  0x10000178: 98c30000  stb
+  0x1000017c: 38630001  addi
+  0x10000180: 38840001  addi
+  0x10000184: 38a5ffff  addi
+  0x10000188: 4bffffe0  b
+  0x1000018c: 3c600000  addis
+  0x10000190: 60630000  ori
+  0x10000194: 786307c6  rld*
+  0x10000198: 64630000  oris
+  0x1000019c: 60630008  ori
+  0x100001a0: 7c63f850  subf
+  0x100001a4: 3c800000  addis
+  0x100001a8: 60840000  ori
+  0x100001ac: 788407c6  rld*
+  0x100001b0: 64840000  oris
+  0x100001b4: 60840020  ori
+  0x100001b8: 7c84f850  subf
+  0x100001bc: e8840000  ld
+  0x100001c0: 3ca00000  addis
+  0x100001c4: 60a50000  ori
+  0x100001c8: 78a507c6  rld*
+  0x100001cc: 64a50000  oris
+  0x100001d0: 60a50003  ori
+  0x100001d4: 3cc00000  addis
+  0x100001d8: 60c60000  ori
+  0x100001dc: 78c607c6  rld*
+  0x100001e0: 64c6000f  oris
+  0x100001e4: 60c64243  ori
+  0x100001e8: 3ce00000  addis
+  0x100001ec: 60e70000  ori
+  0x100001f0: 78e707c6  rld*
+  0x100001f4: 64e70000  oris
+  0x100001f8: 60e70000  ori
+  0x100001fc: 39000000  addi
+  0x10000200: 39200000  addi
+  0x10000204: 39400080  addi
+  0x10000208: 282a0000  cmpli
+  0x1000020c: 40820008  bc
+  0x10000210: 48000044  b
+  0x10000214: 7c842014  addc
+  0x10000218: 7ca52914  adde
+  0x1000021c: 7d084114  adde
+  0x10000220: 7d294914  adde
+  0x10000224: 7d064010  subfc
+  0x10000228: 7d274910  subfe
+  0x1000022c: 7d8c6110  subfe
+  0x10000230: 7d8c00d0  neg
+  0x10000234: 7c8c2050  subf
+  0x10000238: 38840001  addi
+  0x1000023c: 7d6661d2  mulld
+  0x10000240: 7d8761d2  mulld
+  0x10000244: 7d085814  addc
+  0x10000248: 7d296114  adde
+  0x1000024c: 394affff  addi
+  0x10000250: 4bffffb8  b
+  0x10000254: 7c842378  or
+  0x10000258: 3ca00000  addis
+  0x1000025c: 60a50000  ori
+  0x10000260: 78a507c6  rld*
+  0x10000264: 64a50000  oris
+  0x10000268: 60a50010  ori
+  0x1000026c: 7ca5fa14  add
+  0x10000270: 3cc00000  addis
+  0x10000274: 60c60000  ori
+  0x10000278: 78c607c6  rld*
+  0x1000027c: 64c60000  oris
+  0x10000280: 60c60020  ori
+  0x10000284: 7cc6f850  subf
+  0x10000288: 3ce00000  addis
+  0x1000028c: 60e70000  ori
+  0x10000290: 78e707c6  rld*
+  0x10000294: 64e70000  oris
+  0x10000298: 60e70008  ori
+  0x1000029c: 7ca53a14  add
+  0x100002a0: 7cc63a14  add
+  0x100002a4: 39000000  addi
+  0x100002a8: 28270000  cmpli
+  0x100002ac: 40820008  bc
+  0x100002b0: 48000030  b
+  0x100002b4: 38a5ffff  addi
+  0x100002b8: 38c6ffff  addi
+  0x100002bc: 89250000  lbz
+  0x100002c0: 89460000  lbz
+  0x100002c4: 7c295040  cmpl
+  0x100002c8: 3920ffff  addi
+  0x100002cc: 39400001  addi
+  0x100002d0: 7d09401e  isel
+  0x100002d4: 7d0a405e  isel
+  0x100002d8: 38e7ffff  addi
+  0x100002dc: 4bffffcc  b
+  0x100002e0: 7d054378  or
+  0x100002e4: 28250000  cmpli
+  0x100002e8: 40820008  bc
+  0x100002ec: 4800001c  b
+  0x100002f0: 3ca00000  addis
+  0x100002f4: 60a50000  ori
+  0x100002f8: 78a507c6  rld*
+  0x100002fc: 64a50000  oris
+  0x10000300: 60a50007  ori
+  0x10000304: 48000018  b
+  0x10000308: 3ca00000  addis
+  0x1000030c: 60a50000  ori
+  0x10000310: 78a507c6  rld*
+  0x10000314: 64a50000  oris
+  0x10000318: 60a50064  ori
+  0x1000031c: 7c842a14  add
+  0x10000320: f8830000  std
+  0x10000324: 3c600000  addis
+  0x10000328: 60630000  ori
+  0x1000032c: 786307c6  rld*
+  0x10000330: 64630000  oris
+  0x10000334: 60630008  ori
+  0x10000338: 7c63f850  subf
+  0x1000033c: e8630000  ld
+  0x10000340: 3c800000  addis
+  0x10000344: 60840000  ori
+  0x10000348: 788407c6  rld*
+  0x1000034c: 64840000  oris
+  0x10000350: 608400fb  ori
+  0x10000354: 7ca32392  divdu
+  0x10000358: 7ca521d2  mulld
+  0x1000035c: 7c651850  subf
+  0x10000360: 3c000000  addis
+  0x10000364: 60000000  ori
+  0x10000368: 780007c6  rld*
+  0x1000036c: 64000000  oris
+  0x10000370: 600000ea  ori
+  0x10000374: 44000002  sc

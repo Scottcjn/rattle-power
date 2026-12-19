@@ -1,0 +1,214 @@
+diff -ruN -x build upstream/rattle/bootstrap/proof/src/Activation/Accesses.antt scratch-d/rattle/bootstrap/proof/src/Activation/Accesses.antt
+--- upstream/rattle/bootstrap/proof/src/Activation/Accesses.antt
++++ scratch-d/rattle/bootstrap/proof/src/Activation/Accesses.antt
+@@ -3,6 +3,7 @@
+ 
+ -- MIR's operation on memory goes first, and lets the code touch those bytes.
+ 
++from RattleLanguage.Target use page_is_large
+ from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+ from Rattle.assembler.specs.Lemmas.Running use
+     From, Goal, assume_valid, state_of, the_processor, use_memory
+@@ -241,7 +242,7 @@
+     → AreMirs memory address size
+     → 0 < size
+     → address + size < 2 ^ 47
+-mirs_are_low {address} {size} well_formed are_mirs is_positive = omega only (is_positive,
++mirs_are_low {address} {size} well_formed are_mirs is_positive = omega only (is_positive, page_is_large,
+     well_formed.is_mapped (address + size - 1) (
+       grind_qf only
+         (are_mirs.each (address + size - 1) (omega only is_positive) (omega only is_positive))))
+diff -ruN -x build upstream/rattle/bootstrap/proof/src/Activation/Changes.antt scratch-d/rattle/bootstrap/proof/src/Activation/Changes.antt
+--- upstream/rattle/bootstrap/proof/src/Activation/Changes.antt
++++ scratch-d/rattle/bootstrap/proof/src/Activation/Changes.antt
+@@ -3,6 +3,7 @@
+ 
+ -- Which bytes are the function's, and what may change in them.
+ 
++from RattleLanguage.Target use page_is_large
+ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+ from Rattle.assembler.specs.Instructions use Rsp
+ from Rattle.assembler.specs.Loaded use Linked
+@@ -72,7 +73,7 @@
+         has_frame = omega only bounds;
+         has_return = omega only bounds;
+         is_inside = bounds.2;
+-        is_low = omega only (bounds, mapped);
++        is_low = omega only (bounds, mapped, page_is_large);
+         has_plan = omega only this.is_planned.is_ordered;
+       }
+ 
+diff -ruN -x build upstream/rattle/bootstrap/proof/src/Control/Atomics/Locked.antt scratch-d/rattle/bootstrap/proof/src/Control/Atomics/Locked.antt
+--- upstream/rattle/bootstrap/proof/src/Control/Atomics/Locked.antt
++++ scratch-d/rattle/bootstrap/proof/src/Control/Atomics/Locked.antt
+@@ -3,6 +3,7 @@
+ 
+ -- One instruction makes each atomic operation.
+ 
++from RattleLanguage.Target use page_is_large
+ from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+ from Rattle.assembler.specs.Follows use Allows, Suits, range_of
+ from Rattle.assembler.specs.Instructions use
+@@ -246,7 +247,7 @@
+             || in_range this.host.setting.stack (pointer.address + 0)
+             || is_outside_mir this.host.setting (pointer.address + 0))
+           (any_at (has_byte (pointer.address + 0)) shared first_id first has_first starts)) in
+-      (grind_qf only (was_required _ is_aligned), omega only (is_mapped.1, is_word),
++      (grind_qf only (was_required _ is_aligned), omega only (is_mapped.1, is_word, page_is_large),
+         λ i inside.
+           let (id, part, _, has_part, covers, is_byte) = found i inside in
+           let is_small : bytes (pointer.address + i) % 256 ≡ bytes (pointer.address + i) =
+diff -ruN -x build upstream/rattle/bootstrap/proof/src/Control/Entering.antt scratch-d/rattle/bootstrap/proof/src/Control/Entering.antt
+--- upstream/rattle/bootstrap/proof/src/Control/Entering.antt
++++ scratch-d/rattle/bootstrap/proof/src/Control/Entering.antt
+@@ -8,6 +8,7 @@
+ pub mod Start
+ pub mod Opening
+ pub mod Receiving
++from RattleLanguage.Target use page_is_large
+ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+ from Rattle.assembler.specs.Follows use core_of
+ from Rattle.assembler.specs.Instructions use Alu, Cmp, Jump, JumpIf, Lea, Less, R15, Rax, Reg, Rsp
+@@ -296,7 +297,7 @@
+                     λ passes.
+                       let (has_room, lowered) =
+                         has_room_if (first.register Rsp) (first.register R15) size _
+-                          (omega only (bounds, mapped, planned.is_planned.is_ordered))
++                          (omega only (bounds, mapped, planned.is_planned.is_ordered, page_is_large))
+                           (lowers size first) passes in
+                       begins planned λ has_result typed.
+                         let entered : Entered host site start is_entry planned = record {
+diff -ruN -x build upstream/rattle/bootstrap/proof/src/Machine/X64/Steps.antt scratch-d/rattle/bootstrap/proof/src/Machine/X64/Steps.antt
+--- upstream/rattle/bootstrap/proof/src/Machine/X64/Steps.antt
++++ scratch-d/rattle/bootstrap/proof/src/Machine/X64/Steps.antt
+@@ -3,6 +3,7 @@
+ 
+ -- One instruction at a time.
+ 
++from RattleLanguage.Target use page_is_large
+ from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+ from Rattle.assembler.specs.Follows use Allows
+ from Rattle.assembler.specs.Instructions use
+@@ -85,15 +86,16 @@
+   mod _ {bytes : ℕ → ℕ} (well_formed : IsWellFormed runner.setting w.memory bytes) where
+     pub readable_is_low : (address : ℕ) → may_read w address ≡ true → address + 4096 < 2 ^ 47
+     readable_is_low address can_read =
+-        (well_formed.is_mapped address (
++        omega only (page_is_large, (well_formed.is_mapped address (
+           by_test (any (λ (it : Block). has_byte address it && not it.writable) w.memory)
+             (λ is_constant.
+               let (id, it, is_at, has_it) = any_found _ w.memory is_constant in
+               grind_qf only (any_at (has_byte address) w.memory id it is_at (grind_qf only has_it)))
+-            λ is_not. grind_qf only (is_not, can_read))).1
++            λ is_not. grind_qf only (is_not, can_read))).1)
+ 
+     pub writable_is_low : (address : ℕ) → may_write address ≡ true → address + 4096 < 2 ^ 47
+-    writable_is_low address can_write = (well_formed.is_mapped address (grind_qf only can_write)).1
++    writable_is_low address can_write =
++        omega only (page_is_large, (well_formed.is_mapped address (grind_qf only can_write)).1)
+ 
+     allows :
+         (access : Option Access) → HasBytes access → MayAccess access → Allows (rights_of w) access
+diff -ruN -x build upstream/rattle/compiler/backend/refinement/function/src/Proofs/Frame.antt scratch-d/rattle/compiler/backend/refinement/function/src/Proofs/Frame.antt
+--- upstream/rattle/compiler/backend/refinement/function/src/Proofs/Frame.antt
++++ scratch-d/rattle/compiler/backend/refinement/function/src/Proofs/Frame.antt
+@@ -3,6 +3,7 @@
+ 
+ -- What a function has done to memory since it started, and how each of its moves keeps that.
+ 
++from RattleLanguage.Target use page_is_large
+ from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+ from RattleFunction.Agreement use
+     Agree, Encodes, IsPublic, IsWellFormed, MayBecome, block_is, has_byte, is_own, is_private,
+@@ -202,7 +203,7 @@
+       → 0 < address × address < 2 ^ 47
+   stack_is_low memory _ address well_formed on_stack =
+       let mapped = well_formed.is_mapped address (grind_qf only on_stack) in
+-      (omega mapped.0, omega mapped.1)
++      (omega (mapped.0, page_is_large), omega (mapped.1, page_is_large))
+ 
+ -- ## Frames
+ 
+diff -ruN -x build upstream/rattle/compiler/backend/refinement/threads/src/Proofs/Sharing/Pictured.antt scratch-d/rattle/compiler/backend/refinement/threads/src/Proofs/Sharing/Pictured.antt
+--- upstream/rattle/compiler/backend/refinement/threads/src/Proofs/Sharing/Pictured.antt
++++ scratch-d/rattle/compiler/backend/refinement/threads/src/Proofs/Sharing/Pictured.antt
+@@ -3,6 +3,7 @@
+ 
+ -- A thread changes one block in the same way in its picture and in memory.
+ 
++from RattleLanguage.Target use page_is_large
+ from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+ from RattleFunction.Agreement use
+     IsWellFormed, block_is, has_byte, is_outside_mir, is_own, is_private, is_real, is_visible,
+@@ -61,7 +62,8 @@
+       → has_byte address (block_at memory id) ≡ true
+       → 4096 ≤ address × address + 4096 < 2 ^ 47
+   pictured_is_low id address has =
+-      well_formed.is_mapped address (rw (some_has memory id address has))
++      let mapped = well_formed.is_mapped address (rw (some_has memory id address has)) in
++      (omega (mapped.0, page_is_large), omega (mapped.1, page_is_large))
+ 
+   record IsFine (block : Block) : Type 0 where
+     is_low :
+diff -ruN -x build upstream/rattle/logic/semantics/language/src/Target.antt scratch-d/rattle/logic/semantics/language/src/Target.antt
+--- upstream/rattle/logic/semantics/language/src/Target.antt
++++ scratch-d/rattle/logic/semantics/language/src/Target.antt
+@@ -3,7 +3,7 @@
+ -- What the semantics needs to know about a processor. A proof has to hold on every target that its
+ -- crate supports.
+ 
+-from Prim.Native.Nat use Ordering, min, ℕ, ◌-◌, ◌/◌, ◌^◌
++from Prim.Native.Nat use Ordering, min, ℕ, ◌-◌, ◌/◌, ◌^◌, ◌≤◌
+ from Prim.Native.String use String, compare
+ from RattleLanguage.Syntax use
+     BinaryOp, IntTy, Intrinsic, addr, atomic_load, atomic_store, black_box, compare_exchange,
+@@ -42,6 +42,14 @@
+   pub has_threads : Bool
+   pub has_thread_locals : Bool
+ 
++-- EXPERIMENT (ppc64-model round 8): the page size as a number that nothing can compute
++pub the_page_size : ℕ
++the_page_size = 4096
++
++pub page_is_large : 4096 ≤ the_page_size
++unfolding the_page_size
++page_is_large = omega
++
+ abbrev pub x86_64 : Target
+ x86_64 = record {
+   pointer_size = bits64;
+@@ -51,7 +59,7 @@
+   endianness = little_endian;
+   max_atomic_size = 8;
+   has_fetch = λ _ _. false;
+-  page_size = 4096;
++  page_size = the_page_size;
+   has_system_calls = true;
+   has_mapping = true;
+   has_threads = true;
+diff -ruN -x build upstream/rattle/third_party/minirust/logic/semantics/language/src/Target.antt scratch-d/rattle/third_party/minirust/logic/semantics/language/src/Target.antt
+--- upstream/rattle/third_party/minirust/logic/semantics/language/src/Target.antt
++++ scratch-d/rattle/third_party/minirust/logic/semantics/language/src/Target.antt
+@@ -42,6 +42,13 @@
+   pub has_threads : Bool
+   pub has_thread_locals : Bool
+ 
++-- EXPERIMENT (ppc64-model round 8): the page size as a number that nothing can compute
++pub the_page_size : ℕ
++the_page_size = 4096
++
++pub page_is_large : 4096 ≤ the_page_size
++page_is_large = omega
++
+ abbrev pub x86_64 : Target
+ x86_64 = record {
+   pointer_size = bits64;
+@@ -51,7 +58,7 @@
+   endianness = little_endian;
+   max_atomic_size = 8;
+   has_fetch = λ _ _. false;
+-  page_size = 4096;
++  page_size = the_page_size;
+   has_system_calls = true;
+   has_mapping = true;
+   has_threads = true;

@@ -1,0 +1,58 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- A statement of "the code of a command does what the command means" that names no processor: upstream's
+-- `Performs` (bootstrap/proof/src/Machine/Commands/Theorem.antt) with its x86 parts made parameters.
+-- Upstream's `Performs` is `Runs goal code from s (Ends ...)`, and `Runs`, `From`, `Station`, `IsAt` are
+-- over the x86 `Core`, `Register` and `Linked`. Here the same shape is said with `Reaches processor setting`
+-- of RattleFunction.Simulation, for any `Processor`; what a backend must supply is the record `Backend`.
+-- This file is a definition only and imports nothing of any one processor.
+from Prim.Native.Nat use ℕ, ◌≤◌
+from RattleFunction.Processor use Cpu, Image, Processor, Setting
+from RattleFunction.Simulation use Reaches, State
+from RattleMini.Item use Places
+from RattleMini.Words use Command
+from RattleMiniProof.Machine.Meaning use CanRun, Frame, Rights, after
+from std.Path use ◌≡◌
+
+-- What a backend for a processor supplies about the word language.
+pub record Backend (processor : Processor) : Type 1 where
+  pub Code : Type 0
+  -- the code of a command, given where the items are
+  pub code : Places → Command → Code
+  -- the image's code holds this code from this address, and where it ends
+  pub Placed : Image → Code → (from : ℕ) → Type 0
+  pub past : Code → (from : ℕ) → ℕ
+  -- What the backend asks of the frame and of the command's rights in a state of the two sides: what it
+  -- keeps for itself is outside them. (For x86 this is upstream's `Station`.)
+  pub Suits : Setting → Frame → Rights → State processor → Type 0
+  -- the registers hold the frame, and memory is these bytes but for what the backend keeps for itself
+  pub IsAt : Setting → Frame → (bytes : ℕ → ℕ) → Cpu processor.Registers → Type 0
+  -- the registers that the command's code keeps
+  pub KeepsSaved : (before after : Cpu processor.Registers) → Type 0
+
+mod _ (processor : Processor) (setting : Setting) (backend : Backend processor) where
+  -- From a state at the start of the command's code, with the frame in place and the command able to run,
+  -- the two sides reach every goal that is reached from each state at the end of the code in which memory
+  -- is what the command means, the saved registers are kept, and no fewer steps of the source and no fewer
+  -- instructions have been counted.
+  abbrev pub Performs : Frame → Rights → Command → Type 1
+  Performs frame rights command =
+      (Goal : State processor → Type 0) (now : State processor) (bytes : ℕ → ℕ)
+      → CanRun frame rights bytes command
+      → backend.Suits setting frame rights now
+      → backend.Placed setting.image (backend.code frame.places command)
+          (processor.program_counter now.cpu.registers)
+      → backend.IsAt setting frame bytes now.cpu
+      → ((cpu : Cpu processor.Registers) (steps instructions : ℕ)
+          → backend.IsAt setting frame (after frame command bytes) cpu
+          → backend.KeepsSaved now.cpu cpu
+          → processor.program_counter cpu.registers
+            ≡ backend.past (backend.code frame.places command)
+                (processor.program_counter now.cpu.registers)
+          → now.steps ≤ steps
+          → now.instructions ≤ instructions
+          → Reaches processor setting Goal
+              (record now { cpu = cpu; steps = steps; instructions = instructions }))
+      → Reaches processor setting Goal now

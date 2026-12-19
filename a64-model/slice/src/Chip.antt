@@ -1,0 +1,90 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- The A64 processor of A64.Proc.Processor as a `Chip` of upstream's assembler/specs/Follows.antt, and the
+-- part of `Follows` that is left once `executes` is a record of its own (the POWER sibling's patches, applied
+-- by tools/rebase_slice.sh).
+--
+-- Upstream's bootstrap proof speaks of the machine through `Core`, whose registers have the sixteen x86
+-- names. Its statement-to-command layer uses them as names of roles only (the stack pointer, the frame
+-- pointer, the thread pointer, the stack limit, the result address, three more that a call keeps), so a
+-- chip that is not x86 can show its registers under them. `role` says which A64 register shows under
+-- which name.
+from A64.Proc.Processor use MayRun, Registers, Step
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Rattle.assembler.specs.Follows use Chip, Follows
+from Rattle.assembler.specs.Instructions use
+    R10, R11, R12, R13, R14, R15, R8, R9, Rax, Rbp, Rbx, Rcx, Rdi, Rdx, Register, Rsi, Rsp
+
+-- The A64 register under each x86 name. THE ONE TABLE of the convention: nothing else in the slice names a
+-- register number for a role but the proofs that read this table.
+-- Rsp: X25, a general register, NOT the processor's stack pointer (round 8, the coordinator's option (a):
+-- upstream's stack discipline has Rsp ≡ 8 (mod 16) at a function's start and loads and stores through it,
+-- which the processor refuses through SP unless SP is a multiple of 16; the processor's SP is left alone and
+-- no code of the slice uses it). X25 because a call of the AAPCS64 keeps it, the command code never writes
+-- it (it keeps every register above X17 but X27), and it is next to X26, the stack limit.
+-- Rbp: X29, the frame pointer. R14: X28, the thread pointer. R15: X26, the stack limit. R11: X8, the
+-- address of the result. Rbx, R12, R13: X19, X20, X21, kept by a call. The rest: X0 .. X7.
+unfoldable pub role : Register → ℕ
+role Rax = 0
+role Rsi = 1
+role Rdx = 2
+role Rcx = 3
+role Rdi = 4
+role R8 = 5
+role R9 = 6
+role R10 = 7
+role R11 = 8
+role Rbx = 19
+role R12 = 20
+role R13 = 21
+role R15 = 26
+role R14 = 28
+role Rbp = 29
+role Rsp = 25
+
+-- what the registers show under a name
+unfoldable pub view : Registers → Register → ℕ
+view registers name = registers.regs (role name)
+
+-- The A64 processor without its ABI. It has no vector registers and shows no flags.
+abbrev pub a64_chip : Chip
+a64_chip = record {
+  Registers = Registers;
+  program_counter = λ registers. registers.pc;
+  MayRun = MayRun;
+  Step = Step;
+  register = view;
+  xmm = λ registers x. 0;
+  wide = λ registers. 0;
+  HasFlags = λ registers flags. Unit {0};
+}
+
+-- THEOREM. What is left of `Follows` holds of the A64 chip. (The patch moved `executes`, the claim that
+-- the chip runs x86 instructions, out of `Follows`; no A64 chip could make it.)
+pub a64_follows : Follows a64_chip
+unfolding view role
+a64_follows = record {
+  are_words = words;
+  are_halves = λ registers x. omega;
+  has_unknown_flags = λ registers. tt;
+}
+  where
+    words : (registers : Registers) (r : Register) → view registers r < 2 ^ 64
+    words registers Rsp = registers.narrow.0 25 omega
+    words registers Rax = registers.narrow.0 0 omega
+    words registers Rsi = registers.narrow.0 1 omega
+    words registers Rdx = registers.narrow.0 2 omega
+    words registers Rcx = registers.narrow.0 3 omega
+    words registers Rdi = registers.narrow.0 4 omega
+    words registers R8 = registers.narrow.0 5 omega
+    words registers R9 = registers.narrow.0 6 omega
+    words registers R10 = registers.narrow.0 7 omega
+    words registers R11 = registers.narrow.0 8 omega
+    words registers Rbx = registers.narrow.0 19 omega
+    words registers R12 = registers.narrow.0 20 omega
+    words registers R13 = registers.narrow.0 21 omega
+    words registers R15 = registers.narrow.0 26 omega
+    words registers R14 = registers.narrow.0 28 omega
+    words registers Rbp = registers.narrow.0 29 omega

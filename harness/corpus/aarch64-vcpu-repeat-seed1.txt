@@ -1,0 +1,5 @@
+seed 1 re-run pinned to each guest vCPU in turn (taskset inside the guest; which physical core backs a vCPU is not visible), compared with the collected corpus:
+  vCPU 0: every record after the header is byte-identical
+  vCPU 1: every record after the header is byte-identical
+  vCPU 2: every record after the header is byte-identical
+  vCPU 3: every record after the header is byte-identical

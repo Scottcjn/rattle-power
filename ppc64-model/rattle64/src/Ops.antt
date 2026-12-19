@@ -1,0 +1,158 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The code of each operation gives what Rattle says the operation gives.
+
+from PPC64.Bits use
+    leading_zeros as high_zeros, ones, sext, trailing_zeros as low_zeros
+from PPC64.Core use Core, Profile, Rights, set_gpr
+from PPC64.Exec use
+    access_of, destination, execute, imm_records, imm_value, logic, logic_value, next, record_result,
+    set_carry, set_cr_field, unary_value, when
+from PPC64.Insn use AndiDot, Cntlzd, Cnttzd, Imm, Insn, Logic, Srad, Unary as Count
+from PPC64.Machine use allowed, call_level, done, perform, step_insn, wraps
+from PPC64Proof.Loaded use HasCode, Lies, Text
+from PPC64Proof.Runs use go, stop
+from PPC64Rattle.Counts use same_leading, same_ones, same_sign, same_signed, same_trailing, sign_whole
+from PPC64Rattle.R64 use binary_code, binary_height, unary_code
+from PPC64Rattle.Tails use
+    below_went, equal_went, less_went, low_went, one_went, remainder_went, shift_left_went,
+    shift_right_went, step_and, step_divide, step_low32, step_multiply, step_multiply_high, step_ones,
+    step_or, step_sign, step_subtract, step_sum, step_xor, went_nothing, went_straight
+from PPC64Words.Pieces use Went, went_value
+from Prim.Native.Nat use bit_and, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Instructions use Bits16, Bits32, Bits64, Bits8
+from Rattle.assembler.specs.Machine use signed_shr
+from RattleMini.Words use
+    Binary, Unary, add, and, count_ones, divide, is_below, is_equal, is_less, leading_zeros, multiply,
+    multiply_high, or, remainder, shift_left, shift_right, shift_right_signed, sign_extend_from,
+    subtract, trailing_zeros, xor, zero_extend
+from RattleMiniProof.Machine.Meaning use CanApply, apply, apply_unary
+from native.Bits use bit_and-two-pow-sub-one
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- one instruction that writes register r, with its value written another way
+single :
+    (p : Profile) (rights : Rights) (text : Text) (i : Insn) (r h v w : ℕ) (s : Core)
+    → 0 < h
+    → step_insn p rights i s ≡ done (record (set_gpr r v s) { cia = next s })
+    → v ≡ w
+    → Lies text s.cia (i ∷ [])
+    → HasCode text rights s.bytes
+    → Went p rights (i ∷ []) r h w s
+single p rights text i r h v w s pos step e lies has =
+    went_value p rights (i ∷ []) r h h v w s (one_went p rights text i r h v s pos step lies has) e omega
+
+step_zeros : (p : Profile) (rights : Rights) (r : ℕ) (s : Core)
+    → (step_insn p rights (Count Cntlzd r r false) s
+        ≡ done (record (set_gpr r (high_zeros (s.gpr r)) s) { cia = next s }))
+      × (step_insn p rights (Count Cnttzd r r false) s
+        ≡ done (record (set_gpr r (low_zeros (s.gpr r)) s) { cia = next s }))
+unfolding step_insn perform call_level wraps allowed access_of destination next set_gpr execute when unary_value
+step_zeros p rights r s = (refl, refl)
+
+pub unary_went :
+    (p : Profile) (rights : Rights) (text : Text) (op : Unary) (r a : ℕ) (s : Core)
+    → s.gpr r ≡ a
+    → a < 2 ^ 64
+    → Lies text s.cia (unary_code op r)
+    → HasCode text rights s.bytes
+    → Went p rights (unary_code op r) r 1 (apply_unary op a) s
+unfolding unary_code
+unary_went p rights text (zero_extend Bits8) r a s at small lies has =
+    low_went p rights text r 8 a s at lies has
+unary_went p rights text (zero_extend Bits16) r a s at small lies has =
+    low_went p rights text r 16 a s at lies has
+unary_went p rights text (zero_extend Bits32) r a s at small lies has =
+    single p rights text _ r 1 _ _ s omega (step_low32 p rights r s (omega (at, small)))
+      (ap (λ x. x % 2 ^ 32) at) lies has
+unary_went p rights text (zero_extend Bits64) r a s at small lies has =
+    went_nothing p rights r 1 (a % 2 ^ 64) s (omega (at, small))
+unary_went p rights text (sign_extend_from Bits8) r a s at small lies has =
+    single p rights text _ r 1 _ _ s omega (step_sign p rights r s).0
+      (ap (sext 8) at ∙ (same_sign a).0) lies has
+unary_went p rights text (sign_extend_from Bits16) r a s at small lies has =
+    single p rights text _ r 1 _ _ s omega (step_sign p rights r s).1
+      (ap (sext 16) at ∙ (same_sign a).1) lies has
+unary_went p rights text (sign_extend_from Bits32) r a s at small lies has =
+    single p rights text _ r 1 _ _ s omega (step_sign p rights r s).2
+      (ap (sext 32) at ∙ (same_sign a).2) lies has
+unary_went p rights text (sign_extend_from Bits64) r a s at small lies has =
+    went_nothing p rights r 1 _ s (at ∙ sym (sign_whole a small))
+unary_went p rights text leading_zeros r a s at small lies has =
+    single p rights text _ r 1 _ _ s omega (step_zeros p rights r s).0
+      (ap high_zeros at ∙ same_leading a small) lies has
+unary_went p rights text trailing_zeros r a s at small lies has =
+    single p rights text _ r 1 _ _ s omega (step_zeros p rights r s).1
+      (ap low_zeros at ∙ same_trailing a small) lies has
+unary_went p rights text count_ones r a s at small lies has =
+    single p rights text _ r 1 _ _ s omega (step_ones p rights r s)
+      (ap (ones 64) at ∙ same_ones 64 a) lies has
+
+-- the signed shift, its amount taken modulo 64
+signed_went :
+    (p : Profile) (rights : Rights) (text : Text) (r a b : ℕ) (s : Core)
+    → s.gpr r ≡ a
+    → s.gpr (suc r) ≡ b
+    → a < 2 ^ 64
+    → Lies text s.cia (Imm AndiDot (suc r) (suc r) 63 ∷ Logic Srad r r (suc r) false ∷ [])
+    → HasCode text rights s.bytes
+    → Went p rights (Imm AndiDot (suc r) (suc r) 63 ∷ Logic Srad r r (suc r) false ∷ []) r 2
+        (signed_shr a (b % 64)) s
+unfolding step_insn perform call_level wraps allowed access_of destination next execute when set_gpr imm_records imm_value record_result set_cr_field logic logic_value set_carry
+signed_went p rights text r a b s at_a at_b small lies has =
+    let i1 : Insn = Imm AndiDot (suc r) (suc r) 63 in
+    let i2 : Insn = Logic Srad r r (suc r) false in
+    let t1 : Core = record (execute p i1 s) { cia = next s } in
+    let t2 : Core = record (execute p i2 t1) { cia = next t1 } in
+    went_straight p rights text (i1 ∷ i2 ∷ []) r 2 (signed_shr a (b % 64)) s t2
+      (go i1 (i2 ∷ []) s t1 t2 refl refl refl (go i2 [] t1 t2 t2 refl refl refl (stop t2)))
+      lies has
+      (grind (at_a, at_b, bit_and-two-pow-sub-one 6 b, same_signed a (b % 64) small omega))
+      (λ i low. grind low) (λ i high. grind high) refl refl refl
+
+pub binary_went :
+    (p : Profile) (rights : Rights) (text : Text) (op : Binary) (r a b : ℕ) (s : Core)
+    → s.gpr r ≡ a
+    → s.gpr (suc r) ≡ b
+    → a < 2 ^ 64
+    → b < 2 ^ 64
+    → CanApply op b
+    → Lies text s.cia (binary_code op r)
+    → HasCode text rights s.bytes
+    → Went p rights (binary_code op r) r (binary_height op) (apply op a b) s
+unfolding binary_code binary_height
+binary_went p rights text add r a b s at_a at_b small_a small_b can lies has =
+    single p rights text _ r 2 _ _ s omega (step_sum p rights r (suc r) s) (grind (at_a, at_b)) lies has
+binary_went p rights text subtract r a b s at_a at_b small_a small_b can lies has =
+    single p rights text _ r 2 _ _ s omega (step_subtract p rights r s) (grind (at_a, at_b, small_b))
+      lies has
+binary_went p rights text multiply r a b s at_a at_b small_a small_b can lies has =
+    single p rights text _ r 2 _ _ s omega (step_multiply p rights r s) (grind (at_a, at_b)) lies has
+binary_went p rights text multiply_high r a b s at_a at_b small_a small_b can lies has =
+    single p rights text _ r 2 _ _ s omega (step_multiply_high p rights r s) (grind (at_a, at_b)) lies has
+binary_went p rights text divide r a b s at_a at_b small_a small_b can lies has =
+    single p rights text _ r 2 _ _ s omega (step_divide p rights r s (omega (at_b, can)))
+      (grind (at_a, at_b)) lies has
+binary_went p rights text remainder r a b s at_a at_b small_a small_b can lies has =
+    remainder_went p rights text r a b s at_a at_b small_a can lies has
+binary_went p rights text and r a b s at_a at_b small_a small_b can lies has =
+    single p rights text _ r 2 _ _ s omega (step_and p rights r s) (grind (at_a, at_b)) lies has
+binary_went p rights text or r a b s at_a at_b small_a small_b can lies has =
+    single p rights text _ r 2 _ _ s omega (step_or p rights r s) (grind (at_a, at_b)) lies has
+binary_went p rights text xor r a b s at_a at_b small_a small_b can lies has =
+    single p rights text _ r 2 _ _ s omega (step_xor p rights r s) (grind (at_a, at_b)) lies has
+binary_went p rights text shift_left r a b s at_a at_b small_a small_b can lies has =
+    shift_left_went p rights text r a b s at_a at_b lies has
+binary_went p rights text shift_right r a b s at_a at_b small_a small_b can lies has =
+    shift_right_went p rights text r a b s at_a at_b lies has
+binary_went p rights text shift_right_signed r a b s at_a at_b small_a small_b can lies has =
+    signed_went p rights text r a b s at_a at_b small_a lies has
+binary_went p rights text is_equal r a b s at_a at_b small_a small_b can lies has =
+    equal_went p rights text r a b s at_a at_b small_a small_b lies has
+binary_went p rights text is_below r a b s at_a at_b small_a small_b can lies has =
+    below_went p rights text r a b s at_a at_b small_a small_b lies has
+binary_went p rights text is_less r a b s at_a at_b small_a small_b can lies has =
+    less_went p rights text r a b s at_a at_b small_a small_b lies has

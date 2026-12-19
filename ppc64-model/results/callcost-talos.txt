@@ -1,0 +1,27 @@
+$ python3 tools/callcost.py <dir> 100000000; on the POWER9: nice -n 10 bash callcost/run.sh (each program alone, on cpu 20, three times)
+2026-12-19T09:34:37Z
+loop status 0 milliseconds 67
+loop status 0 milliseconds 66
+loop status 0 milliseconds 66
+bl-blr status 0 milliseconds 432
+bl-blr status 0 milliseconds 434
+bl-blr status 0 milliseconds 433
+push-blr status 0 milliseconds 453
+push-blr status 0 milliseconds 450
+push-blr status 0 milliseconds 450
+push-bctr status 0 milliseconds 2438
+push-bctr status 0 milliseconds 2439
+push-bctr status 0 milliseconds 2439
+far-bctr status 0 milliseconds 405
+far-bctr status 0 milliseconds 405
+far-bctr status 0 milliseconds 406
+far-blr status 0 milliseconds 2278
+far-blr status 0 milliseconds 2284
+far-blr status 0 milliseconds 2280
+ctr-blr status 0 milliseconds 567
+ctr-blr status 0 milliseconds 566
+ctr-blr status 0 milliseconds 566
+revision	: 2.3 (pvr 004e 1203)
+clock		: 2166.000000MHz
+3500000
+(the last line is cpu 20's scaling_cur_freq in kHz; 10^8 turns, two calls a turn)

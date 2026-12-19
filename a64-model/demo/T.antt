@@ -1,0 +1,67 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+from A64.Harness use image
+from A64.Theorem use len
+from A64.Up.Code use Compiles, Covered, command_code, height, word_code
+from A64.Up.Emits use Emitted, command_emits, word_emits
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.assembler.specs.Instructions use Bits64, Bits8
+from RattleMini.Item use
+    Item, Places, descriptor_item, function_item, local_item, routine_item, static_item, table_item
+from RattleMini.Words use
+    Command, Word, above, add, below, binary, choose, compare_bytes, copy, count_ones, fill_bytes, load, number,
+    store, then, unary
+from RattleMiniProof.Machine.Meaning use Frame, after, value
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+
+pub places : Places
+places (function_item c) = none
+places (descriptor_item c) = none
+places (table_item c) = none
+places (static_item n) = none
+places (local_item n) = none
+places (routine_item c) = none
+
+frame : Frame
+frame = record { pointer = 5243904; image = 4194304; thread = 5244416; places = places }
+
+pub c : Command
+c = then (fill_bytes (above 0) (number 90) (number 16)) (then (copy 8 (below 16) (above 8)) (store Bits64 (below 8) (binary add (unary count_ones (load Bits64 (below 16))) (choose (compare_bytes (above 0) (above 8) (number 8)) (number 1000) (number 10)))))
+
+pub w : Word
+w = load Bits8 (below 8)
+
+-- the data area starts as zeros
+init : ℕ → ℕ
+init = image 5242880 []
+
+pub code : List (List ℕ)
+code = [ command_code places c, word_code places w 0 ]
+
+pub status : ℕ
+status = value frame (after frame c init) w
+
+-- the side conditions of `command_runs` and `word_runs` that do not depend on the machine's state
+pub compiles : Compiles c
+unfolding c Compiles Covered height
+compiles =
+    ( (tt, tt, tt, omega, omega, omega)
+    , ((tt, tt, omega, omega), (tt, (tt, ((tt, tt, tt), tt, tt)), omega, omega))
+    )
+
+pub covered : Covered w
+unfolding w Covered
+covered = tt
+
+pub fits : 0 + height w ≤ 15
+unfolding w height
+fits = omega
+
+-- every word of the code is the word of a small-machine instruction with its fields in range
+pub command_emitted : len (command_code places c) < 262144 → Emitted (command_code places c)
+command_emitted = command_emits places c compiles
+
+pub word_emitted : len (word_code places w 0) < 262144 → Emitted (word_code places w 0)
+word_emitted = word_emits places w 0 covered fits

@@ -1,0 +1,22 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- A64 integer model (Linux user mode) and a verified expression compiler for it.
+pub mod Long
+pub mod Word
+pub mod State
+pub mod Insn
+pub mod Decode
+pub mod Exec
+pub mod Expr
+pub mod Compile
+pub mod Steps
+pub mod Correct
+pub mod Theorem
+pub mod Replay
+pub mod Small
+pub mod Harness
+pub mod Guard
+pub mod Lang
+pub mod Up
+pub mod Proc

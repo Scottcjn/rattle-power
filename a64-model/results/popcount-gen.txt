@@ -1,0 +1,1 @@
+values: 1000  the model's X1 after the sequence == Python's bit count on all of them; sequence: 25 words

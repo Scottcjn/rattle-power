@@ -1,0 +1,319 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- A whole function in A64 words, and what it takes for an image to hold it.
+--
+-- `function_code_a64` puts the six parts of the code one after another: the opening, the spills, the received
+-- arguments, the statements, the return and the leaving. `compiled_a64` computes them from a MIR function with
+-- upstream's own functions: the plan is upstream's, the received arguments are upstream's `receive_all`, the
+-- statements' commands are upstream's `simple`, and the returned word's place is upstream's `as_word`. It is for
+-- one shape of body: any number of simple statements and then the return of one word,
+-- in the frame or a constant.
+--
+-- THEOREM `laid_a64`: if a function `Fits` (each thing that `compiled_a64` looks up is found, and the numbers fit
+-- the instruction fields) and the linked text holds its code at its place, then every entry of it is `Laid`.
+--
+-- THEOREM `implements_function_a64`: upstream's `Implements` for it, from the seat and two things about the linked
+-- file: which ways in there are (upstream proves the like as `was_entered`), and that the code is at its place
+-- (upstream: `has_function`), both in bootstrap/proof/src/Theorem/Backed.antt.
+use A64.Frame.Open as Open
+use A64.Frame.Rest as Rest
+from A64.Frame.Result use IsNear, result_code
+from A64.Proc.Framed use framed_code
+from A64.Proc.Processor use fetch, join
+from A64.Proc.Reaches use Placed
+from A64.Theorem use len
+from A64Slice.Seat use host_of
+from A64Slice.Simulates use Laid, implements_a64
+from A64Slice.Steps use AreSimple, Steps, body_of, placed_first, placed_rest, steps_code
+from A64Slice.Target use ImplementsOn
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.assembler.specs.Follows use HasCode
+from Rattle.assembler.specs.Loaded use Linked, Text
+from Rattle.assembler.specs.Running use the_processor
+from Rattle.object.types use symbol-Runtime as Runtime
+from RattleDenotation.Context use Context, concrete
+from RattleDenotation.Denotation use context_of
+from RattleFunction.Function use CallSite, IsOwnEntry, routine_of
+from RattleFunction.Processor use Image
+from RattleFunction.Simulation use State
+from RattleLanguage.Options use all, bind, is_some
+from RattleLanguage.Proofs.Options use bind_found
+from RattleLanguage.Syntax use Body, Function, FunctionId, Operand, Statement, return, skip, ◌⨾◌
+from RattleLanguage.Types use Concrete, Declarations, instantiate
+from RattleLanguage.Value use Callee
+from RattleMini.Control use plan_for
+from RattleMini.Frames use Plan
+from RattleMini.Item use Places, function_item, routine_item
+from RattleMini.Objects use size
+from RattleMini.Simple use simple
+from RattleMini.Statements.Calls use Passed, as_word, is_word, receive_all
+from RattleMini.Words use Command
+from RattleMiniProof.Control.Plans use plan_is_right, planned_can_start
+from RattleMiniProof.Host use runner_of
+from RattleNeutral.Seat use Seat
+from native.List use length
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The code
+
+-- `quads`: instructions from the executable's first byte to the function. `over`: instructions from the
+-- opening's fourth to the overflow routine.
+unfoldable pub function_code_a64 :
+    Places → Plan → (receiving : Command) → Steps → Passed → (quads over : ℕ) → List ℕ
+function_code_a64 places plan receiving steps passed quads over =
+    Open.opening plan.size quads over
+    ++ (Rest.spills
+        ++ (framed_code places receiving
+            ++ (steps_code places steps ++ (result_code passed ++ Rest.leaving))))
+
+unfoldable pub returned : Statement → Body → Option (Steps × Operand)
+returned (return source) skip = some ([], source)
+returned _ _ = none
+
+-- The statements with upstream's command for each, and the returned operand, of a body of the one shape.
+unfoldable pub steps_of : Context → Plan → Places → Body → Option (Steps × Operand)
+steps_of context plan places (first ⨾ rest) = elim (simple context plan places first) [
+  | some command ↦
+      bind (steps_of context plan places rest) λ later. some ((first, command) ∷ later.0, later.1)
+  | none ↦ returned first rest
+]
+steps_of _ _ _ skip = none
+
+steps_found : (context : Context) (plan : Plan) (places : Places) (steps : Steps) (source : Operand)
+    → AreSimple context plan places steps
+    → steps_of context plan places (body_of steps source) ≡ some (steps, source)
+unfolding steps_of body_of AreSimple returned simple
+steps_found context plan places [] source all = refl
+steps_found context plan places (it ∷ rest) source all =
+    rw (all.1, steps_found context plan places rest source all.4) refl
+
+-- The function's code when it starts `start` bytes into the executable.
+unfoldable pub compiled_a64 : Places → Context → Plan → Function → (start : ℕ) → Option (List ℕ)
+compiled_a64 places context plan f start = bind (steps_of context plan places f.body) λ parts.
+    bind (receive_all plan (length f.parameters)) λ receiving.
+      bind (as_word context plan parts.1) λ passed.
+        bind (places (routine_item Runtime.Overflow)) λ target. some (
+          function_code_a64 places plan receiving parts.0 passed (start / 4)
+            ((target - (start + 12)) / 4))
+
+-- ---- What has to hold of the function and its place, apart from the image
+
+pub record Fits (places : Places) (declarations : Declarations) (f : Function) (callee : Callee)
+    (start : ℕ) : Type 0 where
+  pub context : Context
+  pub has_context : context_of declarations f callee.generic_args ≡ some context
+  pub has_values : all is_some context.environment ≡ true
+  pub result : Concrete
+  pub has_result : concrete context f.result ≡ some result
+  pub is_a_word : is_word result ≡ true
+  pub bytes : ℕ
+  pub has_size : size context.declarations result ≡ some bytes
+  pub plan : Plan
+  pub has_plan : plan_for context f ≡ some plan
+  pub steps : Steps
+  pub source : Operand
+  pub is_body : f.body ≡ body_of steps source
+  pub are_simple : AreSimple context plan places steps
+  pub receiving : Command
+  pub receives : receive_all plan (length f.parameters) ≡ some receiving
+  pub passed : Passed
+  pub is_code : as_word context plan source ≡ some passed
+  pub target : ℕ
+  pub has_overflow : places (routine_item Runtime.Overflow) ≡ some target
+  pub is_near : IsNear passed
+  pub is_small : plan.size + 8 < 4096
+  pub quads : ℕ
+  pub starts : start ≡ 4 * quads
+  pub few_quads : quads + 8 < 2 ^ 18
+  pub over : ℕ
+  pub lands : start + 12 + 4 * over ≡ target
+  pub is_close : over < 2 ^ 18
+  pub short_receiving : len (framed_code places receiving) < 2 ^ 18
+  pub short_body : len (steps_code places steps) < 2 ^ 18
+
+abbrev pub code_of :
+    {places : Places} {declarations : Declarations} {f : Function} {callee : Callee} {start : ℕ}
+    → Fits places declarations f callee start
+    → List ℕ
+code_of {places} it =
+    function_code_a64 places it.plan it.receiving it.steps it.passed it.quads it.over
+
+-- What `Fits` says is what `compiled_a64` computes.
+pub fits_compiled :
+    {places : Places} {declarations : Declarations} {f : Function} {callee : Callee} {start : ℕ}
+    (it : Fits places declarations f callee start)
+    → compiled_a64 places it.context it.plan f start ≡ some (code_of it)
+unfolding compiled_a64
+fits_compiled {places} {f = f} {start = start} it =
+    let found = steps_found it.context it.plan places it.steps it.source it.are_simple in
+    let quads : start / 4 ≡ it.quads = omega it.starts in
+    let over : (it.target - (start + 12)) / 4 ≡ it.over = omega it.lands in
+    rw (it.is_body, found, it.receives, it.is_code, it.has_overflow, quads, over) refl
+
+-- ---- The linked text
+
+-- The text has these instruction words from this address on, low byte first.
+unfoldable pub TextHolds : Text → (address : ℕ) → List ℕ → Type 0
+TextHolds text address [] = Unit {0}
+TextHolds text address (w ∷ ws) =
+    (join (text address) (text (address + 1)) (text (address + 2)) (text (address + 3)) ≡ some w)
+    × TextHolds text (address + 4) ws
+
+pub text_placed : (image : Image) (linked : Linked)
+    → HasCode image linked
+    → (address : ℕ) (ws : List ℕ) → TextHolds linked.text address ws
+    → Placed image address ws
+unfolding TextHolds Placed
+text_placed image linked has_code address [] holds = tt
+text_placed image linked has_code address (w ∷ ws) holds =
+    (go (linked.text address) (linked.text (address + 1)) (linked.text (address + 2))
+        (linked.text (address + 3)) refl refl refl refl holds.0,
+      text_placed image linked has_code (address + 4) ws holds.1)
+  where
+    go : (a b c d : Option ℕ)
+        → linked.text address ≡ a
+        → linked.text (address + 1) ≡ b
+        → linked.text (address + 2) ≡ c
+        → linked.text (address + 3) ≡ d
+        → join a b c d ≡ some w
+        → fetch image address ≡ some w
+    go (some a) (some b) (some c) (some d) ea eb ec ed e =
+        let (pa, qa) = has_code address a ea in
+        let (pb, qb) = has_code (address + 1) b eb in
+        let (pc, qc) = has_code (address + 2) c ec in
+        let (pd, qd) = has_code (address + 3) d ed in rw (qa, qb, qc, qd, pa, pb, pc, pd) e
+    go none b c d ea eb ec ed e = absurd (grind e)
+    go (some a) none c d ea eb ec ed e = absurd (grind e)
+    go (some a) (some b) none d ea eb ec ed e = absurd (grind e)
+    go (some a) (some b) (some c) none ea eb ec ed e = absurd (grind e)
+
+-- ---- Every entry is `Laid`
+
+mod _ {linked : Linked} (seat : Seat linked) (site : CallSite)
+    (start : State (the_processor (runner_of (host_of seat))))
+    (own : IsOwnEntry (the_processor (runner_of (host_of seat))) seat.setting site start) where
+  pub laid_a64 : (f : Function) (offset : ℕ)
+      → seat.setting.program.functions site.callee.id ≡ some f
+      → site.way ≡ 1
+      → seat.places (function_item site.callee) ≡ some offset
+      → (it : Fits seat.places seat.setting.program.declarations f site.callee offset)
+      → linked.start % 4 ≡ 0
+      → TextHolds linked.text (linked.start + offset) (code_of it)
+      → Laid {seat = seat} site start own
+  unfolding function_code_a64 Open.opening Rest.spills len
+  laid_a64 f offset has_function by_words is_placed it aligned text =
+      let declarations = seat.setting.program.declarations in
+      let image = seat.setting.image in
+      let pc : ℕ = start.cpu.registers.pc in
+      let at : pc ≡ linked.start + offset = some-injective _ _ (
+        sym (rw by_words at own.is_call.is_at)
+        ∙ seat.entry (RattleFunction.Processor.function site.callee site.result_type 1) _
+            (linked.start + offset) refl (offset, is_placed, refl)) in
+      let (_, _, is_context) =
+        bind_found (instantiate declarations f.generics site.callee.generic_args) _
+          it.has_context in
+      let same : it.context.declarations ≡ declarations =
+        ap (λ (c : Context). c.declarations) (sym (some-injective _ _ is_context)) in
+      let is_planned = plan_is_right it.context f it.plan it.has_plan in
+      let first = framed_code seat.places it.receiving in
+      let second = steps_code seat.places it.steps in
+      let last = result_code it.passed ++ Rest.leaving in
+      let code0 : Placed image pc (code_of it) =
+        subst (λ a. Placed image a (code_of it)) (sym at)
+          (text_placed image linked seat.has_code (linked.start + offset) (code_of it) text) in
+      let code1 =
+        placed_rest image pc (Open.opening it.plan.size it.quads it.over)
+          (Rest.spills ++ (first ++ (second ++ last))) code0 in
+      let code2 : Placed image (pc + 76) (first ++ (second ++ last)) =
+        subst (λ a. Placed image a (first ++ (second ++ last))) omega
+          (placed_rest image _ Rest.spills (first ++ (second ++ last)) code1) in
+      let code3 = placed_rest image (pc + 76) first (second ++ last) code2 in
+      let room = seat.places_fit (routine_item Runtime.Overflow) it.target it.has_overflow in
+      record {
+        offset = offset;
+        is_at = at;
+        planned = record {
+          f = f;
+          context = it.context;
+          plan = it.plan;
+          by_words = by_words;
+          has_function = has_function;
+          has_context = it.has_context;
+          same_declarations = same;
+          has_started =
+              planned_can_start it.context f it.plan it.result it.bytes it.has_values it.has_result
+                it.has_size is_planned;
+          is_planned = is_planned;
+        };
+        steps = it.steps;
+        source = it.source;
+        is_body = it.is_body;
+        are_simple = it.are_simple;
+        passed = it.passed;
+        is_a_word = λ result found.
+            subst (λ r. is_word r ≡ true) (some-injective _ _ (sym it.has_result ∙ found))
+              it.is_a_word;
+        is_code = it.is_code;
+        is_near = it.is_near;
+        receiving = it.receiving;
+        quads = it.quads;
+        over = it.over;
+        target = it.target;
+        receives = it.receives;
+        at_opening =
+            placed_first image pc (Open.opening it.plan.size it.quads it.over)
+              (Rest.spills ++ (first ++ (second ++ last))) code0;
+        at_spills =
+            subst (λ a. Placed image a Rest.spills) omega
+              (placed_first image _ Rest.spills (first ++ (second ++ last)) code1);
+        at_receiving = record {
+          words = placed_first image (pc + 76) first (second ++ last) code2;
+          aligned = omega (at, aligned, it.starts);
+          ends = omega (at, room, it.lands, it.short_receiving);
+          small = it.short_receiving;
+        };
+        is_aligned = omega (at, aligned, it.starts);
+        is_small = it.is_small;
+        is_back = omega (at, it.starts);
+        few_quads = omega it.few_quads;
+        is_close = it.is_close;
+        is_inside = omega (at, it.starts);
+        ends_low = omega (at, room, it.lands);
+        has_overflow = it.has_overflow;
+        lands = omega (at, it.lands);
+        at_body = code3;
+        body_ends = omega (at, room, it.lands, it.short_receiving, it.short_body);
+      }
+
+-- ---- The function
+
+-- The linked file has the function's code where its places say it is, for this callee.
+pub record IsBuilt {linked : Linked} (seat : Seat linked) (callee : Callee) (offset : ℕ)
+    : Type 0 where
+  pub f : Function
+  pub has_function : seat.setting.program.functions callee.id ≡ some f
+  pub fits : Fits seat.places seat.setting.program.declarations f callee offset
+  pub has_text : TextHolds linked.text (linked.start + offset) (code_of fits)
+
+pub implements_function_a64 : {linked : Linked} (seat : Seat linked) (f : FunctionId)
+    → linked.start % 4 ≡ 0
+    → ((site : CallSite) (address : ℕ)
+        → site.callee.id ≡ f
+        → seat.setting.image.entry (routine_of site) ≡ some address
+        → (offset : ℕ) × (site.way ≡ 1) × (seat.places (function_item site.callee) ≡ some offset))
+    → ((callee : Callee) (offset : ℕ)
+        → callee.id ≡ f
+        → seat.places (function_item callee) ≡ some offset
+        → IsBuilt seat callee offset)
+    → ImplementsOn seat f
+implements_function_a64 seat f aligned was_entered is_built =
+    implements_a64 seat f λ site start named own.
+      let (offset, by_words, is_placed) = was_entered site _ named own.is_call.is_at in
+      let it = is_built site.callee offset named is_placed in
+      laid_a64 seat site start own it.f offset it.has_function by_words is_placed it.fits aligned
+        it.has_text

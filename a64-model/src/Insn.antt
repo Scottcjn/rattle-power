@@ -1,0 +1,68 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Decoded instructions of the subset. Register fields are the raw 5-bit numbers;
+-- Exec says for each field whether 31 is the zero register or the stack pointer.
+from Prim.Native.Nat use ℕ
+from std.Bool use Bool
+
+pub data Shift : Type 0 where
+  LSL LSR ASR ROR : Shift
+
+pub data LogOp : Type 0 where
+  AND ORR EOR ANDS : LogOp
+
+pub data MovOp : Type 0 where
+  MOVN MOVZ MOVK : MovOp
+
+-- sf: true for the 64-bit form. sub: true for subtraction. flags: true if NZCV is written.
+pub data Insn : Type 0 where
+  -- ADD, ADDS, SUB, SUBS (immediate): sf sub flags shift12 imm12 rn rd
+  AddSubImm : Bool → Bool → Bool → Bool → ℕ → ℕ → ℕ → Insn
+  -- ADD, ADDS, SUB, SUBS (shifted register): sf sub flags shift amount rm rn rd
+  AddSubShift : Bool → Bool → Bool → Shift → ℕ → ℕ → ℕ → ℕ → Insn
+  -- AND, BIC, ORR, ORN, EOR, EON, ANDS, BICS (shifted register): sf op invert shift amount rm rn rd
+  Logical : Bool → LogOp → Bool → Shift → ℕ → ℕ → ℕ → ℕ → Insn
+  -- MOVN, MOVZ, MOVK: sf op hw imm16 rd
+  MovWide : Bool → MovOp → ℕ → ℕ → ℕ → Insn
+  -- MADD, MSUB: sf sub rm ra rn rd
+  MulAdd : Bool → Bool → ℕ → ℕ → ℕ → ℕ → Insn
+  -- CSEL, CSINC, CSINV, CSNEG: sf op o2 rm cond rn rd
+  CondSel : Bool → Bool → Bool → ℕ → ℕ → ℕ → ℕ → Insn
+  -- UDIV 2, SDIV 3, LSLV 8, LSRV 9, ASRV 10, RORV 11: sf opcode rm rn rd
+  TwoSource : Bool → ℕ → ℕ → ℕ → ℕ → Insn
+  -- RBIT 0, REV16 1, REV (W) or REV32 (X) 2, REV (X) 3, CLZ 4, CLS 5: sf opcode rn rd
+  OneSource : Bool → ℕ → ℕ → ℕ → Insn
+  -- SMULH, UMULH: unsigned rm rn rd
+  MulHigh : Bool → ℕ → ℕ → ℕ → Insn
+  -- SBFM 0, BFM 1, UBFM 2: sf opc immr imms rn rd
+  Bitfield : Bool → ℕ → ℕ → ℕ → ℕ → ℕ → Insn
+  -- EXTR: sf rm imms rn rd
+  Extract : Bool → ℕ → ℕ → ℕ → ℕ → Insn
+  -- ADC, ADCS, SBC, SBCS: sf sub flags rm rn rd
+  AddSubCarry : Bool → Bool → Bool → ℕ → ℕ → ℕ → Insn
+  -- CCMN, CCMP: sf sub immediate (rm or imm5) cond rn nzcv
+  CondCompare : Bool → Bool → Bool → ℕ → ℕ → ℕ → ℕ → Insn
+  -- AND, ORR, EOR, ANDS (immediate): sf op mask rn rd, the mask already decoded
+  LogicalImm : Bool → LogOp → ℕ → ℕ → ℕ → Insn
+  -- ADD, ADDS, SUB, SUBS (extended register): sf sub flags rm option imm3 rn rd
+  AddSubExt : Bool → Bool → Bool → ℕ → ℕ → ℕ → ℕ → ℕ → Insn
+  -- ADR: the offset modulo 2 ^ 64, rd
+  Adr : ℕ → ℕ → Insn
+  -- MRS Xt, NZCV and MSR NZCV, Xt
+  Mrs : ℕ → Insn
+  Msr : ℕ → Insn
+  -- SVC: imm16
+  Svc : ℕ → Insn
+  -- LDRB, LDRH, LDR (unsigned scaled offset, zero-extending): size in bytes, imm12, rn, rt
+  Load : ℕ → ℕ → ℕ → ℕ → Insn
+  -- STRB, STRH, STR (unsigned scaled offset): size in bytes, imm12, rn, rt
+  Store : ℕ → ℕ → ℕ → ℕ → Insn
+  -- B, BL: link, offset in bytes modulo 2 ^ 64
+  Branch : Bool → ℕ → Insn
+  -- B.cond: condition, offset
+  BranchIf : ℕ → ℕ → Insn
+  -- CBZ, CBNZ: sf, on nonzero, offset, rt
+  CompareBranch : Bool → Bool → ℕ → ℕ → Insn
+  -- BR, BLR, RET: link, rn
+  BranchRegister : Bool → ℕ → Insn

@@ -1,0 +1,91 @@
+--- a/rattle/bootstrap/proof/src/Invariant.antt
++++ b/rattle/bootstrap/proof/src/Invariant.antt
+@@ -17,7 +17,7 @@
+ use RattleFunction.Frames as Stack
+ from RattleFunction.Function use CallSite, IsOwnEntry, routine_of
+ from RattleFunction.Operations use is_readable, is_writable, resumed
+-from RattleFunction.Processor use Encoding
++from RattleFunction.Processor use Encoding, Setting
+ from RattleFunction.Proofs.Frame use InFrame, Slots, Start
+ from RattleFunction.Simulation use State
+ from RattleLanguage.Bytes use end_of, in_range, range
+@@ -90,6 +90,35 @@
+   pub memory : Memory
+   pub touched : List History.Access
+ 
++-- What a command may touch in a frame whose temporaries end at `stack`, whatever processor
++-- runs it: nothing here names a register or an instruction.
++abbrev pub is_temporary_below : (stack address : ℕ) → Bool
++is_temporary_below stack = in_range (range (stack - temporary_bytes) temporary_bytes)
++
++abbrev pub rights_over : Setting → Frame → (stack : ℕ) → Heap → Rights
++rights_over setting frame stack h = record {
++  may_read = λ address.
++      is_readable setting h.memory h.touched address && not (is_temporary_below stack address);
++  may_write = λ address.
++      is_writable setting h.memory h.touched address
++      && (not (is_temporary_below stack address)
++          && not (in_range (range (frame.pointer - image_depth) 8) address));
++}
++
++abbrev pub AgreeOutsideBelow : (stack : ℕ) (bytes other : ℕ → ℕ) → Type 0
++AgreeOutsideBelow stack bytes other =
++    (address : ℕ) → is_temporary_below stack address ≡ false → bytes address ≡ other address
++
++-- The part of `IsOwed` below that a backend's theorem about a command uses: the frame's
++-- image slot, that the command can run, and what holds of memory after it.
++pub record IsOwedIn (setting : Setting) (frame : Frame) (stack : ℕ) (Then : (ℕ → ℕ) → Type 0)
++    (command : Command) (h : Heap) (bytes : ℕ → ℕ) : Type 0 where
++  pub has_image : load 8 (frame.pointer - image_depth) bytes ≡ frame.image
++  pub can_run : CanRun frame (rights_over setting frame stack h) bytes command
++  pub gives : (other : ℕ → ℕ)
++      → AgreeOutsideBelow stack other (after frame command bytes)
++      → Then other
++
+ mod _ {linked : Linked} (this : Activation linked) where
+   abbrev pub entry_core : Core
+   entry_core = core_of this.host.chip this.start.cpu
+@@ -136,22 +165,14 @@
+       Holds this.context.declarations (encoding_in memory) value (bytes_from address bytes)
+ 
+   abbrev pub is_temporary : (address : ℕ) → Bool
+-  is_temporary = in_range (range (stack_pointer - temporary_bytes) temporary_bytes)
++  is_temporary = is_temporary_below stack_pointer
+ 
+   -- What a command may touch.
+   abbrev pub rights_in : Heap → Rights
+-  rights_in h = record {
+-    may_read = λ address.
+-        is_readable this.host.setting h.memory h.touched address && not (is_temporary address);
+-    may_write = λ address.
+-        is_writable this.host.setting h.memory h.touched address
+-        && (not (is_temporary address)
+-            && not (in_range (range (frame_pointer - image_depth) 8) address));
+-  }
++  rights_in = rights_over this.host.setting the_frame stack_pointer
+ 
+   abbrev pub AgreeOutside : (bytes other : ℕ → ℕ) → Type 0
+-  AgreeOutside bytes other =
+-      (address : ℕ) → is_temporary address ≡ false → bytes address ≡ other address
++  AgreeOutside = AgreeOutsideBelow stack_pointer
+ 
+   pub record HasRegisters (s : Core) : Type 0 where
+     pub rsp : s.register Rsp ≡ stack_pointer
+@@ -224,6 +245,17 @@
+         → AgreeOutside bytes (after the_frame command s.bytes)
+         → IsFrame scope changed h.memory bytes
+ 
++  -- What is owed, without the registers: the same for any processor.
++  pub owed_in : (scope : Scope) (command : Command) (changed : Locals) (h : Heap) (s : Core)
++      → IsOwed scope command changed h s
++      → IsOwedIn this.host.setting the_frame stack_pointer (IsFrame scope changed h.memory)
++          command h s.bytes
++  owed_in scope command changed h s owed = record {
++    has_image = owed.has_image;
++    can_run = owed.can_run;
++    gives = owed.gives;
++  }
++
+   -- The claim about a statement that compiles to a command. It mentions no instruction.
+   abbrev pub IsDoneBy : Scope → Statement → Command → Type 1
+   IsDoneBy scope statement command =

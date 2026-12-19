@@ -1,0 +1,13 @@
+c00  no change: 40 programs (the callee's frame pointer is not a multiple of 16 in 19), frame sizes 112..1112
+c01  two argument registers spilled in each other's place: 40 programs (the callee's frame pointer is not a multiple of 16 in 19), frame sizes 112..1112
+c02  the spills are 8 bytes too high: 40 programs (the callee's frame pointer is not a multiple of 16 in 19), frame sizes 112..1112
+c03  the return address is taken from the saved frame pointer's place: 40 programs (the callee's frame pointer is not a multiple of 16 in 19), frame sizes 112..1112
+c04  the return address is not popped: 40 programs (the callee's frame pointer is not a multiple of 16 in 19), frame sizes 112..1112
+c05  the frame pointer is reloaded from the return address's place: 40 programs (the callee's frame pointer is not a multiple of 16 in 19), frame sizes 112..1112
+c06  the return address is not loaded into X16: 40 programs (the callee's frame pointer is not a multiple of 16 in 19), frame sizes 112..1112
+c07  the return address is one word too far: 40 programs (the callee's frame pointer is not a multiple of 16 in 19), frame sizes 112..1112
+c08  the call lowers the stack pointer by 16: 40 programs (the callee's frame pointer is not a multiple of 16 in 19), frame sizes 112..1112
+c09  the result's address is above the frame pointer: 40 programs (the callee's frame pointer is not a multiple of 16 in 19), frame sizes 112..1112
+c10  the return address is stored 8 too high: 40 programs (the callee's frame pointer is not a multiple of 16 in 19), frame sizes 112..1112
+c11  the argument is taken from the next spare word: 40 programs (the callee's frame pointer is not a multiple of 16 in 19), frame sizes 112..1112
+c12  the argument is stored 8 above its home: 40 programs (the callee's frame pointer is not a multiple of 16 in 19), frame sizes 112..1112

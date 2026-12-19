@@ -1,0 +1,42 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The source language: expressions over unsigned 64-bit numbers with one input.
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, max, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌
+
+pub data BinOp : Type 0 where
+  Plus Minus Times BitAnd BitOr BitXor : BinOp
+
+pub data Expr : Type 0 where
+  -- the input
+  Var : Expr
+  -- a constant; it stands for its residue modulo 2 ^ 64
+  Const : ℕ → Expr
+  Bin : BinOp → Expr → Expr → Expr
+
+-- Addition, subtraction and multiplication wrap around at 2 ^ 64.
+unfoldable pub apply : BinOp → ℕ → ℕ → ℕ
+apply Plus a b = (a + b) % 2 ^ 64
+apply Minus a b = (a + (2 ^ 64 - b % 2 ^ 64)) % 2 ^ 64
+apply Times a b = a * b % 2 ^ 64
+apply BitAnd a b = bit_and a b
+apply BitOr a b = bit_or a b
+apply BitXor a b = bit_xor a b
+
+unfoldable pub eval : Expr → ℕ → ℕ
+eval Var x = x
+eval (Const c) x = c % 2 ^ 64
+eval (Bin op a b) x = apply op (eval a x) (eval b x)
+
+-- how many registers the code for an expression needs at once
+unfoldable pub height : Expr → ℕ
+height Var = 1
+height (Const c) = 1
+height (Bin op a b) = max (height a) (height b + 1)
+
+-- the number of leaves and operators
+unfoldable pub size : Expr → ℕ
+size Var = 1
+size (Const c) = 1
+size (Bin op a b) = size a + size b + 1

@@ -1,0 +1,48 @@
+patch neutral-follows.RunsX86.patch sha256 a99995c9030adee6483f761ba9bd2eb2e2ce8165f4d0c4d00e3a611f987c5daa
+  applied to 2 files; not in this copy, left out: 0
+patch executes-threaded.RunsX86.patch sha256 21eb69e5093a4ebebf6bc910d3a4d29d8d750da6094d4075aeee7a3e2f24de92
+  applied to 36 files; not in this copy, left out: 9
+    rattle/compiler/backend/runtime/theory/lemmas/Asking.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Bridge.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Locking.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Prepare.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Startup.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Theorem/Backend.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Theorem/Core.antt
+    rattle/compiler/backend/runtime/theory/lemmas/Theorem.antt
+    rattle/compiler/backend/x86/assembler/theory/lemmas/Chip.antt
+/path/to/build/rattle-a64-model/neutral-scratch: RattleNeutral for /path/to/build/rattle-a64-model/scratch-neutral/rattle
+RattleNeutral: 202125c3d2f8d08c  src/Neutral.antt 490551a23248cbeb  src/Joins.antt 7b30fc9454ed3cf5  src/LongDivision.antt 
+== upstream files on the scratch copy, under the sibling's patches
+src/Host.antt: 11 declaration(s) admitted, 0 rejected, 0 with holes; from the cache ON TRUST, neither elaborat
+src/Invariant.antt: 25 declaration(s) admitted, 0 rejected, 0 with holes; from the cache ON TRUST, neither ela
+src/Simple.antt: 5 declaration(s) admitted, 0 rejected, 0 with holes; from the cache ON TRUST, neither elabora
+src/Control/Running.antt: 14 declaration(s) admitted, 0 rejected, 0 with holes; from the cache ON TRUST, neith
+src/Control/Entering.antt: 19 declaration(s) admitted, 0 rejected, 0 with holes; from the cache ON TRUST, neit
+== slice
+src/Chip.antt: 8 declaration(s) admitted (unchanged since it was last checked, and nothing that it uses has changed; its cached file was not opened, so its 23 kernel item(s) were not checked again)
+src/Seat.antt: 4 declaration(s) admitted (unchanged since it was last checked, and nothing that it uses has changed; its cached file was not opened, so its 30 kernel item(s) were not checked again)
+src/Bridge.antt: 11 declaration(s) admitted (unchanged since it was last checked, and nothing that it uses has changed; its cached file was not opened, so its 32 kernel item(s) were not checked again)
+src/Lib.antt: 0 declaration(s) admitted (unchanged since it was last checked, and nothing that it uses has changed; its cached file was not opened, so its 0 kernel item(s) were not checked again)
+src/Runs.antt: 7 declaration(s) admitted (unchanged since it was last checked, and nothing that it uses has changed; its cached file was not opened, so its 13 kernel item(s) were not checked again)
+src/Owed.antt:97:15: note: `grind_qf` stands in a signature or an `abbrev`, so the term that it found is part of what others read. (in `station`)
+  To choose the term yourself, write it in place of the call
+src/Owed.antt:102:15: note: `grind_qf` stands in a signature or an `abbrev`, so the term that it found is part of what others read. (in `station`)
+  To choose the term yourself, write it in place of the call
+src/Owed.antt:103:35: note: `grind_qf` stands in a signature or an `abbrev`, so the term that it found is part of what others read. (in `station`)
+  To choose the term yourself, write it in place of the call
+src/Owed.antt:103:69: note: `grind_qf` stands in a signature or an `abbrev`, so the term that it found is part of what others read. (in `station`)
+  To choose the term yourself, write it in place of the call
+src/Owed.antt:104:36: note: `grind_qf` stands in a signature or an `abbrev`, so the term that it found is part of what others read. (in `station`)
+  To choose the term yourself, write it in place of the call
+src/Owed.antt:104:70: note: `grind_qf` stands in a signature or an `abbrev`, so the term that it found is part of what others read. (in `station`)
+  To choose the term yourself, write it in place of the call
+src/Owed.antt:105:15: note: `grind_qf` stands in a signature or an `abbrev`, so the term that it found is part of what others read. (in `station`)
+  To choose the term yourself, write it in place of the call
+src/Owed.antt: 9 declaration(s) admitted (unchanged since it was last checked, and nothing that it uses has changed; its cached file was not opened, so its 22 kernel item(s) were not checked again)
+src/Simple.antt: 2 declaration(s) admitted (unchanged since it was last checked, and nothing that it uses has changed; its cached file was not opened, so its 4 kernel item(s) were not checked again)
+src/Statement.antt: 2 declaration(s) admitted (unchanged since it was last checked, and nothing that it uses has changed; its cached file was not opened, so its 5 kernel item(s) were not checked again)
+src/Target.antt: 1 declaration(s) admitted (unchanged since it was last checked, and nothing that it uses has changed; its cached file was not opened, so its 1 kernel item(s) were not checked again)
+antt-project.json: library `A64Slice`: 9 module(s) (9 unchanged, loaded from the cache (elaboration taken from it)), 44 declaration(s) admitted, 0 not, with 311 module(s) of its dependencies (311 loaded from the cache (elaboration taken from it)); 320 of the unchanged module(s) not opened: this run's kernel saw none of their 21168 item(s) (--no-cache checks everything); native code enabled (nat, char, string: "native-extensions" in the project file): it answered in none of the checks by which this session admitted an item of this library or of what it reaches; 255 module(s) taken from the cache import an extension's module themselves: the runs that cached them, and those that cached what rests on them, checked with native code enabled
+antt-project.json: 1 library checked together: 9 module(s), 44 declaration(s) admitted, 0 not, in 0.18 s
+exit status of the slice check: 0

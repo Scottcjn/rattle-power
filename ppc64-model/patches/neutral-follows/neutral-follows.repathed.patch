@@ -1,0 +1,132 @@
+diff -ru x/rattle/compiler/backend/x86/assembler/specs/Follows.antt x/rattle/compiler/backend/x86/assembler/specs/Follows.antt
+--- x/rattle/compiler/backend/x86/assembler/specs/Follows.antt	2026-12-18 22:00:40.729098809 -0600
++++ x/rattle/compiler/backend/x86/assembler/specs/Follows.antt	2026-12-19 01:16:22.247807267 -0600
+@@ -85,6 +85,9 @@
+     pub are_words : (registers : chip.Registers) (r : Register) → chip.register registers r < 2 ^ 64
+     pub are_halves : (registers : chip.Registers) (x : Xmm) → chip.xmm registers x < 2 ^ 64
+     pub has_unknown_flags : (registers : chip.Registers) → chip.HasFlags registers unknown_flags
++
++  -- The chip runs each x86 instruction as `Core` does: the one claim that only an x86 chip can make.
++  pub record Executes : Type 0 where
+     pub executes :
+         (image : Image) (at : Placement) (rights : Rights) (i : Instruction) (from to : ℕ)
+         (registers : chip.Registers) (s : Core)
+diff -ru x/rattle/compiler/backend/x86/assembler/specs/Lemmas/Running.antt x/rattle/compiler/backend/x86/assembler/specs/Lemmas/Running.antt
+--- x/rattle/compiler/backend/x86/assembler/specs/Lemmas/Running.antt	2026-12-18 22:00:40.730185331 -0600
++++ x/rattle/compiler/backend/x86/assembler/specs/Lemmas/Running.antt	2026-12-19 01:16:22.248312451 -0600
+@@ -7,7 +7,7 @@
+ from Rattle.assembler.specs.Assembler use
+     Is, JumpsFar, Label, LoadsFar, Placement, RefersTo, RefersToAddress, from_far, from_near,
+     label_address
+-from Rattle.assembler.specs.Follows use AllPass, Allows, core_of
++from Rattle.assembler.specs.Follows use AllPass, Allows, Executes, core_of
+ from Rattle.assembler.specs.Instructions use
+     Call, Condition, Instruction, Jump, JumpIf, LoadAddress, R10, R11, R12, R13, R14, R15, R8, R9,
+     Rax, Rbp, Rbx, Rcx, Rdi, Rdx, Register, RelativeOp, Rsi, Rsp, Xmm
+@@ -213,8 +213,8 @@
+ 
+ -- ## Instructions
+ 
+-mod _ {at : Placement} {runner : Runner at.image} {goal : Goal runner} {w : World runner}
+-    {from to : ℕ} {s : Core} where
++mod _ {at : Placement} {runner : Runner at.image} (x86 : Executes runner.chip) {goal : Goal runner}
++    {w : World runner} {from to : ℕ} {s : Core} where
+   pub run_counted : {i : Instruction}
+       → Is i at from to
+       → CanExecute i to s
+@@ -226,7 +226,7 @@
+   run_counted {i} code can_execute is_allowed rest = record {
+     reaches = λ registers steps count shows counts. assumes λ valid.
+         let (may_run, goes) =
+-          runner.follows.executes runner.setting.image at (rights_of w) i from to registers s
++          x86.executes runner.setting.image at (rights_of w) i from to registers s
+             runner.has_code code shows valid.0.has_bytes
+             (λ address n found.
+               subst (λ it. it < 256) (valid.0.has_image address n found)
+@@ -394,23 +394,23 @@
+     → IsUserAddress to
+ call_ends_low = ends_low Call
+ 
+-mod _ {at : Placement} {runner : Runner at.image} {goal : Goal runner} {w : World runner}
+-    {target : ℕ} where
++mod _ {at : Placement} {runner : Runner at.image} (x86 : Executes runner.chip) {goal : Goal runner}
++    {w : World runner} {target : ℕ} where
+   run_load_far : {r : Register} {from to : ℕ} {s : Core}
+       → LoadsFar r target at from to
+       → From goal w to (set_register r target s)
+       → From goal w from s
+-  run_load_far {s} far rest = run far.code.first tt tt refl (
+-      run far.code.rest.first tt tt refl (
+-        run far.code.rest.rest.first tt tt refl
+-          (run far.code.rest.rest.rest tt tt refl (same_core (loads_target far s) rest))))
++  run_load_far {s} far rest = run x86 far.code.first tt tt refl (
++      run x86 far.code.rest.first tt tt refl (
++        run x86 far.code.rest.rest.first tt tt refl
++          (run x86 far.code.rest.rest.rest tt tt refl (same_core (loads_target far s) rest))))
+ 
+   run_jump_far : {from to : ℕ} {s : Core}
+       → JumpsFar target at from to
+       → IsUserAddress target
+       → From (after_an_instruction goal) w target (set_register Rax target s)
+       → From goal w from s
+-  run_jump_far far is_low rest = run_load_far far.first (run_counted far.rest is_low tt λ _ _. rest)
++  run_jump_far far is_low rest = run_load_far far.first (run_counted x86 far.rest is_low tt λ _ _. rest)
+ 
+   mod _ {from to : ℕ} {s : Core} where
+     pub run_load_address : {r : Register}
+@@ -418,12 +418,12 @@
+         → From goal w to (set_register r target s)
+         → From goal w from s
+     run_load_address {r} (from_near (offset, code, lands)) rest =
+-        run code tt tt refl (subst⁻¹ (λ word. From goal w to (set_register r word s)) lands rest)
++        run x86 code tt tt refl (subst⁻¹ (λ word. From goal w to (set_register r word s)) lands rest)
+     run_load_address (from_far far) rest =
+         let load = far.comes_back.first in
+-        run_jump far.leaves (starts_low load) (
++        run_jump x86 far.leaves (starts_low load) (
+           forget_instruction
+-            (run_load_far load (run_jump far.comes_back.rest far.is_low (forget_instruction rest))))
++            (run_load_far load (run_jump x86 far.comes_back.rest far.is_low (forget_instruction rest))))
+ 
+     pub run_jump_out :
+         RefersToAddress Jump target at from to
+@@ -431,9 +431,9 @@
+         → ((junk : ℕ) → From (after_an_instruction goal) w target (set_register Rax junk s))
+         → From goal w from s
+     run_jump_out (from_near near) is_low rest =
+-        run_jump near is_low (same_core (set_register-own Rax s) (rest _))
++        run_jump x86 near is_low (same_core (set_register-own Rax s) (rest _))
+     run_jump_out (from_far far) is_low rest =
+-        run_jump far.leaves (starts_low far.goes_on.first)
++        run_jump x86 far.leaves (starts_low far.goes_on.first)
+           (forget_instruction (run_jump_far far.goes_on is_low (rest target)))
+ 
+     pub run_branch_out : {c : Condition}
+@@ -444,10 +444,10 @@
+         → (test c s.flags ≡ false → From goal w to s)
+         → From goal w from s
+     run_branch_out (from_near near) is_low known taken not_taken =
+-        run_branch near is_low known (λ holds. same_core (set_register-own Rax s) (taken holds _))
++        run_branch x86 near is_low known (λ holds. same_core (set_register-own Rax s) (taken holds _))
+           not_taken
+     run_branch_out (from_far far) is_low known taken not_taken =
+-        run_branch far.leaves (starts_low far.goes_on.first) known
++        run_branch x86 far.leaves (starts_low far.goes_on.first) known
+           (λ holds. run_jump_far far.goes_on is_low (forget_instruction (taken holds target)))
+           not_taken
+ 
+@@ -460,12 +460,12 @@
+             → From (after_an_instruction goal) w target (push to (set_register Rax junk s)))
+         → From goal w from s
+     run_call (from_near (offset, code, lands)) is_low has_room is_allowed rest =
+-        run_counted code (subst⁻¹ IsUserAddress lands is_low, has_room) is_allowed
++        run_counted x86 code (subst⁻¹ IsUserAddress lands is_low, has_room) is_allowed
+           λ _ _.
+             same_address (sym lands) (same_core (ap (push to) (set_register-own Rax s)) (rest _))
+     run_call (from_far far) is_low has_room is_allowed rest =
+         let (_, code, lands) = far.leaves in
+-        run_counted code (subst⁻¹ IsUserAddress lands (starts_low far.goes_on.first), has_room)
++        run_counted x86 code (subst⁻¹ IsUserAddress lands (starts_low far.goes_on.first), has_room)
+           is_allowed
+           λ _ _. same_address (sym lands) (
+             forget_instruction (

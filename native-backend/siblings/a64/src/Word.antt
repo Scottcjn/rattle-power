@@ -1,0 +1,125 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Fixed-width words as native numbers. A value of width w is a number below 2 ^ w.
+-- Every operation here reduces its operands modulo 2 ^ w itself, so it is total on ℕ.
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+
+-- x reduced to w bits
+unfoldable pub trunc : ℕ → ℕ → ℕ
+trunc w x = x % 2 ^ w
+
+-- the top bit of x at width w
+unfoldable pub msb : ℕ → ℕ → Bool
+msb w x = eqb (x % 2 ^ w / 2 ^ (w - 1)) 1
+
+-- bitwise complement at width w
+unfoldable pub wnot : ℕ → ℕ → ℕ
+wnot w x = 2 ^ w - 1 - x % 2 ^ w
+
+-- x + y + cin at width w; cin is 0 or 1
+unfoldable pub wadd3 : ℕ → ℕ → ℕ → ℕ → ℕ
+wadd3 w x y cin = (x % 2 ^ w + y % 2 ^ w + cin) % 2 ^ w
+
+-- carry out of x + y + cin
+unfoldable pub carry3 : ℕ → ℕ → ℕ → ℕ → Bool
+carry3 w x y cin = leb (2 ^ w) (x % 2 ^ w + y % 2 ^ w + cin)
+
+unfoldable pub beq : Bool → Bool → Bool
+beq a b = cond a b (cond b false true)
+
+-- signed overflow of x + y + cin: the operands have one sign and the result the other
+unfoldable pub over3 : ℕ → ℕ → ℕ → ℕ → Bool
+over3 w x y cin =
+    beq (msb w x) (msb w y) && cond (beq (msb w (wadd3 w x y cin)) (msb w x)) false true
+
+-- wrapping arithmetic at width w
+unfoldable pub wadd : ℕ → ℕ → ℕ → ℕ
+wadd w x y = (x + y) % 2 ^ w
+
+unfoldable pub wsub : ℕ → ℕ → ℕ → ℕ
+wsub w x y = (x + (2 ^ w - y % 2 ^ w)) % 2 ^ w
+
+unfoldable pub wmul : ℕ → ℕ → ℕ → ℕ
+wmul w x y = x * y % 2 ^ w
+
+unfoldable pub wand : ℕ → ℕ → ℕ → ℕ
+wand w x y = bit_and x y % 2 ^ w
+
+unfoldable pub wor : ℕ → ℕ → ℕ → ℕ
+wor w x y = bit_or x y % 2 ^ w
+
+unfoldable pub wxor : ℕ → ℕ → ℕ → ℕ
+wxor w x y = bit_xor x y % 2 ^ w
+
+-- shifts and rotation at width w by n places; n is below w wherever the model calls them
+unfoldable pub lsl : ℕ → ℕ → ℕ → ℕ
+lsl w x n = x * 2 ^ n % 2 ^ w
+
+unfoldable pub lsr : ℕ → ℕ → ℕ → ℕ
+lsr w x n = x % 2 ^ w / 2 ^ n
+
+-- arithmetic shift right: the vacated places take the sign
+unfoldable pub asr : ℕ → ℕ → ℕ → ℕ
+asr w x n = cond (msb w x) (x % 2 ^ w / 2 ^ n + (2 ^ w - 2 ^ (w - n))) (x % 2 ^ w / 2 ^ n)
+
+unfoldable pub ror : ℕ → ℕ → ℕ → ℕ
+ror w x n = (x % 2 ^ w / 2 ^ n + x % 2 ^ w * 2 ^ (w - n)) % 2 ^ w
+
+-- the number of bits of x, counted in at most `fuel` halvings
+unfoldable pub bitlen : ℕ → ℕ → ℕ
+bitlen zero x = 0
+bitlen (suc fuel) x = cond (eqb x 0) 0 (suc (bitlen fuel (x / 2)))
+
+-- leading zeros of x at width w
+unfoldable pub clz : ℕ → ℕ → ℕ
+clz w x = w - bitlen w (x % 2 ^ w)
+
+-- leading bits equal to the sign bit, not counting the sign bit
+unfoldable pub cls : ℕ → ℕ → ℕ
+cls w x = clz (w - 1) (bit_xor (x % 2 ^ w / 2) (x % 2 ^ (w - 1)))
+
+-- the low n bits of x in reverse order
+unfoldable pub rbit : ℕ → ℕ → ℕ
+rbit zero x = 0
+rbit (suc n) x = x % 2 * 2 ^ n + rbit n (x / 2)
+
+-- the low n bytes of x in reverse order
+unfoldable pub rev : ℕ → ℕ → ℕ
+rev zero x = 0
+rev (suc n) x = x % 256 * 256 ^ n + rev n (x / 256)
+
+-- byte reversal inside each group of `bytes` bytes, for `groups` groups from the low end
+unfoldable pub rev_groups : ℕ → ℕ → ℕ → ℕ
+rev_groups zero bytes x = 0
+rev_groups (suc groups) bytes x =
+    rev bytes x + 256 ^ bytes * rev_groups groups bytes (x / 256 ^ bytes)
+
+-- unsigned and signed division at width w; division by zero gives zero; signed rounds toward zero
+unfoldable pub udiv : ℕ → ℕ → ℕ → ℕ
+udiv w x y = cond (eqb (y % 2 ^ w) 0) 0 (x % 2 ^ w / (y % 2 ^ w))
+
+-- the magnitude of x read as a signed number of width w
+unfoldable pub magnitude : ℕ → ℕ → ℕ
+magnitude w x = cond (msb w x) (2 ^ w - x % 2 ^ w) (x % 2 ^ w)
+
+unfoldable pub sdiv : ℕ → ℕ → ℕ → ℕ
+sdiv w x y = cond (eqb (y % 2 ^ w) 0) 0 (
+    cond (beq (msb w x) (msb w y)) (magnitude w x / magnitude w y % 2 ^ w)
+      ((2 ^ w - magnitude w x / magnitude w y) % 2 ^ w))
+
+-- the high 64 bits of the 128-bit product, unsigned and signed
+unfoldable pub umulh : ℕ → ℕ → ℕ
+umulh x y = x % 2 ^ 64 * (y % 2 ^ 64) / 2 ^ 64
+
+unfoldable pub smulh : ℕ → ℕ → ℕ
+smulh x y =
+    (umulh x y + 2 * 2 ^ 64 - cond (msb 64 x) (y % 2 ^ 64) 0 - cond (msb 64 y) (x % 2 ^ 64) 0)
+    % 2 ^ 64
+
+-- x repeated n times, each copy e bits wide
+unfoldable pub repeated : ℕ → ℕ → ℕ → ℕ
+repeated zero e x = 0
+repeated (suc n) e x = x + 2 ^ e * repeated n e x

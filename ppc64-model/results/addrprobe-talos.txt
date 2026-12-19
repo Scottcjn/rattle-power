@@ -1,0 +1,15 @@
+$ python3 tools/addrprobe.py addrprobe.elf; on the POWER9, three times: nice -n 10 taskset -c 0-28 ./addrprobe.elf | python3 tools/addrprobe.py --read
+2026-12-19T09:41:05Z
+initial stack pointer    0x00007fffdc8d0a00  below 2^47: True
+mmap without a hint      0x00007fff8b520000  below 2^47: True
+mmap with the hint 2^47  0x00007fff8b510000  below 2^47: True
+initial stack pointer    0x00007fffcc6d4450  below 2^47: True
+mmap without a hint      0x00007fffad620000  below 2^47: True
+mmap with the hint 2^47  0x00007fffad610000  below 2^47: True
+initial stack pointer    0x00007ffff3e54f10  below 2^47: True
+mmap without a hint      0x00007fff84eb0000  below 2^47: True
+mmap with the hint 2^47  0x00007fff84ea0000  below 2^47: True
+65536
+7.3.4+deb13-powerpc64le-64k
+2
+(last three lines: page size, kernel release, /proc/sys/kernel/randomize_va_space)

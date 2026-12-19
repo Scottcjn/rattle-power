@@ -1,0 +1,615 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The registers are 64 bits wide. The model's registers hold natural numbers; here: once X0 .. X30 and the
+-- stack pointer are below 2 ^ 64, every step leaves them so (`step_keeps`, `steps_keep`).
+from A64.Decode use
+    beqb, bit, dec_1a, dec_addsub_ext, dec_addsub_imm, dec_addsub_shift, dec_adr, dec_bitfield,
+    dec_branch, dec_branch_if, dec_branch_register, dec_compare_branch, dec_extract, dec_load_store,
+    dec_logical, dec_logical_imm, dec_movwide, dec_muladd, dec_mulhigh, dec_svc, dec_system, decode,
+    dispatch, field, logop_of, mask_of, mov_with, movop_of
+from A64.Exec use
+    Outcome, add_carry, add_sub, base_ok, bitfield, exec, exec_word, fault, holds, insert16,
+    logical, logical_imm, misaligned, mov_wide, mul_add, next, one_source, other, step, steps,
+    stuck, trap, two_source, width
+from A64.Insn use
+    AND, ANDS, AddSubCarry, AddSubExt, AddSubImm, AddSubShift, Adr, Bitfield, Branch, BranchIf,
+    BranchRegister, CompareBranch, CondCompare, CondSel, EOR, Extract, Insn, Load, LogOp, Logical,
+    LogicalImm, MOVK, MOVN, MOVZ, MovOp, MovWide, Mrs, Msr, MulAdd, MulHigh, ORR, OneSource, Store,
+    Svc, TwoSource
+from A64.Small.Follows use load_lt
+from A64.State use
+    State, allowed, bump, load, read_sp, read_zr, set_flags, set_mem, set_pc, set_reg, stored,
+    word_at, write_sp, write_zr
+from A64.Up.Arith use rbit_lt, sar_sum
+from A64.Up.Loops use by_test
+from A64.Word use
+    asr, bitlen, cls, clz, lsl, lsr, msb, rbit, rev, rev_groups, ror, sdiv, smulh, trunc, udiv,
+    umulh, wadd3, wnot
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb, ltb
+from native.Nat use
+    div-le_self, div-lt_iff_lt-mul, mod-lt, mul-le-mul, mul-lt-mul_of_pos_right, one-le-pow,
+    pow-add, pow-le-pow_right, pow-suc
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, ◌≡◌
+
+-- X0 .. X30 and the stack pointer are below 2 ^ 64
+abbrev pub Narrow : State → Type 0
+Narrow s = ((k : ℕ) → k < 31 → s.regs k < 2 ^ 64) × (s.sp < 2 ^ 64)
+
+-- what an outcome that goes on keeps
+unfoldable pub Kept : Outcome → Type 0
+Kept (next t) = Narrow t
+Kept (trap i t) = Unit {0}
+Kept stuck = Unit {0}
+Kept (fault a t) = Unit {0}
+Kept (misaligned t) = Unit {0}
+
+either : (b : Bool) (x y : State) → Narrow x → Narrow y → Narrow (cond b x y)
+either true x y p q = p
+either false x y p q = q
+
+pick : (b : Bool) (x y : ℕ) → x < 2 ^ 64 → y < 2 ^ 64 → cond b x y < 2 ^ 64
+pick true x y p q = p
+pick false x y p q = q
+
+kept_cond : (b : Bool) (x y : Outcome) → Kept x → Kept y → Kept (cond b x y)
+kept_cond true x y p q = p
+kept_cond false x y p q = q
+
+set : (r v : ℕ) (s : State) → v < 2 ^ 64 → Narrow s → Narrow (set_reg r v s)
+unfolding set_reg
+set r v s b n = (λ k h. by_test (eqb k r) (λ yes. rw yes b) λ no. rw no (n.0 k h), n.1)
+
+zr : (r v : ℕ) (s : State) → v < 2 ^ 64 → Narrow s → Narrow (write_zr r v s)
+unfolding write_zr
+zr r v s b n = either (eqb r 31) s (set_reg r v s) n (set r v s b n)
+
+sp : (r v : ℕ) (s : State) → v < 2 ^ 64 → Narrow s → Narrow (write_sp r v s)
+unfolding write_sp
+sp r v s b n = either (eqb r 31) (record s { sp = v }) (set_reg r v s) (n.0, b) (set r v s b n)
+
+flags : (a b c d : Bool) (s : State) → Narrow s → Narrow (set_flags a b c d s)
+unfolding set_flags
+flags a b c d s n = n
+
+bumped : (s : State) → Narrow s → Narrow (bump s)
+unfolding bump
+bumped s n = n
+
+jumped : (a : ℕ) (s : State) → Narrow s → Narrow (set_pc a s)
+unfolding set_pc
+jumped a s n = n
+
+wrote : (m : ℕ → ℕ) (s : State) → Narrow s → Narrow (set_mem m s)
+unfolding set_mem
+wrote m s n = n
+
+-- a number reduced to the operand width
+low : (sf : Bool) (x : ℕ) → x % 2 ^ width sf < 2 ^ 64
+unfolding width
+low true x = omega
+low false x = omega
+
+not_low : (sf : Bool) (x : ℕ) → wnot (width sf) x < 2 ^ 64
+unfolding width wnot
+not_low true x = omega
+not_low false x = omega
+
+adds : (sf sub fl to_sp : Bool) (x y rd : ℕ) (s : State)
+    → Narrow s
+    → Narrow (add_sub (width sf) sub fl to_sp x y rd s)
+unfolding add_sub wadd3
+adds sf sub true to_sp x y rd s n = flags _ _ _ _ _ (zr rd _ s (low sf _) n)
+adds sf sub false true x y rd s n = sp rd _ s (low sf _) n
+adds sf sub false false x y rd s n = zr rd _ s (low sf _) n
+
+carries : (sf sub fl : Bool) (x y cin rd : ℕ) (s : State)
+    → Narrow s
+    → Narrow (add_carry (width sf) sub fl x y cin rd s)
+unfolding add_carry wadd3
+carries sf sub true x y cin rd s n = flags _ _ _ _ _ (zr rd _ s (low sf _) n)
+carries sf sub false x y cin rd s n = zr rd _ s (low sf _) n
+
+logicals : (sf : Bool) (op : LogOp) (x y rd : ℕ) (s : State)
+    → Narrow s
+    → Narrow (logical (width sf) op x y rd s)
+unfolding logical
+logicals sf AND x y rd s n = zr rd _ s (low sf _) n
+logicals sf ORR x y rd s n = zr rd _ s (low sf _) n
+logicals sf EOR x y rd s n = zr rd _ s (low sf _) n
+logicals sf ANDS x y rd s n = flags _ _ _ _ _ (zr rd _ s (low sf _) n)
+
+masks : (sf : Bool) (op : LogOp) (x y rd : ℕ) (s : State)
+    → Narrow s
+    → Narrow (logical_imm (width sf) op x y rd s)
+unfolding logical_imm
+masks sf AND x y rd s n = sp rd _ s (low sf _) n
+masks sf ORR x y rd s n = sp rd _ s (low sf _) n
+masks sf EOR x y rd s n = sp rd _ s (low sf _) n
+masks sf ANDS x y rd s n = flags _ _ _ _ _ (zr rd _ s (low sf _) n)
+
+moves : (sf : Bool) (op : MovOp) (hw imm rd : ℕ) (s : State)
+    → Narrow s
+    → Narrow (mov_wide (width sf) op hw imm rd s)
+unfolding mov_wide insert16
+moves sf MOVN hw imm rd s n = zr rd _ s (not_low sf _) n
+moves sf MOVZ hw imm rd s n = zr rd _ s (low sf _) n
+moves sf MOVK hw imm rd s n = zr rd _ s (low sf _) n
+
+products : (sf sub : Bool) (a n m : ℕ) → mul_add (width sf) sub a n m < 2 ^ 64
+unfolding mul_add
+products sf true a n m = low sf _
+products sf false a n m = low sf _
+
+others : (sf op o2 : Bool) (m : ℕ) → other (width sf) op o2 m < 2 ^ 64
+unfolding other
+others sf true true m = low sf _
+others sf true false m = not_low sf _
+others sf false true m = low sf _
+others sf false false m = low sf _
+
+-- an arithmetic shift right by at most the width
+shifts : (sf : Bool) (x n : ℕ) → n ≤ 64 → asr (width sf) x n < 2 ^ 64
+unfolding asr width
+shifts true x n h =
+    let a : ℕ = x % 2 ^ 64 in
+    let sum : a / 2 ^ n + (2 ^ 64 - 1 - a) / 2 ^ n + 1 ≡ 2 ^ (64 - n) = sar_sum a n omega h in
+    let top : 2 ^ (64 - n) ≤ 2 ^ 64 = pow-le-pow_right {n = 2} omega {i = 64 - n} {j = 64} omega in
+    pick (msb 64 x) _ _ (omega (sum, top)) (omega (div-le_self a (2 ^ n)))
+shifts false x n h =
+    let a : ℕ = x % 2 ^ 32 in
+    pick (msb 32 x) _ _ (omega (div-le_self a (2 ^ n))) (omega (div-le_self a (2 ^ n)))
+
+quotient : (sf : Bool) (x y : ℕ) → udiv (width sf) x y < 2 ^ 64
+unfolding udiv
+quotient sf x y =
+    let a : ℕ = x % 2 ^ width sf in
+    let b : ℕ = y % 2 ^ width sf in
+    pick (eqb b 0) 0 (a / b) omega (omega (div-le_self a b, low sf x))
+
+signed : (sf : Bool) (x y : ℕ) → sdiv (width sf) x y < 2 ^ 64
+unfolding sdiv
+signed sf x y = pick _ 0 _ omega (pick _ _ _ (low sf _) (low sf _))
+
+twos : (sf : Bool) (opcode n m : ℕ) → two_source (width sf) opcode n m < 2 ^ 64
+unfolding two_source lsl lsr ror width
+twos sf opcode n m =
+    let w : ℕ = width sf in
+    let by : m % w ≤ 64 = at sf in
+    let right : n % 2 ^ w / 2 ^ (m % w) < 2 ^ 64 =
+      omega (div-le_self (n % 2 ^ w) (2 ^ (m % w)), low sf n) in
+    pick _ _ _ (quotient sf n m) (
+      pick _ _ _ (signed sf n m)
+        (pick _ _ _ (low sf _) (pick _ _ _ right (pick _ _ _ (shifts sf n (m % w) by) (low sf _)))))
+  where
+    at : (sf : Bool) → m % width sf ≤ 64
+    at true = omega
+    at false = omega
+
+-- bytes in reverse order
+rev_lt : (n x : ℕ) → rev n x < 256 ^ n
+unfolding rev
+rev_lt zero x = omega
+rev_lt (suc n) x =
+    let p : 256 ^ suc n ≡ 256 ^ n * 256 = pow-suc 256 n in
+    let q : x % 256 * 256 ^ n ≤ 255 * 256 ^ n = mul-le-mul {n₂ = 255} {m₂ = 256 ^ n} omega omega in
+    omega (rev_lt n (x / 256), p, q)
+
+groups_lt : (g x : ℕ) → rev_groups g 2 x < 65536 ^ g
+unfolding rev_groups
+groups_lt zero x = omega
+groups_lt (suc g) x =
+    let p : 65536 ^ suc g ≡ 65536 ^ g * 65536 = pow-suc 65536 g in
+    let inner : ℕ = rev_groups g 2 (x / 256 ^ 2) in omega (rev_lt 2 x, groups_lt g (x / 256 ^ 2), p)
+
+ones : (sf : Bool) (opcode n : ℕ) → one_source sf opcode n < 2 ^ 64
+unfolding one_source width clz cls rev_groups
+ones sf opcode n =
+    let words : rev_groups 2 4 n < 2 ^ 64 = omega (rev_lt 4 n, rev_lt 4 (n / 256 ^ 4)) in
+    let word : rev 4 n < 2 ^ 64 = omega (rev_lt 4 n) in
+    let whole : rev 8 n < 2 ^ 64 = omega (rev_lt 8 n) in
+    pick _ _ _ (reversed sf) (
+      pick _ _ _ (swapped sf) (
+        pick _ _ _ (pick sf _ _ words word)
+          (pick _ _ _ whole (pick _ _ _ (counted sf) (signs sf)))))
+  where
+    reversed : (sf : Bool) → rbit (width sf) n < 2 ^ 64
+    reversed true = rbit_lt 64 n
+    reversed false = omega (rbit_lt 32 n)
+
+    swapped : (sf : Bool) → rev_groups (cond sf 4 2) 2 n < 2 ^ 64
+    swapped true = omega (groups_lt 4 n)
+    swapped false = omega (groups_lt 2 n)
+
+    counted : (sf : Bool) → width sf - bitlen (width sf) (n % 2 ^ width sf) < 2 ^ 64
+    counted true = omega
+    counted false = omega
+
+    signs : (sf : Bool) → cls (width sf) n < 2 ^ 64
+    signs true = omega
+    signs false = omega
+
+highs : (unsigned : Bool) (x y : ℕ) → cond unsigned (umulh x y) (smulh x y) < 2 ^ 64
+unfolding umulh smulh
+highs true x y =
+    let a : ℕ = x % 2 ^ 64 in
+    let b : ℕ = y % 2 ^ 64 in
+    let le : a * b ≤ (2 ^ 64 - 1) * (2 ^ 64 - 1) =
+      mul-le-mul {n₂ = 2 ^ 64 - 1} {m₂ = 2 ^ 64 - 1} omega omega in
+    (div-lt_iff_lt-mul {k = 2 ^ 64} {x = a * b} {y = 2 ^ 64} omega).1 (omega le)
+highs false x y = omega
+
+wide : (sf : Bool) → width sf ≤ 64
+unfolding width
+wide true = omega
+wide false = omega
+
+mod64 : (x : ℕ) → x % 2 ^ 64 < 2 ^ 64
+mod64 x = omega
+
+-- a field of `len` bits put at bit `pos`, with what SBFM, BFM and UBFM put around it
+placed : (w opc lo len pos src dst : ℕ)
+    → w ≤ 64
+    → pos + len ≤ w
+    → cond (eqb opc 2) (src / 2 ^ lo % 2 ^ len * 2 ^ pos) (
+        cond
+          (eqb opc 0)
+          (src / 2 ^ lo % 2 ^ len * 2 ^ pos
+            + cond (eqb (src / 2 ^ lo % 2 ^ len / 2 ^ (len - 1)) 1) (2 ^ w - 2 ^ (pos + len)) 0)
+          ((dst % 2 ^ pos
+              + src / 2 ^ lo % 2 ^ len * 2 ^ pos
+              + dst % 2 ^ w / 2 ^ (pos + len) * 2 ^ (pos + len))
+            % 2 ^ w))
+      < 2 ^ 64
+placed w opc lo len pos src dst wide fits =
+    let f : ℕ = src / 2 ^ lo % 2 ^ len in
+    let one : 1 ≤ 2 ^ len = one-le-pow len 2 omega in
+    let unit : 1 ≤ 2 ^ pos = one-le-pow pos 2 omega in
+    let whole : 1 ≤ 2 ^ w = one-le-pow w 2 omega in
+    let below : f < 2 ^ len = mod-lt (src / 2 ^ lo) {m = 2 ^ len} (omega one) in
+    let scaled : f * 2 ^ pos < 2 ^ len * 2 ^ pos =
+      mul-lt-mul_of_pos_right {m = f} {n = 2 ^ len} {k = 2 ^ pos} below (omega unit) in
+    let swap : len + pos ≡ pos + len = omega in
+    let joined : 2 ^ (pos + len) ≡ 2 ^ len * 2 ^ pos =
+      subst (λ e. 2 ^ e ≡ 2 ^ len * 2 ^ pos) swap (pow-add 2 len pos) in
+    let top : 2 ^ (pos + len) ≤ 2 ^ w =
+      pow-le-pow_right {n = 2} omega {i = pos + len} {j = w} fits in
+    let cap : 2 ^ w ≤ 2 ^ 64 = pow-le-pow_right {n = 2} omega {i = w} {j = 64} wide in
+    let field : f * 2 ^ pos < 2 ^ 64 = omega (scaled, joined, top, cap) in
+    let signed : f * 2 ^ pos + (2 ^ w - 2 ^ (pos + len)) < 2 ^ 64 =
+      omega (scaled, joined, top, cap) in
+    let plain : f * 2 ^ pos + 0 < 2 ^ 64 = omega field in
+    let kept : (dst % 2 ^ pos + f * 2 ^ pos + dst % 2 ^ w / 2 ^ (pos + len) * 2 ^ (pos + len))
+          % 2 ^ w
+        < 2 ^ 64 =
+      omega
+        (mod-lt (dst % 2 ^ pos + f * 2 ^ pos + dst % 2 ^ w / 2 ^ (pos + len) * 2 ^ (pos + len))
+            {m = 2 ^ w} (omega whole),
+          cap) in
+    pick (eqb opc 2) _ _ field (pick (eqb opc 0) _ _ (after _ _ _ _ signed plain) kept)
+  where
+    after : (b : Bool) (a x y : ℕ) → a + x < 2 ^ 64 → a + y < 2 ^ 64 → a + cond b x y < 2 ^ 64
+    after true a x y p q = p
+    after false a x y p q = q
+
+fields : (sf : Bool) (opc r s src dst : ℕ)
+    → r < width sf
+    → s < width sf
+    → bitfield (width sf) opc r s src dst < 2 ^ 64
+unfolding bitfield
+fields sf opc r s src dst hr hs =
+    let w : ℕ = width sf in
+    by_test (ltb s r)
+      (λ yes.
+        let lt : s < r = grind yes in
+        rw yes (placed w opc 0 (s + 1) (w - r) src dst (wide sf) (omega (lt, hr))))
+      λ no.
+        let ge : r ≤ s = grind no in
+        rw no (placed w opc r (s - r + 1) 0 src dst (wide sf) (omega (ge, hs)))
+
+-- what the decoder's fields are sure to be: a load is of 1, 2, 4 or 8 bytes, and the two positions of a
+-- bit field move are below the operand width
+unfoldable pub shaped : Insn → Bool
+shaped (Load size imm rn rt) = eqb size 1 || eqb size 2 || eqb size 4 || eqb size 8
+shaped (Bitfield sf opc immr imms rn rd) = ltb immr (width sf) && ltb imms (width sf)
+shaped _ = true
+
+sizes : (size : ℕ)
+    → (eqb size 1 || eqb size 2 || eqb size 4 || eqb size 8) ≡ true
+    → (size ≡ 1) ⊎ (size ≡ 2) ⊎ (size ≡ 4) ⊎ (size ≡ 8)
+sizes size h =
+    by_test (eqb size 1) (λ y. inl (grind y))
+      λ n1.
+        by_test (eqb size 2) (λ y. inr (inl (grind y)))
+          λ n2.
+            by_test (eqb size 4) (λ y. inr (inr (inl (grind y))))
+              λ n4.
+                by_test (eqb size 8) (λ y. inr (inr (inr (grind y))))
+                  λ n8. absurd (grind (h, n1, n2, n4, n8))
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true true h = (refl, refl)
+both true false h = absurd (grind h)
+both false b h = absurd (grind h)
+
+flag_sum : (a b c d : Bool)
+    → cond a 2147483648 0 + cond b 1073741824 0 + cond c 536870912 0 + cond d 268435456 0 < 2 ^ 64
+flag_sum a b c d = omega (le a 2147483648, le b 1073741824, le c 536870912, le d 268435456)
+  where
+    le : (b : Bool) (x : ℕ) → cond b x 0 ≤ x
+    le true x = omega
+    le false x = omega
+
+-- THEOREM. An instruction of the decoder's shape leaves X0 .. X30 and the stack pointer below 2 ^ 64 if it
+-- goes on to a next state. (Each value that it writes is below 2 ^ 64 whatever it read.)
+pub exec_kept : (i : Insn) → shaped i ≡ true → (s : State) → Narrow s → Kept (exec i s)
+unfolding exec Kept shaped trunc
+exec_kept (AddSubImm sf sub fl sh imm rn rd) h s n = bumped _ (adds sf sub fl true _ _ rd s n)
+exec_kept (AddSubShift sf sub fl sh amount rm rn rd) h s n =
+    bumped _ (adds sf sub fl false _ _ rd s n)
+exec_kept (Logical sf op invert sh amount rm rn rd) h s n = bumped _ (logicals sf op _ _ rd s n)
+exec_kept (MovWide sf op hw imm rd) h s n = bumped _ (moves sf op hw imm rd s n)
+exec_kept (MulAdd sf sub rm ra rn rd) h s n = bumped _ (zr rd _ s (products sf sub _ _ _) n)
+exec_kept (CondSel sf op o2 rm c rn rd) h s n =
+    bumped _ (zr rd _ s (pick (holds c s) _ _ (low sf _) (others sf op o2 _)) n)
+exec_kept (TwoSource sf opcode rm rn rd) h s n = bumped _ (zr rd _ s (twos sf opcode _ _) n)
+exec_kept (OneSource sf opcode rn rd) h s n = bumped _ (zr rd _ s (ones sf opcode _) n)
+exec_kept (MulHigh unsigned rm rn rd) h s n = bumped _ (zr rd _ s (highs unsigned _ _) n)
+exec_kept (Bitfield sf opc immr imms rn rd) h s n =
+    let b : (ltb immr (width sf) ≡ true) × (ltb imms (width sf) ≡ true) = both _ _ h in
+    bumped _ (zr rd _ s (fields sf opc immr imms _ _ (grind b.0) (grind b.1)) n)
+exec_kept (Extract sf rm imms rn rd) h s n = bumped _ (zr rd _ s (low sf _) n)
+exec_kept (AddSubCarry sf sub fl rm rn rd) h s n = bumped _ (carries sf sub fl _ _ _ rd s n)
+exec_kept (CondCompare sf sub immediate m c rn nzcv) h s n =
+    bumped _ (either (holds c s) _ _ (adds sf sub true false _ _ 31 s n) (flags _ _ _ _ s n))
+exec_kept (LogicalImm sf op mask rn rd) h s n = bumped _ (masks sf op _ mask rd s n)
+exec_kept (AddSubExt sf sub fl rm option imm3 rn rd) h s n =
+    bumped _ (adds sf sub fl true _ _ rd s n)
+exec_kept (Adr off rd) h s n = bumped _ (zr rd _ s (mod64 _) n)
+exec_kept (Mrs rt) h s n = bumped _ (zr rt _ s (flag_sum _ _ _ _) n)
+exec_kept (Msr rt) h s n = bumped _ (flags _ _ _ _ s n)
+exec_kept (Svc imm) h s n = tt
+exec_kept (Load size imm rn rt) h s n =
+    let a : ℕ = (read_sp s rn + imm * size) % 2 ^ 64 in
+    let t : State = bump (write_zr rt (load size a s.mem) s) in
+    let went : Narrow t = bumped _ (zr rt _ s (load_lt size a s.mem (sizes size h)) n) in
+    kept_cond (base_ok s rn) (cond (allowed s.may_read a size) (next t) (fault a s)) (misaligned s)
+      (kept_cond (allowed s.may_read a size) (next t) (fault a s) went tt) tt
+exec_kept (Store size imm rn rt) h s n =
+    let a : ℕ = (read_sp s rn + imm * size) % 2 ^ 64 in
+    let t : State = bump (set_mem (stored size a (read_zr s rt) s.mem) s) in
+    let went : Narrow t = bumped _ (wrote _ s n) in
+    kept_cond (base_ok s rn) (cond (allowed s.may_write a size) (next t) (fault a s)) (misaligned s)
+      (kept_cond (allowed s.may_write a size) (next t) (fault a s) went tt) tt
+exec_kept (Branch link off) h s n = jumped _ _ (either link _ s (set 30 _ s (mod64 _) n) n)
+exec_kept (BranchIf c off) h s n = either (holds c s) _ _ (jumped _ s n) (bumped s n)
+exec_kept (CompareBranch sf nonzero off rt) h s n = either _ _ _ (jumped _ s n) (bumped s n)
+exec_kept (BranchRegister link rn) h s n = jumped _ _ (either link _ s (set 30 _ s (mod64 _) n) n)
+
+-- a decoded instruction has the decoder's shape
+pub data Fine : Option Insn → Type 0 where
+  absent : Fine none
+  shapely : {i : Insn} → shaped i ≡ true → Fine (some i)
+
+fine_cond : (b : Bool) (x y : Option Insn) → Fine x → Fine y → Fine (cond b x y)
+fine_cond true x y p q = p
+fine_cond false x y p q = q
+
+fine_when : (b : Bool) (x y : Option Insn) → (b ≡ true → Fine x) → Fine y → Fine (cond b x y)
+fine_when true x y p q = p refl
+fine_when false x y p q = q
+
+fine_addsub_imm : (w : ℕ) → Fine (dec_addsub_imm w)
+unfolding dec_addsub_imm shaped
+fine_addsub_imm w = fine_cond _ _ _ absent (shapely refl)
+
+fine_addsub_shift : (w : ℕ) → Fine (dec_addsub_shift w)
+unfolding dec_addsub_shift shaped
+fine_addsub_shift w = fine_cond _ _ _ absent (shapely refl)
+
+fine_addsub_ext : (w : ℕ) → Fine (dec_addsub_ext w)
+unfolding dec_addsub_ext shaped
+fine_addsub_ext w = fine_cond _ _ _ (shapely refl) absent
+
+fine_logical : (w : ℕ) → Fine (dec_logical w)
+unfolding dec_logical shaped
+fine_logical w = fine_cond _ _ _ (shapely refl) absent
+
+fine_movwide : (w : ℕ) → Fine (dec_movwide w)
+unfolding dec_movwide shaped mov_with
+fine_movwide w = fine_cond _ _ _ (moved (movop_of (field 29 2 w))) absent
+  where
+    moved : (o : Option MovOp) → Fine (elim o [ none ↦ none | some o ↦ mov_with w o ])
+    moved none = absent
+    moved (some o) = shapely refl
+
+fine_logical_imm : (w : ℕ) → Fine (dec_logical_imm w)
+unfolding dec_logical_imm shaped
+fine_logical_imm w = masked (mask_of (bit 31 w) (field 22 1 w) (field 16 6 w) (field 10 6 w))
+  where
+    masked : (o : Option ℕ)
+        → Fine (elim o [
+          | none ↦ none
+          | some m ↦
+              some (LogicalImm (bit 31 w) (logop_of (field 29 2 w)) m (field 5 5 w) (field 0 5 w))
+        ])
+    masked none = absent
+    masked (some m) = shapely refl
+
+fine_muladd : (w : ℕ) → Fine (dec_muladd w)
+unfolding dec_muladd shaped
+fine_muladd w = fine_cond _ _ _ (shapely refl) absent
+
+fine_mulhigh : (w : ℕ) → Fine (dec_mulhigh w)
+unfolding dec_mulhigh shaped
+fine_mulhigh w = fine_cond _ _ _ (shapely refl) absent
+
+fine_1a : (w : ℕ) → Fine (dec_1a w)
+unfolding dec_1a shaped
+fine_1a w =
+    let g : ℕ = field 21 3 w in
+    fine_cond (eqb g 0) _ _ (fine_cond _ _ _ (shapely refl) absent) (
+      fine_cond (eqb g 2) _ _ (fine_cond _ _ _ (shapely refl) absent) (
+        fine_cond (eqb g 4) _ _ (fine_cond _ _ _ (shapely refl) absent) (
+          fine_cond (eqb g 6 && not (bit 29 w)) _ _
+            (fine_cond (bit 30 w) _ _ (fine_cond _ _ _ (shapely refl) absent)
+              (fine_cond _ _ _ (shapely refl) absent))
+            absent)))
+
+fine_bitfield : (w : ℕ) → Fine (dec_bitfield w)
+unfolding dec_bitfield shaped field width
+fine_bitfield w =
+    let r : ℕ = w / 2 ^ 16 % 2 ^ 6 in
+    let s : ℕ = w / 2 ^ 10 % 2 ^ 6 in
+    let a : Bool = ltb (w / 2 ^ 29 % 2 ^ 2) 3 in
+    let b : Bool = beqb (bit 22 w) (bit 31 w) in
+    let c : Bool = bit 31 w || (ltb r 32 && ltb s 32) in
+    fine_when (a && b && c) _ none
+      (λ yes. shapely (ok (bit 31 w) r s omega omega (third a b c yes))) absent
+  where
+    third : (a b c : Bool) → (a && b && c) ≡ true → c ≡ true
+    third true true true h = refl
+    third true true false h = absurd (grind h)
+    third true false c h = absurd (grind h)
+    third false b c h = absurd (grind h)
+
+    ok : (sf : Bool) (r s : ℕ)
+        → r < 64
+        → s < 64
+        → (sf || (ltb r 32 && ltb s 32)) ≡ true
+        → (ltb r (width sf) && ltb s (width sf)) ≡ true
+    ok true r s hr hs h = grind (hr, hs)
+    ok false r s hr hs h = h
+
+fine_extract : (w : ℕ) → Fine (dec_extract w)
+unfolding dec_extract shaped
+fine_extract w = fine_cond _ _ _ (shapely refl) absent
+
+fine_adr : (w : ℕ) → Fine (dec_adr w)
+unfolding dec_adr shaped
+fine_adr w = fine_cond _ _ _ absent (shapely refl)
+
+fine_system : (w : ℕ) → Fine (dec_system w)
+unfolding dec_system shaped
+fine_system w =
+    fine_cond (eqb (field 5 27 w) 0x6a9da10) _ _ (shapely refl)
+      (fine_cond _ _ _ (shapely refl) absent)
+
+fine_svc : (w : ℕ) → Fine (dec_svc w)
+unfolding dec_svc shaped
+fine_svc w = fine_cond _ _ _ (shapely refl) absent
+
+fine_load_store : (w : ℕ) → Fine (dec_load_store w)
+unfolding dec_load_store shaped field
+fine_load_store w =
+    fine_cond _ _ _ absent
+      (fine_cond _ _ _ (shapely (sized (w / 2 ^ 30 % 2 ^ 2) omega)) (shapely refl))
+  where
+    sized :
+        (k : ℕ) → k < 4 → (eqb (2 ^ k) 1 || eqb (2 ^ k) 2 || eqb (2 ^ k) 4 || eqb (2 ^ k) 8) ≡ true
+    sized k h =
+        by_test (eqb k 0) (λ y. let e : k ≡ 0 = grind y in rw e refl)
+          λ n0.
+            by_test (eqb k 1) (λ y. let e : k ≡ 1 = grind y in rw e refl)
+              λ n1.
+                by_test (eqb k 2) (λ y. let e : k ≡ 2 = grind y in rw e refl)
+                  λ n2.
+                    by_test (eqb k 3) (λ y. let e : k ≡ 3 = grind y in rw e refl)
+                      λ n3. absurd (grind (h, n0, n1, n2, n3))
+
+fine_branch : (w : ℕ) → Fine (dec_branch w)
+unfolding dec_branch shaped
+fine_branch w = shapely refl
+
+fine_branch_if : (w : ℕ) → Fine (dec_branch_if w)
+unfolding dec_branch_if shaped
+fine_branch_if w = fine_cond _ _ _ absent (shapely refl)
+
+fine_compare_branch : (w : ℕ) → Fine (dec_compare_branch w)
+unfolding dec_compare_branch shaped
+fine_compare_branch w = shapely refl
+
+fine_branch_register : (w : ℕ) → Fine (dec_branch_register w)
+unfolding dec_branch_register shaped
+fine_branch_register w = fine_cond (eqb (w - field 5 5 w * 32) 0xd61f0000) _ _ (shapely refl) (
+    fine_cond (eqb (w - field 5 5 w * 32) 0xd63f0000) _ _ (shapely refl)
+      (fine_cond _ _ _ (shapely refl) absent))
+
+fine_dispatch : (t w : ℕ) → Fine (dispatch t w)
+unfolding dispatch
+fine_dispatch t w = fine_cond (eqb t 0x11) _ _ (fine_addsub_imm w) (
+    fine_cond (eqb t 0x0b) _ _ (fine_cond (bit 21 w) _ _ (fine_addsub_ext w) (fine_addsub_shift w))
+      (fine_cond (eqb t 0x0a) _ _ (fine_logical w) (
+        fine_cond (eqb t 0x12) _ _ (fine_cond (bit 23 w) _ _ (fine_movwide w) (fine_logical_imm w))
+          (fine_cond (eqb t 0x1b) _ _
+            (fine_cond (eqb (field 21 10 w) 0xd8) _ _ (fine_muladd w) (fine_mulhigh w))
+            (fine_cond (eqb t 0x19) _ _
+              (fine_cond (eqb (field 26 4 w) 0xe) _ _ (fine_load_store w) absent)
+              (fine_cond (eqb (field 26 5 w) 5) _ _ (fine_branch w) (
+                fine_cond (eqb (field 24 8 w) 0x54) _ _ (fine_branch_if w) (
+                  fine_cond (eqb (field 25 6 w) 0x1a) _ _ (fine_compare_branch w) (
+                    fine_cond (eqb (field 21 11 w) 0x6a0) _ _ (fine_svc w) (
+                      fine_cond (eqb (field 25 7 w) 0x6b) _ _ (fine_branch_register w) (
+                        fine_cond (eqb t 0x1a) _ _ (fine_1a w) (
+                          fine_cond (eqb t 0x13) _ _
+                            (fine_cond (bit 23 w) _ _ (fine_extract w) (fine_bitfield w))
+                            (fine_cond (eqb t 0x10) _ _ (fine_adr w)
+                              (fine_cond (eqb t 0x15) _ _ (fine_system w) absent))))))))))))))
+
+-- THEOREM. Whatever the decoder gives has the shape that `exec_kept` asks.
+pub fine_decode : (w : ℕ) → Fine (decode w)
+unfolding decode
+fine_decode w = fine_cond _ _ _ (fine_dispatch _ w) absent
+
+kept_word : (o : Option Insn)
+    → Fine o
+    → (s : State) → Narrow s
+    → Kept (elim o [ none ↦ stuck | some i ↦ exec i s ])
+unfolding Kept
+kept_word none absent s n = tt
+kept_word (some i) (shapely f) s n = exec_kept i f s n
+
+-- THEOREM (the register invariant). If X0 .. X30 and the stack pointer are below 2 ^ 64, then after a step
+-- of the model that goes on they are again.
+pub step_kept : (s : State) → Narrow s → Kept (step s)
+unfolding step exec_word
+step_kept s n = kept_word (decode (word_at s.code s.pc)) (fine_decode _) s n
+
+-- the same of one instruction word, wherever it was fetched
+pub word_keeps : (w : ℕ) (s t : State) → Narrow s → exec_word w s ≡ next t → Narrow t
+unfolding Kept exec_word
+word_keeps w s t n e = subst Kept e (kept_word (decode w) (fine_decode w) s n)
+
+pub step_keeps : (s t : State) → Narrow s → step s ≡ next t → Narrow t
+unfolding Kept
+step_keeps s t n e = subst Kept e (step_kept s n)
+
+-- and after any number of steps
+pub steps_kept : (count : ℕ) (s : State) → Narrow s → Kept (steps count s)
+unfolding steps Kept
+steps_kept zero s n = n
+steps_kept (suc count) s n = go (step s) (steps_kept count) (step_kept s n)
+  where
+    go : (o : Outcome)
+        → ((t : State) → Narrow t → Kept (steps count t))
+        → Kept o
+        → Kept (elim o [
+          | next t ↦ steps count t
+          | trap i t ↦ trap i t
+          | stuck ↦ stuck
+          | fault a t ↦ fault a t
+          | misaligned t ↦ misaligned t
+        ])
+    go (next t) rest k = rest t k
+    go (trap i t) rest k = tt
+    go stuck rest k = tt
+    go (fault a t) rest k = tt
+    go (misaligned t) rest k = tt
+
+pub steps_keep : (count : ℕ) (s t : State) → Narrow s → steps count s ≡ next t → Narrow t
+unfolding Kept
+steps_keep count s t n e = subst Kept e (steps_kept count s n)

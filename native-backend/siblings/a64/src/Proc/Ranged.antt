@@ -1,0 +1,82 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Runs of the model that stay inside a range of the image's code, read as upstream's `Reaches`.
+from A64.Exec use next, steps
+from A64.Proc.Kept use steps_mem
+from A64.Proc.Processor use Abi, a64, cpu_of, fetch
+from A64.Proc.Reaches use OnImage, Placed, later, later_is, model_of, steps_reach
+from A64.Small.Running use word_same
+use A64.State
+from A64.State use word_at
+from A64.Theorem use Loaded, len
+use A64.Up.Run
+from A64.Up.Run use Sealed, Track
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from RattleFunction.Processor use Image, Setting
+from RattleFunction.Simulation use Reaches, State
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The image's code and memory hold the same n instruction words from address lo.
+abbrev pub Agrees : Image → (ℕ → ℕ) → (lo n : ℕ) → Type 0
+Agrees image m lo n = (i : ℕ) → i < n → fetch image (lo + 4 * i) ≡ some (word_at m (lo + 4 * i))
+
+-- code that the image holds and that lies in memory at the same address
+pub agrees_of : (code : List ℕ) (image : Image) (m : ℕ → ℕ) (a : ℕ)
+    → Placed image a code
+    → Loaded m a code
+    → Agrees image m a (len code)
+unfolding Placed len
+agrees_of [] image m a p l = λ i h. absurd omega
+agrees_of (w ∷ ws) image m a p l = at (agrees_of ws image m (a + 4) p.1 l.1)
+  where
+    at :
+        Agrees image m (a + 4) (len ws)
+        → (i : ℕ) → i < suc (len ws)
+        → fetch image (a + 4 * i) ≡ some (word_at m (a + 4 * i))
+    at rest zero h =
+        let e : a + 4 * 0 ≡ a = omega in
+        subst (λ x. fetch image x ≡ some (word_at m x)) (sym e) (p.0 ∙ ap some (sym l.0))
+    at rest (suc i) h =
+        let e : a + 4 + 4 * i ≡ a + 4 * suc i = omega in
+        subst (λ x. fetch image x ≡ some (word_at m x)) e (rest i omega)
+
+mod _ (abi : Abi) (setting : Setting) where
+  -- THEOREM. Let the model, fetching from memory, go from the state of upstream's `now` to t and stay, on the
+  -- way, inside n instruction words from address lo (`Run.Reaches`). Let the program counter and lo be
+  -- multiples of 4, let the image's code and memory hold the same n words there, and let none of their bytes
+  -- be writable. Then, in upstream's sense, `now` reaches every goal that is reached from the state whose
+  -- processor is t with at least as many instructions counted.
+  pub ranged_reaches :
+      (Goal : State (a64 abi) → Type 0) (lo n : ℕ) (now : State (a64 abi)) (t : State.State)
+      → Run.Reaches lo (lo + 4 * n) (model_of abi setting now) t
+      → (model_of abi setting now).pc % 4 ≡ 0
+      → lo % 4 ≡ 0
+      → Agrees setting.image (model_of abi setting now).mem lo n
+      → Sealed (model_of abi setting now).may_write lo (lo + 4 * n)
+      → ((count : ℕ)
+          → now.instructions ≤ count
+          → Reaches (a64 abi) setting Goal (record now { cpu = cpu_of t; instructions = count }))
+      → Reaches (a64 abi) setting Goal now
+  ranged_reaches Goal lo n now t r al alo agrees sealed goal =
+      let s : State.State = model_of abi setting now in
+      let track : Track lo (lo + 4 * n) r.0 s t = r.2 al in
+      let on : OnImage setting.image s r.0 = λ k u h q.
+        let b : (lo ≤ u.pc) × (u.pc < lo + 4 * n) × (u.pc % 4 ≡ 0) = track.0 k u h q in
+        let i : ℕ = (u.pc - lo) / 4 in
+        let at : lo + 4 * i ≡ u.pc = omega (b.0, b.2, alo) in
+        let less : i < n = omega (b.0, b.1, b.2, alo) in
+        let keep : (x : ℕ) → s.may_write x ≡ false → u.mem x ≡ s.mem x = (steps_mem k s u q).1 in
+        let same : word_at u.mem u.pc ≡ word_at s.mem u.pc =
+          word_same s.mem u.mem u.pc (keep u.pc (sealed u.pc omega omega))
+            (keep (u.pc + 1) (sealed (u.pc + 1) omega (omega (at, less))))
+            (keep (u.pc + 2) (sealed (u.pc + 2) omega (omega (at, less))))
+            (keep (u.pc + 3) (sealed (u.pc + 3) omega (omega (at, less)))) in
+        subst (λ x. fetch setting.image x ≡ some (word_at u.mem x)) at
+          (agrees i less
+            ∙ ap some (sym (subst (λ x. word_at u.mem x ≡ word_at s.mem x) (sym at) same))) in
+      steps_reach abi setting Goal r.0 now t on r.1
+        (goal (later r.0 now.instructions) (omega (later_is r.0 now.instructions)))

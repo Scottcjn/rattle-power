@@ -1,0 +1,8 @@
+mutant 1 (Exec.antt: 'put 29 ca (put 18 ca32 s.xer)' -> 'put 29 ca (put 17 ca32 s.xer)'): exit 1 TOTAL         70500    55132     15368           424
+mutant 2 (Bits.antt: 'ov32 = overflows 31 a b' -> 'ov32 = overflows 30 a b'): exit 1 TOTAL         70500    69108      1392           424
+mutant 3 (Exec.antt: 'addends Subf a b c = add3 (complement a) b 1' -> 'addends Subf a b c = add3 (complement a) b 0'): exit 1 TOTAL         70500    68084      2416           424
+mutant 4 (Bits.antt: 'cond (leb mb me) (2 ^ (64 - mb) - 2 ^ (63 - me))' -> 'cond (leb mb me) (2 ^ (64 - mb) - 2 ^ (64 - me))'): exit 1 TOTAL         70500    67551      2949           424
+mutant 5 (Decode.antt: 'cond (eqb x 444) (some Or)' -> 'cond (eqb x 444) (some Xor)'): exit 1 TOTAL         70500    69543       957           424
+mutant 6 (Bits.antt: '(ltb (2 ^ 63) (magnitude a * magnitude b))' -> '(leb (2 ^ 63) (magnitude a * magnitude b))'): exit 1 TOTAL         70500    70491         9           424
+mutant 7 (Exec.antt: 'put 31 (ov || test 31 s.xer)' -> 'put 31 ov'): exit 1 TOTAL         70500    63545      6955           424
+mutant 8 (Bits.antt: 'shift_loses a n = is_neg a && not' -> 'shift_loses a n = not'): exit 1 TOTAL         70500    69495      1005           424

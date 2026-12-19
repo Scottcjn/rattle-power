@@ -1,0 +1,25 @@
+{
+  "name": "A64",
+  "mounts": {
+    "std": "../build/upstream/antt/lib",
+    "native": "../build/upstream/antt/lib/native",
+    "Rattle.assembler": "../build/upstream/rattle/build/mounts/assembler",
+    "RattleLemmas": "../build/upstream/rattle/compiler/lemmas",
+    "RattleMini": "../build/upstream/rattle/bootstrap/backend",
+    "RattleMiniProof": "../build/upstream/rattle/bootstrap/proof",
+    "RattleFunction": "../build/upstream/rattle/compiler/backend/refinement/function",
+    "RattleDenotation": "../build/upstream/rattle/logic/semantics/denotation",
+    "RattleInstances": "../build/upstream/rattle/compiler/backend/refinement/instances",
+    "RattleLanguage": "../build/upstream/rattle/logic/semantics/language",
+    "RattleMachine": "../build/upstream/rattle/logic/semantics/machine",
+    "RattleMemory": "../build/upstream/rattle/logic/semantics/memory",
+    "RattleTrees": "../build/upstream/rattle/logic/semantics/trees",
+    "Rattle.x64_refinement": "../build/upstream/rattle/build/mounts/x64_refinement",
+    "RattleNeutral": "../build/neutral"
+  },
+  "native-extensions": [
+    "nat",
+    "char",
+    "string"
+  ]
+}

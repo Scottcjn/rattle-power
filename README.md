@@ -1,0 +1,85 @@
+# Rattle on POWER and ARM
+
+This is a port of [Rattle](https://github.com/anthropics/rattle), Anthropic's verified systems language, to
+64-bit little-endian POWER (ppc64le) and 64-bit ARM (aarch64), both on Linux.
+
+> [!WARNING]
+> Research code. Nothing here has had a security audit. Whole programs built with it are **tested, not proved**.
+> Rattle itself is an unmaintained research preview. This project is independent of Anthropic.
+
+## What works
+
+- **Rattle programs run natively on both chips.** We built 35 programs and ran them on a POWER9 (Talos II) and
+  in an ARM Linux VM on an Apple M2. All 35 gave the expected output on both, including all 26 of Rattle's
+  `first_programs`. They cover `std`, the heap, threads, files and floating point.
+- **The compilers for Rattle's low-level command language are proved on both chips.** The proofs are checked by
+  AnTT, Rattle's own proof checker, against Rattle's own definitions.
+- **Rattle's proof of its small backend can take another chip.** Four patches make the chip a parameter, and all
+  51,459 declarations still check.
+
+## What is proved, tested and missing
+
+| Part | POWER | ARM |
+|---|---|---|
+| Model of the processor | compared with a real POWER9 | compared with a real M2 |
+| Compiler for words and commands | proved | proved |
+| Function frames and calls | proved in our model | proved in our model |
+| Rattle's own statement that code `Implements` a function | not done | proved for one small function, on a patched copy of Rattle |
+| Whole programs, runtime, threads, floats | tested only | tested only |
+| The proved, optimising compiler (O3) | not ported | not ported |
+| The compiler running on the chip itself | not done | built, not yet run |
+
+Known gaps:
+
+- The ARM `Implements` result covers functions made only of simple statements: no calls, branches or loops. The
+  worked example is `a.wrapping_add(b) ^ a`, with its MIR written by hand. We have not yet shown a starting
+  state that meets the theorem's conditions.
+  The example is still declared as an x86-64 program, because Rattle's own definitions require that. There is no
+  theorem yet about linking or about a whole ARM program.
+- The POWER theorems `run_command_power`, `run_owed_power` and `simple_runs_power` rest on a condition that real
+  programs appear unable to meet. They check, but say nothing useful yet. A fix is in progress.
+- The native backend uses the proved compilers for only part of each program. `native-backend/README.md` has
+  the exact share.
+- For 4 of the 35 programs (`files_more`, `floats`, `pages`, `churn`), the expected output comes from our own x86-64 build of the same source.
+
+## Folders
+
+| Folder | What it holds |
+|---|---|
+| `native-backend/` | The backend that builds real programs for both chips |
+| `ppc64-model/` | The POWER model, compiler, proofs and the patches to Rattle |
+| `a64-model/` | The ARM model, compiler and proofs |
+| `neutral/` | Proofs shared by both chips |
+| `harness/` | The test program that compares the models with real processors |
+| `patches/` | One small fix for AnTT |
+
+The README in each folder is a detailed lab log. Later rounds correct earlier ones. Paths such as
+`/path/to/build` stand for folders on our own machines, so some test scripts need editing before they run.
+
+## Check the proofs
+
+You need an x86-64 Linux machine, and a checkout of Rattle at commit
+`3237c1496bb7566637d2bacf51c67d8c984d4e56` whose bootstrap has run (it makes `rattle/build/mounts` and the
+`antt` program).
+
+```sh
+./setup.sh /path/to/rattle
+ANTT=/path/to/antt ./check.sh
+```
+
+This covers the proofs that use an unmodified Rattle. The ARM `Implements` proofs need our patches. This makes
+a patched copy in a scratch folder, leaves your checkout alone, and checks them:
+
+```sh
+A64_BUILD=/path/to/scratch ANTT_BIN=/folder/holding/antt sh a64-model/tools/rebase_slice.sh --no-cache
+```
+
+## Licence
+
+Our new work is GPL-3.0-or-later. Parts that come from Rattle stay under Apache-2.0. See
+[LICENSING.md](LICENSING.md).
+
+## Credits
+
+Rattle and AnTT are by Anthropic. Thanks to RCS for the hardware loan and Integricloud for hosting.
+Elyan Labs built this with AI agents doing much of the proof and code writing.

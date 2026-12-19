@@ -1,0 +1,185 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Every word that `encode` makes of an instruction whose fields fit is below 2 ^ 32.
+
+from PPC64.Decode use has_oe, one_operand
+from PPC64.Insn use
+    Bits16, Bits32, Bits64, Bits8, Branch, BranchCond, BranchCtr, BranchLr, Load, Store,
+    Add, Addc, Adde, Addi, Addic, Addis, Addme, Addze, And, Andc, AndiDot, AndisDot, Arith, Cmp,
+    Cmpi, Cmpl, Cmpli, Cntlzd, Cnttzd, Ctr, Divd, Divdu, Eqv, Extsb, Extsh, Extsw, Imm, Insn, Isel,
+    Logic, Lr, Mfcr, Mfspr, Mtcrf, Mtocrf, Mtspr, Mulhd, Mulhdu, Mulld, Mulli, Nand, Neg, Nor, Or,
+    Orc, Ori, Oris, Popcntd, Rldcl, Rldic, Rldicl, Rldicr, Rldimi, Rotate, Sc, Sld, Srad, Sradi,
+    Srd, Subf, Subfc, Subfe, Subfic, Subfme, Subfze, Unary, Xer, Xor, Xori, Xoris
+from PPC64Compiler.Encode use
+    arith_xo, d_form, encode, load_opcode, store_opcode, imm_opcode, logic_xo, md_form, rotate_xo, spr_number, unary_xo, x_form
+from PPC64Compiler.Valid use valid
+from std.Bool use Bool, false, true
+from std.Path use ◌≡◌
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+
+pub encode_small : (i : Insn) → valid i ≡ true → encode i < 2 ^ 32
+unfolding
+    encode d_form x_form md_form arith_xo logic_xo unary_xo imm_opcode rotate_xo spr_number load_opcode store_opcode valid one_operand has_oe
+encode_small (Addi rt ra si) h = grind
+encode_small (Addis rt ra si) h = grind
+encode_small (Subfic rt ra si) h = grind
+encode_small (Mulli rt ra si) h = grind
+encode_small (Mfcr rt) h = grind
+encode_small (Mtcrf rs fxm) h = grind
+encode_small (Mtocrf rs fxm) h = grind
+encode_small (Sc lev) h = grind
+encode_small (Isel rt ra rb bc) h = grind
+encode_small (Addic rt ra si false) h = grind
+encode_small (Cmpi bf false ra si) h = grind
+encode_small (Cmpli bf false ra si) h = grind
+encode_small (Cmp bf false ra rb) h = grind
+encode_small (Cmpl bf false ra rb) h = grind
+encode_small (Sradi rs ra sh false) h = grind
+encode_small (Rldcl rs ra rb mb false) h = grind
+encode_small (Rotate Rldicl rs ra sh mb false) h = grind
+encode_small (Rotate Rldicr rs ra sh mb false) h = grind
+encode_small (Rotate Rldic rs ra sh mb false) h = grind
+encode_small (Rotate Rldimi rs ra sh mb false) h = grind
+encode_small (Logic And rs ra rb false) h = grind
+encode_small (Logic Or rs ra rb false) h = grind
+encode_small (Logic Xor rs ra rb false) h = grind
+encode_small (Logic Nand rs ra rb false) h = grind
+encode_small (Logic Nor rs ra rb false) h = grind
+encode_small (Logic Eqv rs ra rb false) h = grind
+encode_small (Logic Andc rs ra rb false) h = grind
+encode_small (Logic Orc rs ra rb false) h = grind
+encode_small (Logic Sld rs ra rb false) h = grind
+encode_small (Logic Srd rs ra rb false) h = grind
+encode_small (Logic Srad rs ra rb false) h = grind
+encode_small (Unary Extsb rs ra false) h = grind
+encode_small (Unary Extsh rs ra false) h = grind
+encode_small (Unary Extsw rs ra false) h = grind
+encode_small (Unary Cntlzd rs ra false) h = grind
+encode_small (Unary Cnttzd rs ra false) h = grind
+encode_small (Unary Popcntd rs ra false) h = grind
+encode_small (Arith Add rt ra rb false false) h = grind
+encode_small (Arith Add rt ra rb true false) h = grind
+encode_small (Arith Addc rt ra rb false false) h = grind
+encode_small (Arith Addc rt ra rb true false) h = grind
+encode_small (Arith Adde rt ra rb false false) h = grind
+encode_small (Arith Adde rt ra rb true false) h = grind
+encode_small (Arith Addme rt ra rb false false) h = grind
+encode_small (Arith Addme rt ra rb true false) h = grind
+encode_small (Arith Addze rt ra rb false false) h = grind
+encode_small (Arith Addze rt ra rb true false) h = grind
+encode_small (Arith Subf rt ra rb false false) h = grind
+encode_small (Arith Subf rt ra rb true false) h = grind
+encode_small (Arith Subfc rt ra rb false false) h = grind
+encode_small (Arith Subfc rt ra rb true false) h = grind
+encode_small (Arith Subfe rt ra rb false false) h = grind
+encode_small (Arith Subfe rt ra rb true false) h = grind
+encode_small (Arith Subfme rt ra rb false false) h = grind
+encode_small (Arith Subfme rt ra rb true false) h = grind
+encode_small (Arith Subfze rt ra rb false false) h = grind
+encode_small (Arith Subfze rt ra rb true false) h = grind
+encode_small (Arith Neg rt ra rb false false) h = grind
+encode_small (Arith Neg rt ra rb true false) h = grind
+encode_small (Arith Mulld rt ra rb false false) h = grind
+encode_small (Arith Mulld rt ra rb true false) h = grind
+encode_small (Arith Mulhd rt ra rb false false) h = grind
+encode_small (Arith Mulhd rt ra rb true false) h = grind
+encode_small (Arith Mulhdu rt ra rb false false) h = grind
+encode_small (Arith Mulhdu rt ra rb true false) h = grind
+encode_small (Arith Divd rt ra rb false false) h = grind
+encode_small (Arith Divd rt ra rb true false) h = grind
+encode_small (Arith Divdu rt ra rb false false) h = grind
+encode_small (Arith Divdu rt ra rb true false) h = grind
+encode_small (Addic rt ra si true) h = grind
+encode_small (Cmpi bf true ra si) h = grind
+encode_small (Cmpli bf true ra si) h = grind
+encode_small (Cmp bf true ra rb) h = grind
+encode_small (Cmpl bf true ra rb) h = grind
+encode_small (Sradi rs ra sh true) h = grind
+encode_small (Rldcl rs ra rb mb true) h = grind
+encode_small (Rotate Rldicl rs ra sh mb true) h = grind
+encode_small (Rotate Rldicr rs ra sh mb true) h = grind
+encode_small (Rotate Rldic rs ra sh mb true) h = grind
+encode_small (Rotate Rldimi rs ra sh mb true) h = grind
+encode_small (Logic And rs ra rb true) h = grind
+encode_small (Logic Or rs ra rb true) h = grind
+encode_small (Logic Xor rs ra rb true) h = grind
+encode_small (Logic Nand rs ra rb true) h = grind
+encode_small (Logic Nor rs ra rb true) h = grind
+encode_small (Logic Eqv rs ra rb true) h = grind
+encode_small (Logic Andc rs ra rb true) h = grind
+encode_small (Logic Orc rs ra rb true) h = grind
+encode_small (Logic Sld rs ra rb true) h = grind
+encode_small (Logic Srd rs ra rb true) h = grind
+encode_small (Logic Srad rs ra rb true) h = grind
+encode_small (Unary Extsb rs ra true) h = grind
+encode_small (Unary Extsh rs ra true) h = grind
+encode_small (Unary Extsw rs ra true) h = grind
+encode_small (Unary Cntlzd rs ra true) h = grind
+encode_small (Unary Cnttzd rs ra true) h = grind
+encode_small (Unary Popcntd rs ra true) h = grind
+encode_small (Arith Add rt ra rb false true) h = grind
+encode_small (Arith Add rt ra rb true true) h = grind
+encode_small (Arith Addc rt ra rb false true) h = grind
+encode_small (Arith Addc rt ra rb true true) h = grind
+encode_small (Arith Adde rt ra rb false true) h = grind
+encode_small (Arith Adde rt ra rb true true) h = grind
+encode_small (Arith Addme rt ra rb false true) h = grind
+encode_small (Arith Addme rt ra rb true true) h = grind
+encode_small (Arith Addze rt ra rb false true) h = grind
+encode_small (Arith Addze rt ra rb true true) h = grind
+encode_small (Arith Subf rt ra rb false true) h = grind
+encode_small (Arith Subf rt ra rb true true) h = grind
+encode_small (Arith Subfc rt ra rb false true) h = grind
+encode_small (Arith Subfc rt ra rb true true) h = grind
+encode_small (Arith Subfe rt ra rb false true) h = grind
+encode_small (Arith Subfe rt ra rb true true) h = grind
+encode_small (Arith Subfme rt ra rb false true) h = grind
+encode_small (Arith Subfme rt ra rb true true) h = grind
+encode_small (Arith Subfze rt ra rb false true) h = grind
+encode_small (Arith Subfze rt ra rb true true) h = grind
+encode_small (Arith Neg rt ra rb false true) h = grind
+encode_small (Arith Neg rt ra rb true true) h = grind
+encode_small (Arith Mulld rt ra rb false true) h = grind
+encode_small (Arith Mulld rt ra rb true true) h = grind
+encode_small (Arith Mulhd rt ra rb false true) h = grind
+encode_small (Arith Mulhd rt ra rb true true) h = grind
+encode_small (Arith Mulhdu rt ra rb false true) h = grind
+encode_small (Arith Mulhdu rt ra rb true true) h = grind
+encode_small (Arith Divd rt ra rb false true) h = grind
+encode_small (Arith Divd rt ra rb true true) h = grind
+encode_small (Arith Divdu rt ra rb false true) h = grind
+encode_small (Arith Divdu rt ra rb true true) h = grind
+encode_small (Imm Ori rs ra ui) h = grind
+encode_small (Imm Oris rs ra ui) h = grind
+encode_small (Imm Xori rs ra ui) h = grind
+encode_small (Imm Xoris rs ra ui) h = grind
+encode_small (Imm AndiDot rs ra ui) h = grind
+encode_small (Imm AndisDot rs ra ui) h = grind
+encode_small (Mfspr rt Xer) h = grind
+encode_small (Mtspr rs Xer) h = grind
+encode_small (Mfspr rt Lr) h = grind
+encode_small (Mtspr rs Lr) h = grind
+encode_small (Mfspr rt Ctr) h = grind
+encode_small (Mtspr rs Ctr) h = grind
+encode_small (Load Bits8 rt ra d) h = grind
+encode_small (Store Bits8 rs ra d) h = grind
+encode_small (Load Bits16 rt ra d) h = grind
+encode_small (Store Bits16 rs ra d) h = grind
+encode_small (Load Bits32 rt ra d) h = grind
+encode_small (Store Bits32 rs ra d) h = grind
+encode_small (Load Bits64 rt ra d) h = grind
+encode_small (Store Bits64 rs ra d) h = grind
+encode_small (Branch li false false) h = grind
+encode_small (BranchCond bo bi bd false false) h = grind
+encode_small (Branch li false true) h = grind
+encode_small (BranchCond bo bi bd false true) h = grind
+encode_small (Branch li true false) h = grind
+encode_small (BranchCond bo bi bd true false) h = grind
+encode_small (Branch li true true) h = grind
+encode_small (BranchCond bo bi bd true true) h = grind
+encode_small (BranchLr bo bi false) h = grind
+encode_small (BranchCtr bo bi false) h = grind
+encode_small (BranchLr bo bi true) h = grind
+encode_small (BranchCtr bo bi true) h = grind

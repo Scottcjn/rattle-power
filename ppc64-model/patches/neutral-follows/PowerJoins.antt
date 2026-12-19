@@ -1,0 +1,155 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The POWER instance of the neutral join (`Joins` of RattleNeutral): what Rattle's own
+-- function layer knows at a station is enough for the framed POWER code of a command
+-- (`performs_framed` of Framed.antt), and what that code leaves is what the function layer
+-- wants back. From it, `command_runs_power`: Rattle's `From` for one command on POWER.
+--
+-- This file needs the patched upstream (a `Runner` whose chip does not execute x86
+-- instructions); it is checked on the scratch copy only.
+--
+-- One hypothesis is not Rattle's: `Asks`, that the command may not write the image's code.
+from PPC64.Core use Core as Registers, Profile
+from PPC64.Insn use Insn
+from PPC64Proof.Loaded use Lies
+from PPC64Proof.Runs use len
+from PPC64Rattle.Framed use FramedKept, framed_backend, framed_code, performs_framed
+from PPC64Rattle.Performs use Avoids
+from PPC64Rattle.PowerChip use power_chip, power_follows, role, view
+from PPC64Rattle.R64 use PlainCommand, registers
+use PPC64Rattle.Target as Target
+from PPC64Rattle.Target use code_of
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembler.specs.Follows use HasCode
+from Rattle.assembler.specs.Instructions use
+    R10, R11, R12, R13, R14, R15, R8, R9, Rax, Rbp, Rbx, Rcx, Rdi, Rdx, Register, Rsi, Rsp
+from Rattle.assembler.specs.Lemmas.Running use From, Goal, Runner, World
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Machine use Core
+use Rattle.assembler.specs.Running as Running
+from RattleFunction.Processor use Cpu, Setting
+from RattleFunction.Proofs.Blocks use by_test
+from RattleMini.Words use Command
+from RattleMiniProof.Machine.Meaning use CanRun, after
+from RattleMiniProof.Machine.Processor use IsAt, KeepsSaved, Station, is_saved
+from RattleNeutral.Joins use Joins, command_runs
+from std.Bool use true
+from std.List use List
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+abbrev pub abi_of : (p : Profile) → Running.Abi (power_chip p) → Target.Abi
+abi_of p abi = record {
+  Tables = abi.Tables;
+  Passes = abi.Passes;
+  Returns = abi.Returns;
+  frame_top = abi.frame_top;
+  is_lent = abi.is_lent;
+  cache = abi.cache;
+}
+
+abbrev pub power_runner : (p : Profile) {linked : Linked} (abi : Running.Abi (power_chip p))
+    (setting : Setting)
+    → HasCode setting.image linked
+    → Runner linked
+power_runner p abi setting has = record {
+  chip = power_chip p;
+  abi = abi;
+  follows = power_follows p;
+  setting = setting;
+  has_code = has;
+}
+
+-- A register that Rattle's function layer wants kept is a POWER register that the framed
+-- code keeps.
+pub saved_same : (before after : Cpu Registers)
+    → FramedKept before after
+    → (r : Register) → is_saved r ≡ true
+    → view after.registers r ≡ view before.registers r
+unfolding view role
+saved_same before after kept Rsp e = ap (λ (x : ℕ). x % 2 ^ 64) (kept.high 25 omega λ q. absurd (omega q))
+saved_same before after kept Rbp e = ap (λ (x : ℕ). x % 2 ^ 64) (kept.high 31 omega λ q. absurd (omega q))
+saved_same before after kept Rbx e = ap (λ (x : ℕ). x % 2 ^ 64) (kept.high 28 omega λ q. absurd (omega q))
+saved_same before after kept R12 e = ap (λ (x : ℕ). x % 2 ^ 64) (kept.high 27 omega λ q. absurd (omega q))
+saved_same before after kept R13 e = ap (λ (x : ℕ). x % 2 ^ 64) (kept.high 26 omega λ q. absurd (omega q))
+saved_same before after kept R14 e = ap (λ (x : ℕ). x % 2 ^ 64) (kept.high 13 omega λ q. absurd (omega q))
+saved_same before after kept R15 e = ap (λ (x : ℕ). x % 2 ^ 64) (kept.high 29 omega λ q. absurd (omega q))
+saved_same before after kept Rax e = absurd (cc e)
+saved_same before after kept Rsi e = absurd (cc e)
+saved_same before after kept Rdx e = absurd (cc e)
+saved_same before after kept Rcx e = absurd (cc e)
+saved_same before after kept Rdi e = absurd (cc e)
+saved_same before after kept R8 e = absurd (cc e)
+saved_same before after kept R9 e = absurd (cc e)
+saved_same before after kept R10 e = absurd (cc e)
+saved_same before after kept R11 e = absurd (cc e)
+
+mod _ (p : Profile) {linked : Linked} (abi : Running.Abi (power_chip p)) (setting : Setting)
+    (has : HasCode setting.image linked) where
+  abbrev runner : Runner linked
+  runner = power_runner p abi setting has
+
+  -- which commands: those of `command_performs`
+  abbrev pub Covers : Command → Type 0
+  Covers command = PlainCommand command × (registers command ≤ 10)
+
+  -- not Rattle's: the command may not write the bytes of the image's code
+  abbrev pub Asks : (w : World runner) → Station runner w → Type 0
+  Asks w station = Avoids setting.image station.rights
+
+  unfoldable pub power_joins : Joins runner (framed_backend p (abi_of p abi))
+  unfolding view role
+  power_joins = record {
+    Covers = Covers;
+    Asks = Asks;
+    performs = λ w station command covers.
+        performs_framed p (abi_of p abi) setting station.frame station.rights command covers.0 covers.1;
+    suits = λ w station registers bytes steps count valid asks.
+        ((station.fits,
+            (λ a may. (station.reads a may).0),
+            (λ a may. (station.writes a may).0),
+            asks),
+          station.reads_image,
+          omega station.has_room,
+          λ a lo hi.
+            by_test (station.rights.may_write a)
+              (λ yes. absurd (omega ((station.writes a yes).2, lo, hi))) λ no. no);
+    is_at = λ w station registers pc s shows valid asks at.
+        let shown : (r : Register) → view registers r ≡ s.register r =
+              λ r. ap (λ f. f r) shows.register in
+        (refl, shown Rbp ∙ at.pointer, shown R14 ∙ at.thread, at.image);
+    is_after = λ w station registers pc s bytes cpu shows asks at at' keeps.
+        let shown : (r : Register) → view registers r ≡ s.register r =
+              λ r. ap (λ f. f r) shows.register in
+        (record {
+          pointer = at'.1;
+          thread = at'.2;
+          stack_pointer =
+              ap (λ (x : ℕ). x % 2 ^ 64) (keeps.high 25 omega λ q. absurd (omega q)) ∙ shown Rsp
+              ∙ at.stack_pointer;
+          image = at'.3;
+          has_bytes = λ a aside. ap (λ m. m a) at'.0;
+        },
+          λ r saved.
+            saved_same (record { registers = registers; bytes = s.bytes }) cpu keeps r saved ∙ shown r);
+  }
+
+  -- Rattle's `From` for the framed POWER code of one command.
+  pub command_runs_power :
+      (goal : Goal runner) (w : World runner) (station : Station runner w) (command : Command)
+      (from : ℕ) (s : Core)
+      → Covers command
+      → Asks w station
+      → CanRun station.frame station.rights s.bytes command
+      → (len (framed_code station.frame.places command) < 2 ^ 22)
+        × Lies (code_of setting.image) from (framed_code station.frame.places command)
+      → IsAt station.frame station.stack s.bytes s
+      → ((t : Core)
+          → IsAt station.frame station.stack (after station.frame command s.bytes) t
+            × KeepsSaved s t
+          → From goal w (from + 4 * len (framed_code station.frame.places command)) t)
+      → From goal w from s
+  unfolding power_joins
+  command_runs_power goal w station command from s covers asks can placed at rest =
+      command_runs runner (framed_backend p (abi_of p abi)) power_joins goal w station command from s
+        covers asks can placed at rest

@@ -1,0 +1,108 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- `Follows.executes` for the branches, and for loads and stores with any base register and
+-- any displacement: what one step does, with nothing left to unfold.
+
+from PPC64.Bits use sext
+from PPC64.Core use Core, Profile, Rights, set_gpr
+from PPC64.Exec use
+    access_of, byte_count, count_down, destination, effective, execute, holds, link, next, taken
+from PPC64.Insn use Branch, BranchCond, BranchCtr, BranchLr, Insn, Load, Store, Width
+from PPC64.Machine use CanExecute, Outcome, allowed, call_level, done, step, wraps
+from PPC64.Memory use all_pass, load, stored
+from PPC64Proof.Follows use executes
+from PPC64Proof.Loaded use HasCode, Is, Text
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌, ◌≤◌
+from std.Bool use Bool, cond, true
+from std.Path use refl, ◌≡◌
+
+-- b, ba, bl, bla
+pub branch_executes :
+    (p : Profile) (rights : Rights) (text : Text) (li : ℕ) (aa lk : Bool) (from to : ℕ) (s : Core)
+    → HasCode text rights s.bytes
+    → Is (Branch li aa lk) text from to
+    → s.cia ≡ from
+    → step p rights s
+      ≡ done (record (link lk s) { cia = (cond aa 0 s.cia + sext 26 (li * 4)) % 2 ^ 64 })
+unfolding execute destination call_level wraps access_of allowed
+branch_executes p rights text li aa lk from to s has is at =
+    executes p rights text (Branch li aa lk) from to s has is at
+      (record { stays = refl; fits = refl }) refl
+
+-- bc, bca, bcl, bcla, with any BO and BI
+pub branch_cond_executes :
+    (p : Profile) (rights : Rights) (text : Text) (bo bi bd : ℕ) (aa lk : Bool) (from to : ℕ)
+    (s : Core)
+    → HasCode text rights s.bytes
+    → Is (BranchCond bo bi bd aa lk) text from to
+    → s.cia ≡ from
+    → step p rights s
+      ≡ done (record (link lk (count_down bo s)) {
+          cia = cond (taken bo bi s) ((cond aa 0 s.cia + sext 16 (bd * 4)) % 2 ^ 64) (next s)
+        })
+unfolding execute destination call_level wraps access_of allowed
+branch_cond_executes p rights text bo bi bd aa lk from to s has is at =
+    executes p rights text (BranchCond bo bi bd aa lk) from to s has is at
+      (record { stays = refl; fits = refl }) refl
+
+-- bclr, bclrl: to the address that LR held before the step, without its two low digits
+pub branch_lr_executes :
+    (p : Profile) (rights : Rights) (text : Text) (bo bi : ℕ) (lk : Bool) (from to : ℕ) (s : Core)
+    → HasCode text rights s.bytes
+    → Is (BranchLr bo bi lk) text from to
+    → s.cia ≡ from
+    → step p rights s
+      ≡ done (record (link lk (count_down bo s)) {
+          cia = cond (taken bo bi s) (s.lr / 4 * 4 % 2 ^ 64) (next s)
+        })
+unfolding execute destination call_level wraps access_of allowed
+branch_lr_executes p rights text bo bi lk from to s has is at =
+    executes p rights text (BranchLr bo bi lk) from to s has is at
+      (record { stays = refl; fits = refl }) refl
+
+-- bcctr, bcctrl
+pub branch_ctr_executes :
+    (p : Profile) (rights : Rights) (text : Text) (bo bi : ℕ) (lk : Bool) (from to : ℕ) (s : Core)
+    → HasCode text rights s.bytes
+    → Is (BranchCtr bo bi lk) text from to
+    → s.cia ≡ from
+    → step p rights s
+      ≡ done (record (link lk s) { cia = cond (holds bo bi s) (s.ctr / 4 * 4 % 2 ^ 64) (next s) })
+unfolding execute destination call_level wraps access_of allowed
+branch_ctr_executes p rights text bo bi lk from to s has is at =
+    executes p rights text (BranchCtr bo bi lk) from to s has is at
+      (record { stays = refl; fits = refl }) refl
+
+-- lbz, lhz, lwz, ld with any base register (0 reads as the number zero) and displacement
+pub load_executes :
+    (p : Profile) (rights : Rights) (text : Text) (w : Width) (rt ra d from to : ℕ) (s : Core)
+    → HasCode text rights s.bytes
+    → Is (Load w rt ra d) text from to
+    → s.cia ≡ from
+    → effective ra d s + byte_count w ≤ 2 ^ 64
+    → all_pass rights.readable (byte_count w) (effective ra d s) ≡ true
+    → step p rights s
+      ≡ done (record (set_gpr rt (load (byte_count w) (effective ra d s) s.bytes) s) { cia = next s })
+unfolding execute destination call_level wraps access_of allowed
+load_executes p rights text w rt ra d from to s has is at low pass =
+    executes p rights text (Load w rt ra d) from to s has is at
+      (record { stays = refl; fits = grind low }) pass
+
+-- stb, sth, stw, std
+pub store_executes :
+    (p : Profile) (rights : Rights) (text : Text) (w : Width) (rs ra d from to : ℕ) (s : Core)
+    → HasCode text rights s.bytes
+    → Is (Store w rs ra d) text from to
+    → s.cia ≡ from
+    → effective ra d s + byte_count w ≤ 2 ^ 64
+    → all_pass rights.writable (byte_count w) (effective ra d s) ≡ true
+    → step p rights s
+      ≡ done (record s {
+          bytes = stored (byte_count w) (effective ra d s) (s.gpr rs) s.bytes;
+          cia = next s;
+        })
+unfolding execute destination call_level wraps access_of allowed
+store_executes p rights text w rs ra d from to s has is at low pass =
+    executes p rights text (Store w rs ra d) from to s has is at
+      (record { stays = refl; fits = grind low }) pass

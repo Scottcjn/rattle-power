@@ -1,0 +1,105 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- What joins a backend's neutral `Performs` (RattleNeutral.Neutral) to upstream's way of running a command's
+-- code between statements: `From` (assembler/specs/Running.antt) and `Station`, `IsAt`, `KeepsSaved`
+-- (bootstrap/proof/src/Machine/Processor.antt). It names no processor: it is over any `Runner` of the
+-- patched upstream (any `Chip` with `Follows`) and any `Backend` for that runner's processor. A backend
+-- supplies the record `Joins`; `command_runs` is then upstream's x86 `command_runs` for that backend.
+-- This file imports nothing of any one processor.
+from RattleNeutral.Neutral use Backend, Performs
+from Prim.Native.Nat use ℕ
+from Rattle.assembler.specs.Follows use Shows, core_of
+from Rattle.assembler.specs.Lemmas.Running use
+    From, Goal, IsValidWorld, Runner, World, assume_valid, state_of, the_processor
+from Rattle.assembler.specs.Loaded use Linked
+from Rattle.assembler.specs.Machine use Core
+from RattleFunction.Processor use Cpu
+from RattleMini.Words use Command
+from RattleMiniProof.Machine.Meaning use CanRun, after
+from RattleMiniProof.Machine.Processor use IsAt, KeepsSaved, Station
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+mod _ {linked : Linked} (runner : Runner linked) (backend : Backend (the_processor runner)) where
+  -- What a backend supplies so that its `Performs` runs commands for upstream's invariant.
+  pub record Joins : Type 1 where
+    -- the commands that the backend's compiler covers
+    pub Covers : Command → Type 0
+    -- what else the backend asks of a world and its station (nothing, for x86)
+    pub Asks : (w : World runner) → Station runner w → Type 0
+    -- each covered command performs what it means
+    pub performs : (w : World runner) (station : Station runner w) (command : Command)
+        → Covers command
+        → Performs
+            (the_processor runner)
+            runner.setting backend station.frame station.rights command
+    -- a station in a valid world suits the backend
+    pub suits :
+        (w : World runner) (station : Station runner w) (registers : runner.chip.Registers)
+        (bytes : ℕ → ℕ) (steps instructions : ℕ)
+        → IsValidWorld w bytes
+        → Asks w station
+        → backend.Suits runner.setting station.frame station.rights
+            (state_of w registers bytes steps instructions)
+    -- registers that show a core which is at the frame are at the frame, for the backend
+    pub is_at :
+        (w : World runner) (station : Station runner w) (registers : runner.chip.Registers) (pc : ℕ)
+        (s : Core)
+        → Shows runner.chip registers pc s
+        → IsValidWorld w s.bytes
+        → Asks w station
+        → IsAt station.frame station.stack s.bytes s
+        → backend.IsAt runner.setting station.frame s.bytes
+            (record { registers = registers; bytes = s.bytes })
+    -- and after the code, the core that the registers show is at the frame and has kept what is saved
+    pub is_after :
+        (w : World runner) (station : Station runner w) (registers : runner.chip.Registers) (pc : ℕ)
+        (s : Core) (bytes : ℕ → ℕ) (cpu : Cpu runner.chip.Registers)
+        → Shows runner.chip registers pc s
+        → Asks w station
+        → IsAt station.frame station.stack s.bytes s
+        → backend.IsAt runner.setting station.frame bytes cpu
+        → backend.KeepsSaved (record { registers = registers; bytes = s.bytes }) cpu
+        → IsAt station.frame station.stack bytes (core_of runner.chip cpu)
+          × KeepsSaved s (core_of runner.chip cpu)
+
+  -- THEOREM. For a backend with `Joins`: in a world where upstream's `Station` holds, from a core at the
+  -- start of the placed code of a covered command, at the station's frame, where the command can run, the
+  -- goal is reached if it is reached from every core at the end of the code whose bytes are what the
+  -- command means and which keeps the saved registers.
+  pub command_runs :
+      (joins : Joins) (goal : Goal runner) (w : World runner) (station : Station runner w)
+      (command : Command) (from : ℕ) (s : Core)
+      → joins.Covers command
+      → joins.Asks w station
+      → CanRun station.frame station.rights s.bytes command
+      → backend.Placed runner.setting.image (backend.code station.frame.places command) from
+      → IsAt station.frame station.stack s.bytes s
+      → ((t : Core)
+          → IsAt station.frame station.stack (after station.frame command s.bytes) t
+            × KeepsSaved s t
+          → From goal w (backend.past (backend.code station.frame.places command) from) t)
+      → From goal w from s
+  command_runs joins goal w station command from s covers asks can placed at rest =
+      assume_valid λ valid. record {
+        reaches = λ registers steps count shows counts.
+            let code = backend.code station.frame.places command in
+            joins.performs w station command covers goal.Holds
+              (state_of w registers s.bytes steps count) s.bytes can
+              (joins.suits w station registers s.bytes steps count valid asks)
+              (subst (λ x. backend.Placed runner.setting.image code x) (sym shows.is_at) placed)
+              (joins.is_at w station registers from s shows valid asks at)
+              λ cpu steps' count' at' keeps pc more_steps more_count.
+                (rest (core_of runner.chip cpu) (
+                    joins.is_after w station registers from s (after station.frame command s.bytes)
+                      cpu shows asks at at' keeps)).reaches
+                  cpu.registers steps' count'
+                  (record {
+                    is_at = pc ∙ ap (λ x. backend.past code x) shows.is_at;
+                    register = refl;
+                    xmm = refl;
+                    wide = refl;
+                    flags = runner.follows.has_unknown_flags cpu.registers;
+                  })
+                  (omega (counts, more_steps, more_count));
+      }

@@ -1,0 +1,1 @@
+{"name": "PPC64", "mounts": {"std": "../../build/upstream/antt/lib", "native": "../../build/upstream/antt/lib/native"}, "native-extensions": ["nat"]}

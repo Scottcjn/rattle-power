@@ -1,0 +1,81 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- A run that ends `done` went on at every step before: it met no fault, no system call, and
+-- no state of which the model says nothing.
+
+from PPC64.Core use Core, Profile, Rights
+from PPC64.Machine use Outcome, and_then, done, fault, step, steps, stuck, system_call
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from std.Bool use Bool, false, true
+from std.Path use ap, refl, sym, ◌≡◌
+
+unfoldable pub goes_on : Outcome → Bool
+goes_on (done s) = true
+goes_on (system_call lev s) = false
+goes_on (fault s) = false
+goes_on (stuck s) = false
+
+unfoldable pub is_stuck : Outcome → Bool
+is_stuck (done s) = false
+is_stuck (system_call lev s) = false
+is_stuck (fault s) = false
+is_stuck (stuck s) = true
+
+unfoldable pub is_fault : Outcome → Bool
+is_fault (done s) = false
+is_fault (system_call lev s) = false
+is_fault (fault s) = true
+is_fault (stuck s) = false
+
+pub on_not_stuck : (o : Outcome) → goes_on o ≡ true → is_stuck o ≡ false
+unfolding goes_on is_stuck
+on_not_stuck (done s) h = refl
+on_not_stuck (system_call lev s) h = refl
+on_not_stuck (fault s) h = refl
+on_not_stuck (stuck s) h = sym h
+
+pub on_not_fault : (o : Outcome) → goes_on o ≡ true → is_fault o ≡ false
+unfolding goes_on is_fault
+on_not_fault (done s) h = refl
+on_not_fault (system_call lev s) h = refl
+on_not_fault (fault s) h = sym h
+on_not_fault (stuck s) h = refl
+
+first_goes_on : (o : Outcome) (f g : Core → Outcome) (t : Core)
+    → and_then o f ≡ done t
+    → ((m : Core) → f m ≡ done t → goes_on (g m) ≡ true)
+    → goes_on (and_then o g) ≡ true
+unfolding and_then goes_on
+first_goes_on (done m) f g t e rest = rest m e
+first_goes_on (system_call lev m) f g t e rest = ap goes_on e
+first_goes_on (fault m) f g t e rest = ap goes_on e
+first_goes_on (stuck m) f g t e rest = ap goes_on e
+
+-- If n steps from s end `done`, then so do k steps, for every k up to n.
+pub goes_on_before : (p : Profile) (rights : Rights) (k n : ℕ) (s t : Core)
+    → steps p rights n s ≡ done t
+    → k ≤ n
+    → goes_on (steps p rights k s) ≡ true
+unfolding steps goes_on
+goes_on_before p rights zero n s t e le = refl
+goes_on_before p rights (suc k) zero s t e le = absurd (omega le)
+goes_on_before p rights (suc k) (suc n) s t e le =
+    first_goes_on (step p rights s) (steps p rights n) (steps p rights k) t e
+      (λ m e'. goes_on_before p rights k n m t e' omega)
+
+-- The theorem: a run of n steps that ends `done` is never stuck on the way, and never
+-- faults.
+pub never_stuck : (p : Profile) (rights : Rights) (k n : ℕ) (s t : Core)
+    → steps p rights n s ≡ done t
+    → k ≤ n
+    → is_stuck (steps p rights k s) ≡ false
+never_stuck p rights k n s t e le =
+    on_not_stuck (steps p rights k s) (goes_on_before p rights k n s t e le)
+
+pub never_faults : (p : Profile) (rights : Rights) (k n : ℕ) (s t : Core)
+    → steps p rights n s ≡ done t
+    → k ≤ n
+    → is_fault (steps p rights k s) ≡ false
+never_faults p rights k n s t e le =
+    on_not_fault (steps p rights k s) (goes_on_before p rights k n s t e le)

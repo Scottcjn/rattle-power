@@ -1,0 +1,474 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- 64-bit POWER, little-endian, Linux: the instructions that the rest of the backend is written in.
+--
+-- Registers. r1 is the stack pointer. r31 is the frame pointer, r30 holds the address of the
+-- executable's first byte, r13 the thread pointer and r29 the stack limit; compiled code never
+-- writes the last three. r3 to r10 are work registers: a word is computed in r3, the second operand
+-- of an operator is in r4, and an operator may also write r5. Arguments are in r3 to r8, a result
+-- in r3. A call goes through r12 and CTR, with the address for a result that goes by address in
+-- r11. r9, r10 and r12 are free at a function's entry.
+--
+-- Every instruction is made as a value of the lab's POWER model (`PPC64.Insn`) and encoded by the
+-- encoder that is proved against that model's decoder (`PPC64Compiler.Encode`), but for the two
+-- words that only trap.
+
+from PPC64.Insn use
+    Add, Addi, Arith, Bits64 as Eight, Branch, BranchCtr, BranchLr, Ctr, Insn, Load, Lr, Mfspr,
+    Mtspr, Sc, Store, Subf
+from PPC64Compiler.Compile use load_constant, move as copy
+from PPC64Compiler.Encode use encode
+from PPC64Compiler.Valid use valid
+from PPC64Proof.Runs use len
+from PPC64Rattle.Bridge use size_of as width_of
+from PPC64Rattle.R64 use
+    binary_code, command_code as proved_code, registers, unary_code
+from PPC64Words.P64 use if_zero_jump
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.assembler.specs.Instructions use Bits16, Bits32, Bits64, Bits8, Width
+from RattleMini.Code use Code, given, nothing, piece, ◌++◌
+from RattleMini.Item use Places
+from RattleMini.Words use
+    Binary, Command, Unary, Word, binary, branch, choose, load, skip, store, store_long, then,
+    unary
+from RattleNative.Base use marked, words
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+-- ---- The file
+
+abbrev pub elf_machine : ℕ
+elf_machine = 21  -- EM_PPC64
+
+abbrev pub elf_flags : ℕ
+elf_flags = 2  -- the ELFv2 ABI
+
+-- ---- Registers
+
+abbrev pub work : ℕ
+work = 3
+
+abbrev pub frame : ℕ
+frame = 31
+
+abbrev pub image : ℕ
+image = 30
+
+abbrev pub thread : ℕ
+thread = 13
+
+abbrev pub limit : ℕ
+limit = 29
+
+abbrev pub argument : (index : ℕ) → ℕ
+argument index = 3 + index
+
+abbrev pub result : ℕ
+result = 3
+
+abbrev pub callee_register : ℕ
+callee_register = 12
+
+abbrev pub result_address : ℕ
+result_address = 11
+
+-- Two neighbours that hold no argument.
+abbrev pub entry_pair : ℕ
+entry_pair = 9
+
+-- ---- Instructions
+
+pub insns : List Insn → Code
+insns [] = nothing
+insns (first ∷ rest) = given (valid first) (piece 4 (encode first)) ++ insns rest
+
+-- Always five instructions.
+abbrev pub constant : (r n : ℕ) → Code
+constant r n = insns (load_constant r n)
+
+abbrev pub move : (to from : ℕ) → Code
+move to from = insns [ copy to from ]
+
+-- Register r takes `r op (r + 1)`. It may write the two registers after r.
+abbrev pub binary_op : Binary → (r : ℕ) → Code
+binary_op op r = insns (binary_code op r)
+
+abbrev pub unary_op : Unary → (r : ℕ) → Code
+unary_op op r = insns (unary_code op r)
+
+-- The offset is a multiple of the width, and small. A load fills the register with zeros.
+abbrev pub load_at : Width → (to base offset : ℕ) → Code
+load_at w to base offset = given (ltb offset 32768) (insns [ Load (width_of w) to base offset ])
+
+abbrev pub store_at : Width → (from base offset : ℕ) → Code
+store_at w from base offset =
+    given (ltb offset 32768) (insns [ Store (width_of w) from base offset ])
+
+abbrev pub add_small : (to from n : ℕ) → Code
+add_small to from n = given (ltb n 4096) (insns [ Addi to from n ])
+
+abbrev pub sub_small : (to from n : ℕ) → Code
+sub_small to from n = given (ltb n 4096) (insns [ Addi to from ((65536 - n) % 65536) ])
+
+pub frame_below : (r offset : ℕ) → Code
+frame_below r offset = elim (ltb offset 32768) [
+  | true ↦ insns [ Addi r frame ((65536 - offset) % 65536) ]
+  | false ↦ constant r offset ++ insns [ Arith Subf r r frame false false ]
+]
+
+pub frame_above : (r offset : ℕ) → Code
+frame_above r offset = elim (ltb offset 32768) [
+  | true ↦ insns [ Addi r frame offset ]
+  | false ↦ constant r offset ++ insns [ Arith Add r r frame false false ]
+]
+
+-- Always six instructions.
+abbrev pub image_address : (r offset : ℕ) → Code
+image_address r offset = constant r offset ++ insns [ Arith Add r r image false false ]
+
+abbrev pub thread_to : (r : ℕ) → Code
+thread_to r = move r thread
+
+abbrev pub stack_to : (r : ℕ) → Code
+stack_to r = move r 1
+
+abbrev pub to_stack : (r : ℕ) → Code
+to_stack r = move 1 r
+
+abbrev pub link_to : (r : ℕ) → Code
+link_to r = insns [ Mfspr r Lr ]
+
+abbrev pub to_link : (r : ℕ) → Code
+to_link r = insns [ Mtspr r Lr ]
+
+-- Temporaries: the 256 bytes from the stack pointer up, which the prologue leaves under the
+-- frame. Nothing is kept below the stack pointer, where a signal handler's frame would go. The
+-- offset counts down from the top of them, and is a multiple of 8 and at most 256.
+abbrev pub spill_at : (r offset : ℕ) → Code
+spill_at r offset =
+    given (ltb 0 offset && leb offset 256) (insns [ Store Eight r 1 (256 - offset) ])
+
+abbrev pub reload_at : (r offset : ℕ) → Code
+reload_at r offset =
+    given (ltb 0 offset && leb offset 256) (insns [ Load Eight r 1 (256 - offset) ])
+
+abbrev pub call_through : (r : ℕ) → Code
+call_through r = insns [ Mtspr r Ctr, BranchCtr 20 0 true ]
+
+abbrev pub jump_through : (r : ℕ) → Code
+jump_through r = insns [ Mtspr r Ctr, BranchCtr 20 0 false ]
+
+abbrev pub return : Code
+return = insns [ BranchLr 20 0 false ]
+
+-- `tw 31,0,0`, which Linux turns into SIGTRAP.
+abbrev pub trap : Code
+trap = piece 4 0x7FE00008
+
+-- No instruction, which Linux turns into SIGILL.
+abbrev pub illegal : Code
+illegal = piece 4 0
+
+-- Register r takes the address of this code's first byte, plus `here_bias`. It writes LR.
+abbrev pub here : (r : ℕ) → Code
+here r = insns [ Branch 1 false true, Mfspr r Lr ]
+
+abbrev pub here_bias : ℕ
+here_bias = 4
+
+-- ---- Atomics. Unproved, and not from the sibling's compiler.
+--
+-- Each is between two `sync`s. A load is then a plain one. The others read with a reservation
+-- (`lbarx`, `lharx`, `lwarx`, `ldarx`) and write with `stbcx.` and the like, which says in CR0
+-- whether the reservation held, and if not they start again. r0 is free. The registers named are
+-- distinct and none is r0, and the old value comes back with zeros above its width.
+
+abbrev pub sync : ℕ
+sync = 0x7C0004AC
+
+abbrev pub reserve_code : Width → ℕ
+reserve_code Bits8 = 0x7C000068
+reserve_code Bits16 = 0x7C0000E8
+reserve_code Bits32 = 0x7C000028
+reserve_code Bits64 = 0x7C0000A8
+
+abbrev pub conditional_code : Width → ℕ
+conditional_code Bits8 = 0x7C00056D
+conditional_code Bits16 = 0x7C0005AD
+conditional_code Bits32 = 0x7C00012D
+conditional_code Bits64 = 0x7C0001AD
+
+abbrev pub read_marked : Width → (to address : ℕ) → ℕ
+read_marked w to address = reserve_code w + to * 2097152 + address * 2048
+
+abbrev pub write_marked : Width → (from address : ℕ) → ℕ
+write_marked w from address = conditional_code w + from * 2097152 + address * 2048
+
+-- `bne`, back over `count` instructions and itself.
+abbrev pub again : (count : ℕ) → ℕ
+again count = 0x40820000 + (65536 - 4 * count)
+
+abbrev pub are_registers : List ℕ → Bool
+are_registers [] = true
+are_registers (r ∷ rest) = ltb 0 r && (ltb r 32 && are_registers rest)
+
+abbrev pub atomic_load : Width → (to address : ℕ) → Code
+atomic_load w to address =
+    given (are_registers [ to, address ])
+      (words [ sync ] ++ load_at w to address 0 ++ words [ sync ])
+
+abbrev pub atomic_swap : Width → (old address new : ℕ) → Code
+atomic_swap w old address new =
+    given (are_registers [ old, address, new ])
+      (words [ sync, read_marked w old address, write_marked w new address, again 2, sync ])
+
+abbrev pub atomic_add : Width → (old address amount : ℕ) → Code
+atomic_add w old address amount =
+    given (are_registers [ old, address, amount ])
+      (words [
+        sync,
+        read_marked w old address,
+        0x7C000214 + old * 65536 + amount * 2048,  -- add r0, old, amount
+        write_marked w 0 address,
+        again 3,
+        sync
+      ])
+
+-- `expected` has zeros above the width.
+abbrev pub atomic_compare : Width → (old address expected new : ℕ) → Code
+atomic_compare w old address expected new =
+    given (are_registers [ old, address, expected, new ])
+      (words [
+        sync,
+        read_marked w old address,
+        0x7C200000 + old * 65536 + expected * 2048,  -- cmpd old, expected
+        0x4082000C,  -- bne, past the next two
+        write_marked w new address,
+        again 4,
+        sync
+      ])
+
+abbrev pub fence : Code
+fence = words [ sync ]
+
+-- Which of a system call's two numbers this target has.
+abbrev pub pick : (p64 a64 : ℕ) → ℕ
+pick p64 a64 = p64
+
+-- A system call: the number goes in r0, the arguments are in r3 to r8 already, and the answer
+-- comes in r3. Linux sets CR0's summary-overflow bit on a failure and gives the error as a
+-- positive number; `bns` and `neg` make that the negative number that x86-64's Linux gives.
+abbrev pub system_call : (number : ℕ) → Code
+system_call number =
+    given (ltb number 32768)
+      (insns [ Addi 0 0 number, Sc 0 ] ++ piece 4 0x40830008 ++ piece 4 0x7C6300D0)
+
+-- `exit_group`, with the status in r3. Linux takes the number in r0.
+abbrev pub exit_code : Code
+exit_code = insns [ Addi 0 0 234, Sc 0 ]
+
+-- ---- Jumps, which count bytes from their own end
+
+abbrev pub jump_size : ℕ
+jump_size = 4
+
+pub jump : (distance : ℕ) → Code
+jump distance =
+    given (eqb (distance % 4) 0 && ltb (distance / 4 + 1) (2 ^ 23))
+      (insns [ Branch (distance / 4 + 1) false false ])
+
+pub jump_back : (distance : ℕ) → Code
+jump_back distance =
+    given (eqb (distance % 4) 0 && (leb 4 distance && ltb (distance / 4) (2 ^ 23)))
+      (insns [ Branch (2 ^ 24 + 1 - distance / 4) false false ])
+
+abbrev pub branch_size : ℕ
+branch_size = 12
+
+-- Jumps that far if the register is zero. It writes CR field 0.
+pub branch_if_zero : (r distance : ℕ) → Code
+branch_if_zero r distance =
+    given (eqb (distance % 4) 0 && ltb (distance / 4 + 1) (2 ^ 23))
+      (insns (if_zero_jump r (distance / 4 + 1)))
+
+-- ---- The proved compiler, where it applies
+
+-- Decides `PPC64Rattle.R64.PlainCommand`, which every word satisfies and which bounds the sizes
+-- of `copy` and `spread`.
+unfoldable pub is_plain_command : Command → Bool
+is_plain_command skip = true
+is_plain_command (then first rest) = is_plain_command first && is_plain_command rest
+is_plain_command (branch test a b) = is_plain_command a && is_plain_command b
+is_plain_command (store _ to a) = true
+is_plain_command (store_long to a b) = true
+is_plain_command (Command.fill_bytes to byte count) = true
+is_plain_command (Command.copy size to from) = ltb size (2 ^ 64)
+is_plain_command (Command.move_bytes to from count) = true
+is_plain_command (Command.spread to size count) = ltb (size * count) (2 ^ 64)
+
+-- Whether a command meets the premises of `PPC64Rattle.CommandRuns.command_runs` that are about
+-- the command alone. `Sound.takes_sound` proves that it does.
+unfoldable pub takes : Places → Command → Bool
+takes places command =
+    is_plain_command command
+    && (leb (registers command) 10 && ltb (len (proved_code places command)) (2 ^ 22))
+
+-- The code of `PPC64Rattle.R64.command_code`, for such a command.
+unfoldable pub proved_command : Places → Command → Option Code
+proved_command places command = elim (takes places command) [
+  | true ↦ some (marked (insns (proved_code places command)))
+  | false ↦ none
+]
+
+-- ---- Floating point. Unproved, and no model here has these instructions: the words were made by
+-- the GNU assembler (`powerpc64le-linux-gnu-as -mpower8`) from the mnemonics in the comments, and
+-- tests/lab/floats.rt ran on the Talos II. The operands are bit patterns in r3 and r4, and the
+-- answer is a bit pattern in r3. A single is kept in a register in the double format, so it is
+-- converted on the way in (`xscvspdpn`, from the upper half of the doubleword) and on the way out.
+
+pub joined : List ℕ → List ℕ → List ℕ
+joined [] rest = rest
+joined (first ∷ more) rest = first ∷ joined more rest
+
+abbrev pub float_enter : (single : Bool) → List ℕ
+float_enter false = [ 0x7C030166, 0x7C240166 ]  -- mtfprd f0,r3; mtfprd f1,r4
+float_enter true =
+    [ 0x786307C6, 0x788407C6, 0x7C030166, 0x7C240166, 0xF000052C, 0xF0200D2C ]
+    -- sldi r3,r3,32; sldi r4,r4,32; mtfprd f0,r3; mtfprd f1,r4; xscvspdpn vs0,vs0; xscvspdpn vs1,vs1
+
+abbrev pub float_leave : (single : Bool) → List ℕ
+float_leave false = [ 0x7C030066 ]  -- mffprd r3,f0
+float_leave true = [ 0xF000042C, 0x7C030066, 0x78630022 ]  -- xscvdpspn vs0,vs0; mffprd r3,f0; srdi r3,r3,32
+
+-- 0 adds, 1 subtracts, 2 multiplies, 3 divides: f0 = f0 op f1, rounded to the precision.
+abbrev pub float_op : (op : ℕ) (single : Bool) → ℕ
+float_op op single =
+    elim single [ false ↦ 0xFC000000 | true ↦ 0xEC000000 ]
+    + elim (eqb op 0) [
+        | true ↦ 0x082A
+        | false ↦ elim (eqb op 1) [
+            | true ↦ 0x0828
+            | false ↦ elim (eqb op 2) [ true ↦ 0x0072 | false ↦ 0x0824 ]
+          ]
+      ]
+
+pub float_binary : (op : ℕ) (single : Bool) → List ℕ
+float_binary op single = joined (float_enter single) (float_op op single ∷ float_leave single)
+
+-- 0 equal, 1 not equal, 2 greater, 3 greater or equal, 4 less, 5 less or equal; r3 becomes 1 or
+-- 0. `fcmpu` sets only the fourth bit of cr0 if either is a NaN, so every test but "not equal"
+-- fails then. Singles are compared as the doubles that they are in the registers.
+abbrev li0 : ℕ
+li0 = 0x38600000  -- li r3,0
+
+abbrev li1 : ℕ
+li1 = 0x38600001  -- li r3,1
+
+abbrev beq : ℕ
+beq = 0x41820008  -- beq .+8
+
+pub compare_tail : (op : ℕ) → List ℕ
+compare_tail op =
+    elim (eqb op 0) [
+      | true ↦ [ li1, beq, li0 ]
+      | false ↦ elim (eqb op 1) [
+        | true ↦ [ li0, beq, li1 ]
+        | false ↦ elim (eqb op 2) [
+          | true ↦ [ li1, 0x41810008, li0 ]  -- bgt .+8
+          | false ↦ elim (eqb op 3) [
+            | true ↦ [ li1, 0x4181000C, beq, li0 ]  -- bgt .+12; beq .+8
+            | false ↦ elim (eqb op 4) [
+              | true ↦ [ li1, 0x41800008, li0 ]  -- blt .+8
+              | false ↦ [ li1, 0x4180000C, beq, li0 ]  -- blt .+12; beq .+8
+            ]
+          ]
+        ]
+      ]
+    ]
+
+pub float_compare : (op : ℕ) (single : Bool) → List ℕ
+float_compare op single = joined (float_enter single) (0xFC000800 ∷ compare_tail op)  -- fcmpu cr0,f0,f1
+
+-- From r3 to r3. To a single the value is rounded first (`frsp`). With the same precision on both
+-- sides only a single's upper half is cleared.
+pub float_convert : (from_single to_single : Bool) → List ℕ
+float_convert true false = [ 0x786307C6, 0x7C030166, 0xF000052C, 0x7C030066 ]
+float_convert false true = [ 0x7C030166, 0xFC000018, 0xF000042C, 0x7C030066, 0x78630022 ]
+float_convert true true = [ 0x786307C6, 0x78630022 ]
+float_convert false false = []
+
+-- An integer of 64 bits in r3 to a float, rounded to the nearest: `fcfid` and its kin.
+pub float_from_integer : (has_sign to_single : Bool) → List ℕ
+float_from_integer true false = [ 0x7C030166, 0xFC00069C, 0x7C030066 ]  -- mtfprd; fcfid f0,f0; mffprd
+float_from_integer false false = [ 0x7C030166, 0xFC00079C, 0x7C030066 ]  -- fcfidu
+float_from_integer true true = joined [ 0x7C030166, 0xEC00069C ] (float_leave true)  -- fcfids
+float_from_integer false true = joined [ 0x7C030166, 0xEC00079C ] (float_leave true)  -- fcfidus
+
+-- One float from r3 into f0, as a double.
+abbrev float_enter_one : (single : Bool) → List ℕ
+float_enter_one false = [ 0x7C030166 ]  -- mtfprd f0,r3
+float_enter_one true = [ 0x786307C6, 0x7C030166, 0xF000052C ]  -- sldi r3,r3,32; mtfprd; xscvspdpn
+
+-- 0 the square root; 1 to 5 round to a whole number: toward zero, down, up, ties away from zero,
+-- ties to even (`xsrdpic` rounds as the mode says, and nothing here changes the mode from the
+-- nearest-even that a process starts with). A single's whole number is found as a double, which
+-- is exact.
+abbrev float_unary_word : (op : ℕ) (single : Bool) → ℕ
+float_unary_word op single =
+    elim (eqb op 0) [
+      | true ↦ elim single [ false ↦ 0xFC00002C | true ↦ 0xEC00002C ]  -- fsqrt, fsqrts
+      | false ↦ elim (eqb op 1) [
+          | true ↦ 0xFC000350  -- friz
+          | false ↦ elim (eqb op 2) [
+              | true ↦ 0xFC0003D0  -- frim
+              | false ↦ elim (eqb op 3) [
+                  | true ↦ 0xFC000390  -- frip
+                  | false ↦ elim (eqb op 4) [ true ↦ 0xFC000310 | false ↦ 0xF00001AC ]  -- frin, xsrdpic
+                ]
+            ]
+        ]
+    ]
+
+pub float_unary : (op : ℕ) (single : Bool) → List ℕ
+float_unary op single =
+    joined (float_enter_one single) (float_unary_word op single ∷ float_leave single)
+
+-- r4 = the largest value of the integer type: all ones shifted right.
+abbrev largest_word : (has_sign : Bool) (bits : ℕ) → ℕ
+largest_word false bits =
+    elim (eqb bits 8) [ true ↦ 0x78844620 | false ↦ elim (eqb bits 16) [ true ↦ 0x78848420 | false ↦ 0x78840022 ] ]
+    -- srdi r4,r4,56 / 48 / 32
+largest_word true bits =
+    elim (eqb bits 8) [ true ↦ 0x78843E60 | false ↦ elim (eqb bits 16) [ true ↦ 0x78847C60 | false ↦ 0x7884F860 ] ]
+    -- srdi r4,r4,57 / 49 / 33
+
+abbrev lowest : (has_sign : Bool) → List ℕ
+lowest false = [ 0x2C230000, 0x40800008, 0x38600000 ]  -- cmpdi r3,0; bge +8; li r3,0
+lowest true = [ 0x7C8420F8, 0x7C232000, 0x40800008, 0x7C832378 ]  -- not r4,r4; cmpd r3,r4; bge +8; mr r3,r4
+
+-- r3 kept between the ends of the range.
+abbrev clamped : (has_sign : Bool) (bits : ℕ) → List ℕ
+clamped has_sign bits =
+    elim (eqb bits 64) [
+      | true ↦ []
+      | false ↦
+          0x3880FFFF ∷ largest_word has_sign bits ∷ 0x7C232000 ∷ 0x40810008 ∷ 0x7C832378
+          ∷ lowest has_sign  -- li r4,-1; srdi; cmpd r3,r4; ble +8; mr r3,r4
+    ]
+
+abbrev to_integer_word : (has_sign : Bool) (bits : ℕ) → ℕ
+to_integer_word true _ = 0xFC00065E  -- fctidz f0,f0
+to_integer_word false bits = elim (eqb bits 64) [ true ↦ 0xFC00075E | false ↦ 0xFC00065E ]  -- fctiduz
+
+-- A float in r3 to an integer in r3: toward zero; outside the range the nearest end; a NaN is 0.
+-- `fctidz` and `fctiduz` stop at the ends of 64 bits by themselves, and give a NaN the lowest
+-- value, which the test of the float against itself replaces. A narrower type goes through the
+-- signed 64 bits and is cut to its range after.
+pub float_to_integer : (single has_sign : Bool) (bits : ℕ) → List ℕ
+float_to_integer single has_sign bits =
+    joined (float_enter_one single)
+      (0xFC000000 ∷ to_integer_word has_sign bits ∷ 0x7C030066 ∷ 0x40830008 ∷ 0x38600000
+        ∷ clamped has_sign bits)  -- fcmpu cr0,f0,f0; convert; mffprd r3,f0; bnu +8; li r3,0

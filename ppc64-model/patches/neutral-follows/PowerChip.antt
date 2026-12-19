@@ -1,0 +1,73 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- For a scratch copy of upstream with the A64 sibling's patches/neutral-follows.patch applied
+-- (it moves `executes` out of upstream's `Follows`). The POWER processor of Target.antt as a
+-- `Chip` of upstream's assembler/specs/Follows.antt, and what is left of `Follows` for it.
+--
+-- Upstream's statement-to-command layer speaks of the machine through `Core`, whose
+-- registers have the sixteen x86 names, used there as names of roles. `role` says which
+-- POWER register shows under which name. The table is a choice made here; nothing in the
+-- compiler of R64 depends on it yet.
+
+from PPC64.Core use Core, Profile
+from PPC64.Machine use done, step
+from PPC64Rattle.Target use OnImage, allowed_by, core_of
+from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌, ◌^◌
+from Rattle.assembler.specs.Follows use Chip, Follows
+from Rattle.assembler.specs.Instructions use
+    R10, R11, R12, R13, R14, R15, R8, R9, Rax, Rbp, Rbx, Rcx, Rdi, Rdx, Register, Rsi, Rsp
+from native.Nat use mod-lt
+from std.Path use ◌≡◌
+
+-- Rsp: register 25, NOT the processor's stack pointer (round 8): upstream's discipline keeps the
+-- return address in memory at Rsp and Rsp at 8 mod 16, which is not what the ELFv2 ABI and
+-- the kernel expect of register 1; register 1 is left alone as a real ELFv2 stack pointer.
+-- Rbp: 31, the frame pointer of R64's code. R14: 13,
+-- the thread pointer. R15: 29, for the stack limit. R11: 11, for the address of a result.
+-- Rbx, R12, R13: 28, 27, 26, kept by a call. The rest: registers 3 to 10.
+unfoldable pub role : Register → ℕ
+role Rax = 3
+role Rdi = 4
+role Rsi = 5
+role Rdx = 6
+role Rcx = 7
+role R8 = 8
+role R9 = 9
+role R10 = 10
+role R11 = 11
+role R14 = 13
+role R13 = 26
+role R12 = 27
+role Rbx = 28
+role R15 = 29
+role Rbp = 31
+role Rsp = 25
+
+-- what the registers show under a name: the low 64 bits
+unfoldable pub view : Core → Register → ℕ
+view registers name = registers.gpr (role name) % 2 ^ 64
+
+-- The POWER processor without its ABI. It shows no vector registers and no flags.
+abbrev pub power_chip : Profile → Chip
+power_chip p = record {
+  Registers = Core;
+  program_counter = λ registers. registers.cia;
+  MayRun = λ image rights cpu.
+      OnImage image cpu × ((t : Core) × (step p (allowed_by image rights) (core_of cpu) ≡ done t));
+  Step = λ image rights before after.
+      step p (allowed_by image rights) (core_of before) ≡ done (core_of after);
+  register = view;
+  xmm = λ registers x. 0;
+  wide = λ registers. 0;
+  HasFlags = λ registers flags. Unit {0};
+}
+
+-- What is left of `Follows` holds of the POWER chip.
+pub power_follows : (p : Profile) → Follows (power_chip p)
+unfolding view
+power_follows p = record {
+  are_words = λ registers r. mod-lt (registers.gpr (role r)) omega;
+  are_halves = λ registers x. omega;
+  has_unknown_flags = λ registers. tt;
+}

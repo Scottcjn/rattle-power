@@ -1,0 +1,22 @@
+-- position-independent
+first stack (a local)              0000ffffcc759c84  NOT below 2^47
+argument strings                   0000ffffcc75ad77  NOT below 2^47
+code (main)                        0000ac296d750900  NOT below 2^47
+mmap, no hint                      0000e81a81b50000  NOT below 2^47
+mmap, hint 2^36                    0000001000000000  below 2^47
+mmap, the same hint again          0000e81a81a50000  NOT below 2^47
+mmap, fixed-no-replace, taken      ffffffffffffffff  failed
+mmap, fixed-no-replace, 2^36+2^30  0000001040000000  below 2^47
+mmap, 64 GiB, hint 2^40            0000010000000000  below 2^47
+-- fixed address
+first stack (a local)              0000ffffdff3d954  NOT below 2^47
+argument strings                   0000ffffdff3ed71  NOT below 2^47
+code (main)                        0000000000400798  below 2^47
+mmap, no hint                      0000e1a688c06000  NOT below 2^47
+mmap, hint 2^36                    0000001000000000  below 2^47
+mmap, the same hint again          0000e1a688b06000  NOT below 2^47
+mmap, fixed-no-replace, taken      ffffffffffffffff  failed
+mmap, fixed-no-replace, 2^36+2^30  0000001040000000  below 2^47
+mmap, 64 GiB, hint 2^40            0000010000000000  below 2^47
+Linux 7.0.0-44-generic aarch64
+4096

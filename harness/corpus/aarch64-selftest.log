@@ -1,0 +1,30 @@
+[1] no-op (nop) leaves all 33 captured registers unchanged
+  248 runs (8 states x base x0..x30; flags all set / all clear; SP all ones, zero, odd, random), 0 bad
+[2] hand-checked results (all other registers must be unchanged)
+  ok   add x3, x4, x5               word 0x8b050083  (0x1111+0x2222=0x3333, flags untouched)
+  ok   adds x3, x4, x5              word 0xab050083  (max+1: N and V)
+  ok   subs w3, w4, w5              word 0x6b050083  (W: 0-1 = 0xffffffff, borrow so C=0, N=1, upper half cleared)
+  ok   add sp, sp, #0x10            word 0x910043ff  (register 31 = SP: SP+16)
+  ok   orr x3, xzr, x4              word 0xaa0403e3  (register 31 = zero: 0|x4, SP ignored)
+  ok   orr xzr, x4, x5              word 0xaa05009f  (write to the zero register changes nothing)
+  ok   udiv x3, x4, x5              word 0x9ac50883  (divide by zero gives 0, no trap)
+  ok   mrs x3, nzcv                 word 0xd53b4203  (x3 = flags (Z and C))
+  ok   msr nzcv, x3                 word 0xd51b4203  (flags = x3 bits 31:28 (N and V), other bits ignored)
+  ok   adr x3, .+8                  word 0x10000043  (x3 = address of the instruction + 8)
+  ok   movk w3, #0xbeef, lsl #16    word 0x72b7dde3  (W: keep low 16 bits, insert, clear upper half)
+[3] fault path with random SP, x18, x29, x30
+  ok   .inst 0x00000000   -> SIGILL si_code 1 at the test instruction, state at fault = initial state (base x5)
+  ok   .inst 0x00000000   -> SIGILL si_code 1 at the test instruction, state at fault = initial state (base x12)
+  ok   .inst 0x00000000   -> SIGILL si_code 1 at the test instruction, state at fault = initial state (base x19)
+  ok   .inst 0x00000000   -> SIGILL si_code 1 at the test instruction, state at fault = initial state (base x30)
+  ok   .inst 0x00000000   -> SIGILL si_code 1 at the test instruction, state at fault = initial state (base x0)
+  ok   brk #0x0           -> SIGTRAP si_code 1 at the test instruction, state at fault = initial state (base x5)
+  ok   brk #0x0           -> SIGTRAP si_code 1 at the test instruction, state at fault = initial state (base x12)
+  ok   brk #0x0           -> SIGTRAP si_code 1 at the test instruction, state at fault = initial state (base x19)
+  ok   brk #0x0           -> SIGTRAP si_code 1 at the test instruction, state at fault = initial state (base x30)
+  ok   brk #0x0           -> SIGTRAP si_code 1 at the test instruction, state at fault = initial state (base x0)
+[4] wall-clock limit
+  ok   b .                -> timeout (killed by SIGALRM)
+[5] observation only: flags register after writing all ones
+  NZCV written 0xffffffffffffffff reads back 0x00000000f0000000
+selftest: PASSED (0 failures)

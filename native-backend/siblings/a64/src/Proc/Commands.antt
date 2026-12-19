@@ -1,0 +1,94 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- The theorems of the word-language compiler (A64.Up), said in upstream's `Reaches` over the A64 `Processor`.
+from A64.Proc.Processor use Abi, a64, cpu_of
+from A64.Proc.Ranged use agrees_of, ranged_reaches
+from A64.Proc.Reaches use Placed, model_of
+use A64.State
+from A64.Theorem use Loaded, len
+from A64.Up.Code use Compiles, Covered, command_code, height, word_code
+from A64.Up.Commands use Finished, command_runs
+from A64.Up.Run use Sealed
+from A64.Up.Words use Computed, Holds, word_runs
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Processor use Setting
+from RattleFunction.Simulation use Reaches, State
+from RattleMini.Words use Command, Word
+from RattleMiniProof.Machine.Meaning use CanCompute, CanRun, Frame, Rights
+from RattleMiniProof.Machine.Scene use Fits
+from std.Bool use false
+from std.List use List
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+mod _ (abi : Abi) (setting : Setting) where
+  -- THEOREM (commands, in upstream's `Reaches`). Let `now` be a state of upstream's two sides whose processor
+  -- is at the start of the code of a covered command c: the image's code holds it there (`Placed`), memory
+  -- holds the same words (`Loaded`), none of their bytes may be written, the address is a multiple of 4, and
+  -- the fixed registers hold the frame. If upstream's `CanRun` holds of c, then `now` reaches every goal that
+  -- is reached from each state whose processor is the model's state t at the end of the code, memory there
+  -- being upstream's `after` of c (`Finished`), with at least as many instructions counted.
+  pub command_reaches :
+      (Goal : State (a64 abi) → Type 0) (frame : Frame) (rights : Rights) (c : Command)
+      (now : State (a64 abi))
+      → Fits frame
+      → Compiles c
+      → Holds frame rights (model_of abi setting now)
+      → CanRun frame rights now.cpu.bytes c
+      → Placed setting.image now.cpu.registers.pc (command_code frame.places c)
+      → Loaded now.cpu.bytes now.cpu.registers.pc (command_code frame.places c)
+      → Sealed rights.may_write now.cpu.registers.pc
+          (now.cpu.registers.pc + 4 * len (command_code frame.places c))
+      → now.cpu.registers.pc % 4 ≡ 0
+      → now.cpu.registers.pc + 4 * len (command_code frame.places c) < 2 ^ 64
+      → len (command_code frame.places c) < 2 ^ 18
+      → ((t : State.State) (count : ℕ)
+          → now.instructions ≤ count
+          → Finished frame now.cpu.registers.pc
+              (now.cpu.registers.pc + 4 * len (command_code frame.places c))
+              (command_code frame.places c)
+              c
+              (model_of abi setting now)
+              t
+          → Reaches (a64 abi) setting Goal (record now { cpu = cpu_of t; instructions = count }))
+      → Reaches (a64 abi) setting Goal now
+  command_reaches Goal frame rights c now fits cov held can placed l sealed al ends small goal =
+      let s : State.State = model_of abi setting now in
+      let code : List ℕ = command_code frame.places c in
+      let r : (t : State.State) × Finished frame s.pc (s.pc + 4 * len code) code c s t =
+        command_runs frame rights c s s.pc (s.pc + 4 * len code) fits cov held can l sealed omega
+          omega ends small in
+      ranged_reaches abi setting Goal s.pc (len code) now r.0 r.1.reaches al al
+        (agrees_of code setting.image s.mem s.pc placed l)
+        (λ x p q. ap (λ f. f x) held.may_write ∙ sealed x p q) λ count h. goal r.0 count h r.1
+
+  -- THEOREM (words, in upstream's `Reaches`). The same for the code of a covered word w at depth d: at the
+  -- end X(d+1) holds upstream's `value` of w (`Computed`).
+  pub word_reaches :
+      (Goal : State (a64 abi) → Type 0) (frame : Frame) (rights : Rights) (w : Word) (d : ℕ)
+      (now : State (a64 abi))
+      → Fits frame
+      → Covered w
+      → d + height w ≤ 15
+      → Holds frame rights (model_of abi setting now)
+      → CanCompute frame rights now.cpu.bytes w
+      → Placed setting.image now.cpu.registers.pc (word_code frame.places w d)
+      → Loaded now.cpu.bytes now.cpu.registers.pc (word_code frame.places w d)
+      → Sealed rights.may_write now.cpu.registers.pc
+          (now.cpu.registers.pc + 4 * len (word_code frame.places w d))
+      → now.cpu.registers.pc % 4 ≡ 0
+      → now.cpu.registers.pc + 4 * len (word_code frame.places w d) < 2 ^ 64
+      → len (word_code frame.places w d) < 2 ^ 18
+      → ((t : State.State) (count : ℕ)
+          → now.instructions ≤ count
+          → Computed frame (word_code frame.places w d) w d (model_of abi setting now) t
+          → Reaches (a64 abi) setting Goal (record now { cpu = cpu_of t; instructions = count }))
+      → Reaches (a64 abi) setting Goal now
+  word_reaches Goal frame rights w d now fits cov h held can placed l sealed al ends small goal =
+      let s : State.State = model_of abi setting now in
+      let code : List ℕ = word_code frame.places w d in
+      let r : (t : State.State) × Computed frame code w d s t =
+        word_runs frame rights w d s fits cov h held can l small ends in
+      ranged_reaches abi setting Goal s.pc (len code) now r.0 r.1.ran.reaches al al
+        (agrees_of code setting.image s.mem s.pc placed l)
+        (λ x p q. ap (λ f. f x) held.may_write ∙ sealed x p q) λ count g. goal r.0 count g r.1

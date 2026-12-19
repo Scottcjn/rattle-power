@@ -1,0 +1,14 @@
+/path/to/homedir/rattle-antt-native/antt/target/release/antt: ELF 64-bit LSB pie executable, ARM a
+antt 0.0.0 (build src-60dae24c7919e5f120b0937ded131137a2ffffc8a5a0ef9126a4f23abb9926ea.bid-cd241b613b7b1ed6b8542ec3ac1a69b74564c238)
+antt-project.json: library `A64`: 44 module(s), 624 declaration(s) admitted, 0 not, with 214 module(s) of its dependencies (214 elaborated); native code enabled (nat, char, string: "native-extensions" in the project file): it answered in the checks of 5737 kernel item(s) of this library or of what it reaches
+antt-project.json: 1 library checked together: 44 module(s), 624 declaration(s) admitted, 0 not, in 11.77 s
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:11.81
+	Maximum resident set size (kbytes): 610512
+exit status 0
+aarch64
+4
+c523dea582d24a1a431e9141b5472c794a266428e46df21a3f6cd1913ec45364  -
+left in VM folder: 0
+/dev/vda1        11G  8.3G  2.4G  79% /
+0
+left in Mac folder: 0

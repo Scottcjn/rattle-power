@@ -1,0 +1,54 @@
+32-bit write keeps the upper half         27761 disagreements
+register 31 read as SP where it is zero    1876 disagreements
+write to zero register lands in SP         1731 disagreements
+add/sub imm: Rn=31 read as zero              97 disagreements
+add/sub imm: 'lsl #12' ignored             1712 disagreements
+add/sub ext: Rn=31 read as zero              82 disagreements
+add/sub ext: Rd=31 always zero register      33 disagreements
+adds/subs ext: Rd=31 is SP                  193 disagreements
+logical imm: Rd=31 is zero register          72 disagreements
+C flag taken from bit 64 in 32-bit sums    3431 disagreements
+V flag ignores the carry-in                 153 disagreements
+N flag taken from bit 63 in 32-bit logic    529 disagreements
+ands/bics leave C set                      4708 disagreements
+asr as lsr                                 1837 disagreements
+variable shift count taken mod 64 in 32-bit    381 disagreements
+extend: signed kinds zero-extend            504 disagreements
+extend: uxtb takes 16 bits                  419 disagreements
+bitmask: rotates left                      3017 disagreements
+bitmask: element size 16 read as 32         964 disagreements
+bitmask: element size 2 read as 4          1048 disagreements
+sbfm does not sign-extend                   611 disagreements
+bfm clears outside the field               1050 disagreements
+bitfield: wrapped field placed at bit 0    1568 disagreements
+bitfield: extract width off by one         1060 disagreements
+condition hi ignores Z                      252 disagreements
+condition gt ignores Z                      237 disagreements
+condition 15 means never                    491 disagreements
+ccmp: failed condition leaves flags        2939 disagreements
+ccmp imm: immediate read as register       1263 disagreements
+csinc/csneg forget the increment           1154 disagreements
+csinv/csneg forget the inversion           1138 disagreements
+adc/sbc ignore the carry                   3178 disagreements
+udiv by zero gives all ones                 226 disagreements
+sdiv by zero gives -1                       226 disagreements
+sdiv rounds toward minus infinity           349 disagreements
+sdiv: most negative / -1 gives 0             43 disagreements
+smulh as umulh                              295 disagreements
+msub adds                                   887 disagreements
+movk clears the other quarters              617 disagreements
+movn as movz                                774 disagreements
+extr pairs the registers the other way     1261 disagreements
+cls counts the sign bit itself             1016 disagreements
+clz in 32-bit counts from bit 63            508 disagreements
+rev16 reverses the whole register           832 disagreements
+rev32 reverses the whole register           478 disagreements
+rbit as byte reversal                       774 disagreements
+adr drops the low two offset bits           320 disagreements
+adr offset not sign-extended                217 disagreements
+msr nzcv keeps bit 27                       140 disagreements
+mrs nzcv returns the flags in bits 3:0      233 disagreements
+bic/orn/eon do not invert                  5590 disagreements
+ror by immediate rotates left              1915 disagreements
+eor imm as orr imm                         1392 disagreements
+53 mutations, 0 not detected

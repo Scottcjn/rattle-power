@@ -1,0 +1,95 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- A second function compiled: `fn answer() -> u64 { 0x1122334455667788 }`, whose returned operand is a constant.
+-- `Fits` and its code only; A64Slice.Example has a function with its image, its seat and `Implements`. Any image
+-- that holds this code satisfies `Laid` by `laid_a64` in the same way.
+from A64Slice.Example use Compiling, example_declarations, example_places, example_start, or_else
+from A64Slice.Function use Fits, code_of, compiled_a64, fits_compiled
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Context use Context
+from RattleLanguage.Syntax use Function, constant, int, return, skip, u64, ◌⨾◌
+from RattleLanguage.Types use scalar
+from RattleMini.Control use plan_for
+from RattleMini.Frames use Plan
+from RattleMini.Statements.Calls use Passed, as_word, receive_all, word_at
+from RattleMini.Words use Command, skip as nothing
+from std.List use List, []
+from std.Option use none, some
+from std.Path use refl, ◌≡◌
+
+abbrev pub answer_f : Function
+answer_f = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [];
+  result = int u64;
+  variables = [];
+  body = return (constant (int u64) 0x1122334455667788) ⨾ skip;
+}
+
+abbrev pub answer_context : Context
+answer_context = record { declarations = example_declarations; environment = [] }
+
+-- upstream's plan, command and place
+pub answer_plan : Plan
+unfolding or_else
+answer_plan =
+    or_else (record { home = λ _. none; homes_end = 0; limit = 0; size = 0 })
+      (plan_for answer_context answer_f)
+
+pub answer_receiving : Command
+unfolding or_else
+answer_receiving = or_else nothing (receive_all answer_plan 0)
+
+pub answer_passed : Passed
+unfolding or_else
+answer_passed =
+    or_else (word_at 0) (as_word answer_context answer_plan (constant (int u64) 0x1122334455667788))
+
+pub answer_fits :
+    Fits example_places example_declarations answer_f
+      (record { id = 7; generic_args = [] })
+      example_start
+unfolding answer_plan answer_receiving answer_passed or_else Compiling
+answer_fits = record {
+  context = answer_context;
+  has_context = refl;
+  has_values = refl;
+  result = scalar (int u64);
+  has_result = refl;
+  is_a_word = refl;
+  bytes = 8;
+  has_size = refl;
+  plan = answer_plan;
+  has_plan = refl;
+  steps = [];
+  source = constant (int u64) 0x1122334455667788;
+  is_body = refl;
+  are_simple = tt;
+  receiving = answer_receiving;
+  receives = refl;
+  passed = answer_passed;
+  is_code = refl;
+  target = 8192;
+  has_overflow = refl;
+  is_near = tt;
+  is_small = omega;
+  quads = 1024;
+  starts = refl;
+  few_quads = omega;
+  over = 1021;
+  lands = refl;
+  is_close = omega;
+  short_receiving = omega;
+  short_body = omega;
+}
+
+-- the instruction words, as `antt nf` prints them
+pub answer_code : List ℕ
+answer_code = code_of answer_fits
+
+pub answer_compiled :
+    compiled_a64 example_places answer_context answer_plan answer_f example_start ≡ some answer_code
+unfolding answer_code answer_fits
+answer_compiled = fits_compiled answer_fits

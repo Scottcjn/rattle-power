@@ -1,0 +1,89 @@
+-- Copyright 2026 Elyan Labs
+-- Portions follow Rattle (commit 3237c149), Copyright 2026 Anthropic PBC, Apache-2.0.
+-- SPDX-License-Identifier: GPL-3.0-or-later AND Apache-2.0
+--
+-- What words and commands mean: a word is a number that depends on memory's bytes, and a
+-- command is a function from memory to memory.
+
+from PPC64.Core use Rights
+from PPC64.Exec use byte_count
+from PPC64.Memory use all_pass, load as read, stored
+from PPC64Words.Words use
+    Binary, Command, Word, above, add, and, below, binary, branch, choose, load, multiply, number,
+    or, skip, store, subtract, then, thread_pointer, xor
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.Path use ◌≡◌
+
+-- What stays the same while the code runs.
+pub record Frame : Type 0 where
+  pub pointer : ℕ  -- register 31
+  pub thread : ℕ  -- register 13
+
+abbrev pub wrap : ℕ → ℕ
+wrap n = n % 2 ^ 64
+
+abbrev pub negate : ℕ → ℕ
+negate a = wrap (2 ^ 64 - a)
+
+unfoldable pub apply : Binary → ℕ → ℕ → ℕ
+apply add a b = wrap (a + b)
+apply subtract a b = wrap (a + negate b)
+apply multiply a b = wrap (a * b)
+apply and a b = bit_and a b
+apply or a b = bit_or a b
+apply xor a b = bit_xor a b
+
+unfoldable pub value : Frame → (bytes : ℕ → ℕ) → Word → ℕ
+value frame _ (number n) = wrap n
+value frame _ (below offset) = frame.pointer - offset
+value frame _ (above offset) = frame.pointer + offset
+value frame _ thread_pointer = frame.thread
+value frame bytes (load w address) = read (byte_count w) (value frame bytes address) bytes
+value frame bytes (binary op a b) = apply op (value frame bytes a) (value frame bytes b)
+value frame bytes (choose test a b) =
+    cond (eqb (value frame bytes test) 0) (value frame bytes b) (value frame bytes a)
+
+unfoldable pub after : Frame → Command → (bytes : ℕ → ℕ) → ℕ → ℕ
+after frame skip bytes = bytes
+after frame (then first rest) bytes = after frame rest (after frame first bytes)
+after frame (branch test a b) bytes =
+    cond (eqb (value frame bytes test) 0) (after frame b bytes) (after frame a bytes)
+after frame (store w to a) bytes =
+    stored (byte_count w) (value frame bytes to) (value frame bytes a) bytes
+
+-- These bytes pass the test, and do not go around the top of the address space.
+pub record AllIn (test : ℕ → Bool) (start size : ℕ) : Type 0 where
+  pub pass : all_pass test size start ≡ true
+  pub is_low : start + size ≤ 2 ^ 64
+
+-- Computing the word reads only what it may.
+unfoldable pub CanCompute : Frame → Rights → (bytes : ℕ → ℕ) → Word → Type 0
+CanCompute frame rights _ (number n) = Unit
+CanCompute frame rights _ (below offset) = offset ≤ frame.pointer
+CanCompute frame rights _ (above offset) = frame.pointer + offset < 2 ^ 64
+CanCompute frame rights _ thread_pointer = Unit
+CanCompute frame rights bytes (load w address) =
+    CanCompute frame rights bytes address
+    × AllIn rights.readable (value frame bytes address) (byte_count w)
+CanCompute frame rights bytes (binary op a b) =
+    CanCompute frame rights bytes a × CanCompute frame rights bytes b
+CanCompute frame rights bytes (choose test a b) =
+    CanCompute frame rights bytes test
+    × (eqb (value frame bytes test) 0 ≡ false → CanCompute frame rights bytes a)
+    × (eqb (value frame bytes test) 0 ≡ true → CanCompute frame rights bytes b)
+
+-- Running the command reads and writes only what it may.
+unfoldable pub CanRun : Frame → Rights → (bytes : ℕ → ℕ) → Command → Type 0
+CanRun frame rights _ skip = Unit
+CanRun frame rights bytes (then first rest) =
+    CanRun frame rights bytes first × CanRun frame rights (after frame first bytes) rest
+CanRun frame rights bytes (branch test a b) =
+    CanCompute frame rights bytes test
+    × (eqb (value frame bytes test) 0 ≡ false → CanRun frame rights bytes a)
+    × (eqb (value frame bytes test) 0 ≡ true → CanRun frame rights bytes b)
+CanRun frame rights bytes (store w to a) =
+    CanCompute frame rights bytes to
+    × CanCompute frame rights bytes a
+    × AllIn rights.writable (value frame bytes to) (byte_count w)

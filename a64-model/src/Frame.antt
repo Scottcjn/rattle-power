@@ -1,0 +1,13 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Functions on A64: the code that enters and leaves a function, what it does in the model, and what it
+-- gives the compiler of A64.Up (the frame in X27, X28, X29).
+pub mod Code
+pub mod Runs
+pub mod Open
+pub mod Rest
+pub mod Whole
+pub mod Leaves
+pub mod Result
+pub mod Routines

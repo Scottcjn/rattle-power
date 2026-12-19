@@ -1,0 +1,222 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+--
+-- Modified by Elyan Labs, 2026-12-18: derived from rattle/bootstrap/backend/src/Statements/Calls.antt
+-- of Rattle (commit 3237c1496bb7566637d2bacf51c67d8c984d4e56). The structure and the names are
+-- upstream's. The code that each definition emits is new: it is written with the instructions of
+-- `RattleNative.Machine` and not with x86-64 instructions, the frame is linked through a link
+-- register, and jumps to the overflow routine go through the image register and not relative to
+-- the function.
+
+-- Calls, and the two ends of a function. Every value takes one word: itself, or its address.
+--
+-- With `fp` the frame pointer and `sp` the stack pointer as the function is entered:
+--
+--   fp = sp - 16      [fp] the caller's frame pointer, [fp + 8] the return address
+--   [fp + 16 + 8 * n] the arguments past the sixth, where the caller left them at its own sp
+--   below fp          as `Frames.antt` says, but the word at depth 8 is unused
+--   new sp = fp - plan.size - 256; the 256 bytes from it up are the temporaries, and a call's
+--   arguments past the sixth are written there after the last temporary is read
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌
+from Rattle.assembler.specs.Instructions use Bits64
+from Rattle.object.types use symbol-Runtime as Runtime
+from Rattle.x64_refinement.specs.Convention use padded
+from RattleDenotation.Context use Context, concrete
+from RattleLanguage.Options use bind, only_if, ◌>>=◌
+from RattleLanguage.Syntax use Operand, Ty, constant, copy, i128, u128
+from RattleLanguage.Types use Concrete, scalar
+from RattleMini.Code use Code, given, invalid, nothing, size_of, ◌++◌
+from RattleMini.Frames use Home, Plan, result_depth, spare_depth, temporary_bytes
+from RattleMini.Item use Item, Places, routine_item
+from RattleMini.Objects use object, size
+use RattleMini.Operands
+use RattleMini.Words as Words
+from RattleMini.Words use Command, Word, above, below, is_below, load, skip, subtract, ◌⨾◌
+use RattleNative.Machine as M
+from RattleNative.Risc use command_code, into, item_address, reg
+from native.Bool use leb, ltb
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub or_invalid : Option Code → Code
+or_invalid (some code) = code
+or_invalid none = invalid
+
+abbrev pub is_word : Concrete → Bool
+is_word (scalar (Ty.int u128)) = false
+is_word (scalar (Ty.int i128)) = false
+is_word (scalar _) = true
+is_word _ = false
+
+-- ---- Words that need only the register that they go to
+
+pub data Passed : Type 0 where
+  word_at address_at : (depth : ℕ) → Passed
+  a_number : ℕ → Passed
+
+pub put : (r : ℕ) → Passed → Code
+put r (word_at depth) = M.frame_below r depth ++ M.load_at Bits64 r r 0
+put r (address_at depth) = M.frame_below r depth
+put r (a_number n) = M.constant r (n % 2 ^ 64)
+
+-- A home is padded, so it has a whole word unless it is empty.
+pub word_in : Home → Passed
+word_in home = elim home.size [ zero ↦ a_number 0 | suc _ ↦ word_at home.depth ]
+
+pub keep_result : Home → Code
+keep_result home = elim home.size [
+  | zero ↦ nothing
+  | suc _ ↦ M.frame_below (reg 3) home.depth ++ M.store_at Bits64 M.result (reg 3) 0
+]
+
+-- An argument past the sixth goes on the stack, by work registers 6 and 7, which hold none.
+pub pass : (index : ℕ) → Passed → Code
+pass index it = elim (ltb index 6) [
+  | true ↦ put (M.argument index) it
+  | false ↦
+      put (reg 6) it ++ M.stack_to (reg 7) ++ M.store_at Bits64 (reg 6) (reg 7) (8 * (index - 6))
+]
+
+pub pass_all : (index : ℕ) → List Passed → Code
+pass_all _ [] = nothing
+pass_all index (first ∷ rest) = pass index first ++ pass_all (suc index) rest
+
+-- It keeps the result's register.
+pub leave : Code
+leave =
+    M.load_at Bits64 (reg 3) M.frame 8
+    ++ M.to_link (reg 3)
+    ++ M.move (reg 4) M.frame
+    ++ M.load_at Bits64 M.frame (reg 4) 0
+    ++ M.add_small (reg 4) (reg 4) 16
+    ++ M.to_stack (reg 4)
+    ++ M.return
+
+mod _ (places : Places) where
+  pub go_to : Item → Code
+  go_to item = item_address places M.callee_register item ++ M.jump_through M.callee_register
+
+  -- All the code of a function that isn't compiled.
+  pub stub : (start : ℕ) → Code
+  stub _ = go_to (routine_item Runtime.Overflow)
+
+  pub call_code : Plan → (target : Word) → List Passed → (result : Home) → Code
+  call_code plan target passed result =
+      given (leb (plan.limit + 8 * (length passed - 6)) plan.size) (into places target 0)
+      ++ M.move M.callee_register M.work
+      ++ pass_all 0 passed
+      ++ M.frame_below M.result_address result.depth
+      ++ M.call_through M.callee_register
+
+-- ---- Entering
+
+abbrev pub incoming : (index : ℕ) → Word
+incoming index = elim (ltb index 6) [
+  | true ↦ below (spare_depth index)
+  | false ↦ above (16 + 8 * (index - 6))
+]
+
+pub spill_registers : (count : ℕ) → Code
+spill_registers zero = nothing
+spill_registers (suc index) = spill_registers index ++ elim (ltb index 6) [
+  | true ↦
+      M.frame_below M.entry_pair (spare_depth index)
+      ++ M.store_at Bits64 (M.argument index) M.entry_pair 0
+  | false ↦ nothing
+]
+
+pub receive : (index : ℕ) → Home → Command
+receive index home = elim (is_word home.type) [
+  | true ↦ Words.copy home.size (below home.depth) (incoming index)
+  | false ↦ Words.copy home.size (below home.depth) (load Bits64 (incoming index))
+]
+
+pub receive_all : Plan → (count : ℕ) → Option Command
+receive_all _ zero = some skip
+receive_all plan (suc index) = do
+  earlier ← receive_all plan index
+  home ← plan.home index
+  some (earlier ⨾ receive index home)
+
+-- Until the arguments are in the frame, only the entry pair and the call register are written.
+pub prologue : Places → Plan → (parameters start : ℕ) → Code
+prologue places plan parameters _ =
+    let p = M.entry_pair in
+    let q = M.entry_pair + 1 in
+    let overflow = go_to places (routine_item Runtime.Overflow) in
+    M.stack_to p
+    ++ M.constant q (plan.size + 16 + temporary_bytes)
+    ++ M.binary_op subtract p
+    ++ M.move M.callee_register p
+    ++ M.move q M.limit
+    ++ M.binary_op is_below p
+    ++ M.branch_if_zero p (size_of overflow)
+    ++ overflow
+    ++ M.stack_to p
+    ++ M.sub_small p p 16
+    ++ M.to_stack M.callee_register  -- first, so that the two words below are never under the stack pointer
+    ++ M.store_at Bits64 M.frame p 0
+    ++ M.link_to q
+    ++ M.store_at Bits64 q p 8
+    ++ M.move M.frame p
+    ++ M.frame_below p result_depth
+    ++ M.store_at Bits64 M.result_address p 0
+    ++ spill_registers parameters
+    ++ or_invalid (bind (receive_all plan parameters) λ it. some (command_code places it))
+
+pub record Laid : Type 0 where
+  pub command : Command
+  pub passed : List Passed
+
+mod _ (context : Context) (plan : Plan) where
+  -- An operand that goes in a word.
+  pub as_word : Operand → Option Passed
+  as_word (copy local) = bind (plan.home local) λ home. only_if (is_word home.type) (word_in home)
+  as_word (constant ty bits) =
+      bind (concrete context ty) λ own. only_if (is_word own) (a_number bits)
+
+mod _ (context : Context) (plan : Plan) (places : Places) where
+  -- A constant that goes by address is written below `top`.
+  pub lay : List Operand → (top : ℕ) → Option Laid
+  lay [] _ = some (record { command = skip; passed = [] })
+  lay (first ∷ rest) top = elim (as_word context plan first) [
+    | some it ↦ bind (lay rest top) λ later. some (record later { passed = it ∷ later.passed })
+    | none ↦ elim first [
+      | copy local ↦ do
+        home ← plan.home local
+        later ← lay rest top
+        some (record later { passed = address_at home.depth ∷ later.passed })
+      | constant ty bits ↦ do
+        own ← concrete context ty
+        bytes ← size context.declarations own
+        depth ← only_if (leb (top + padded bytes) plan.limit) (top + padded bytes)
+        writes ← Operands.write context plan places (constant ty bits) (object (below depth) own)
+        later ← lay rest depth
+        some (record { command = writes ⨾ later.command; passed = address_at depth ∷ later.passed })
+    ]
+  ]
+
+  pub function_call :
+      (target : Word) → List Operand → (result : Home) (top : ℕ) → Option Code
+  function_call target arguments result top = bind (lay arguments top) λ laid. some (
+      command_code places laid.command
+      ++ call_code places plan target laid.passed result
+      ++ elim (is_word result.type) [ true ↦ keep_result result | false ↦ nothing ])
+
+  pub routine_call : Runtime → List Passed → (result : Home) → Code
+  routine_call routine passed result =
+      call_code places plan (Words.address_of (routine_item routine)) passed result
+      ++ keep_result result
+
+  -- `result` is the function's result type.
+  pub return_code : (result : Concrete) → Operand → Option Code
+  return_code result a = elim (is_word result) [
+    | true ↦ bind (as_word context plan a) λ it. some (put M.result it ++ leave)
+    | false ↦
+        bind
+          (Operands.write context plan places a (object (load Bits64 (below result_depth)) result))
+          λ writes. some (command_code places writes ++ leave)
+  ]

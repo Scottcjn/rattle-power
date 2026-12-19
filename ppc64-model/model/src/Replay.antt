@@ -1,0 +1,70 @@
+-- Copyright 2026 Elyan Labs
+-- SPDX-License-Identifier: GPL-3.0-or-later
+--
+-- Running the model against a recorded instruction: one word, put in memory at `cia` and
+-- fetched from there, from a recorded state, and a
+-- comparison with the recorded state after it. `tools/replay.py` writes the calls.
+
+from PPC64.Machine use Outcome, done, fault, step, stuck, system_call
+from PPC64.Memory use stored
+from PPC64.Core use Core, Profile, Rights
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌^◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+
+-- The architecture's XER: SO OV CA, OV32 CA32, and the digits 15 to 8 and 6 to 0.
+abbrev pub isa_3_0 : Profile
+isa_3_0 = record { xer_kept = 0xE00CFF7F; quotient_undefined = λ a b. 0 }
+
+-- As measured on POWER9 DD2.3 (pvr 004e 1203): `mtxer` also keeps the digits 17, 16 and 7.
+abbrev pub power9 : Profile
+power9 = record { xer_kept = 0xE00FFFFF; quotient_undefined = λ a b. 0 }
+
+unfoldable pub nth : List ℕ → ℕ → ℕ
+nth [] i = 0
+nth (x ∷ xs) zero = x
+nth (x ∷ xs) (suc i) = nth xs i
+
+unfoldable pub state_of : ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ → Core
+state_of w g cr xer lr ctr = record {
+  gpr = nth g; cr = cr; xer = xer; lr = lr; ctr = ctr; cia = 0x10000;
+  bytes = stored 4 0x10000 w (λ a. 0);
+}
+
+-- every address may be read, written and run
+abbrev pub open_rights : Rights
+open_rights = record { readable = λ a. true; writable = λ a. true; executable = λ a. true }
+
+-- whether the registers below n agree, leaving out those whose digit is set in `skip`
+unfoldable pub same_gprs : ℕ → ℕ → (ℕ → ℕ) → List ℕ → Bool
+same_gprs zero skip f g = true
+same_gprs (suc n) skip f g =
+    (eqb (skip / 2 ^ n % 2) 1 || eqb (f n) (nth g n)) && same_gprs n skip f g
+
+unfoldable pub same_under : ℕ → ℕ → ℕ → Bool
+same_under keep a b = eqb (bit_and a keep) (bit_and b keep)
+
+-- 0 if the states agree, else the sum of: 1 general registers, 2 CR, 4 XER, 8 LR, 16 CTR, 32 cia
+unfoldable pub difference : Core → ℕ → ℕ → ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+difference s skip cr_keep xer_keep g cr xer lr ctr =
+    cond (same_gprs 32 skip s.gpr g) 0 1
+      + cond (same_under cr_keep s.cr cr) 0 2
+      + cond (same_under xer_keep s.xer xer) 0 4
+      + cond (eqb s.lr lr) 0 8
+      + cond (eqb s.ctr ctr) 0 16
+      + cond (eqb s.cia 0x10004) 0 32
+
+unfoldable pub verdict : Outcome → ℕ → ℕ → ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+verdict (done s) skip cr_keep xer_keep g cr xer lr ctr =
+    difference s skip cr_keep xer_keep g cr xer lr ctr
+verdict (system_call lev s) skip cr_keep xer_keep g cr xer lr ctr = 64
+verdict (stuck s) skip cr_keep xer_keep g cr xer lr ctr = 128
+verdict (fault s) skip cr_keep xer_keep g cr xer lr ctr = 256
+
+-- word; state before; what not to compare (registers by digit, and the digits of CR and XER
+-- that are compared); state after
+unfoldable pub check :
+    Profile → ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+check p w g cr xer lr ctr skip cr_keep xer_keep g' cr' xer' lr' ctr' =
+    verdict (step p open_rights (state_of w g cr xer lr ctr)) skip cr_keep xer_keep g' cr' xer' lr' ctr'
