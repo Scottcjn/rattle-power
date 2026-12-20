@@ -442,3 +442,24 @@ float_to_integer single has_sign bits =
     elim single [ false ↦ 0x9E670020 | true ↦ 0x1E270020 ]
     ∷ float_convert_word single has_sign (eqb bits 64)
     ∷ elim (ltb bits 32) [ true ↦ narrowed_to has_sign bits | false ↦ [] ]
+
+-- FNEG and FABS change only the sign bit, including for zero and NaNs.
+pub float_neg : Bool → Option (List ℕ)
+float_neg false = some [ 0x9E670020, 0x1E614000, 0x9E660000 ]  -- fmov d0,x1; fneg d0,d0; fmov x0,d0
+float_neg true = some [ 0x1E270020, 0x1E214000, 0x1E260000 ]
+
+pub float_abs : Bool → Option (List ℕ)
+float_abs false = some [ 0x9E670020, 0x1E60C000, 0x9E660000 ]  -- fmov d0,x1; fabs d0,d0; fmov x0,d0
+float_abs true = some [ 0x1E270020, 0x1E20C000, 0x1E260000 ]
+
+-- Keep the sign of the second operand and insert the magnitude of the first.
+pub float_copy_sign : Bool → Option (List ℕ)
+float_copy_sign false = some [ 0xB340F822, 0xAA0203E0 ]  -- bfxil x2,x1,#0,#63; mov x0,x2
+float_copy_sign true = some [ 0x33007822, 0x2A0203E0 ]  -- bfxil w2,w1,#0,#31; mov w0,w2
+
+-- Load the addend from work register 2 (x3). FMADD rounds just once.
+pub float_mul_add : Bool → Option (List ℕ)
+float_mul_add false = some (joined (float_enter false)
+    (0x9E670062 ∷ 0x1F410800 ∷ float_leave false))  -- fmov d2,x3; fmadd d0,d0,d1,d2
+float_mul_add true = some (joined (float_enter true)
+    (0x1E270062 ∷ 0x1F010800 ∷ float_leave true))

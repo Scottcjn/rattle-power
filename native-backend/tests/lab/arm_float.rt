@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// AArch64: exercise both precisions, including the sign bit of zero.
+// (1 + e)(1 - e) - 1 rounds to zero if the multiply rounds separately.
+#![dialect(Rust)]
+
+#[inline(never)]
+fn check64(x: f64, e: f64) -> bool {
+    (-x).to_bits() == 0x8000000000000000
+        && (-x).abs().to_bits() == 0
+        && 3.5f64.copysign(-x) == -3.5
+        && (1.0 + e).mul_add(1.0 - e, -1.0) == -(e * e)
+}
+
+#[inline(never)]
+fn check32(x: f32, e: f32) -> bool {
+    (-x).to_bits() == 0x80000000
+        && (-x).abs().to_bits() == 0
+        && 3.5f32.copysign(-x) == -3.5
+        && (1.0 + e).mul_add(1.0 - e, -1.0) == -(e * e)
+}
+
+fn main() -> u8 {
+    if !check64(0.0, 1.0 / 134217728.0) { return 1; }
+    if !check32(0.0, 1.0 / 8192.0) { return 2; }
+    0
+}

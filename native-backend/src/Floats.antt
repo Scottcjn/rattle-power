@@ -10,9 +10,9 @@
 -- the rest uncompiled; its tests/first_programs use four more, which are here: an integer of up
 -- to 64 bits to a float (`x as f64`), a float to an integer of up to 64 bits (`x as u32`: toward
 -- zero, the nearest end of the range when outside it, 0 for a NaN), the square root, and
--- rounding to a whole number. `mul_add` and the 128-bit integers are still left out.
+-- rounding to a whole number. AArch64 also handles neg, abs, copy_sign and mul_add.
 --
--- The operands are bit patterns. They go in work registers 0 and 1, and `Machine` moves them to
+-- The operands are bit patterns. They go in work registers 0, 1 and (for mul_add) 2, and `Machine` moves them to
 -- float registers and the answer back to the result's register.
 --
 -- What may differ from x86-64: the bits of a NaN that an operation makes (x86-64 gives the
@@ -27,7 +27,7 @@ from RattleIeee.Float use Format, binary32, binary64
 from RattleLanguage.Options use ◌>>=◌
 from RattleLanguage.Syntax use
     BinaryOp, IntTy, Rvalue, Ty, UnaryOp, add, binary, cast, div, eq, ge, gt, le, lt, mul, ne,
-    rounding_cast, saturating_cast, sqrt, sub, to_whole, unary
+    rounding_cast, saturating_cast, sqrt, sub, to_whole, unary, neg, abs, copy_sign, mul_add
 from RattleLanguage.Value use is_signed, width
 from RattleLanguage.Types use Concrete, scalar
 from RattleMini.Code use Code, nothing, ◌++◌
@@ -62,6 +62,7 @@ instructions gt p = some (M.float_compare 2 p)
 instructions ge p = some (M.float_compare 3 p)
 instructions lt p = some (M.float_compare 4 p)
 instructions le p = some (M.float_compare 5 p)
+instructions copy_sign p = M.float_copy_sign p
 instructions _ _ = none
 
 -- A word of a home may have anything above the value's width.
@@ -103,8 +104,21 @@ unary_number (sqrt _) = some 0
 unary_number (to_whole _ rounding) = some (rounding_number rounding)
 unary_number _ = none
 
+abbrev unary_instructions : UnaryOp → Bool → Option (List ℕ)
+unary_instructions neg p = M.float_neg p
+unary_instructions (abs _) p = M.float_abs p
+unary_instructions op p = do
+  which ← unary_number op
+  some (M.float_unary which p)
+
 mod _ (context : Context) (plan : Plan) where
   unfoldable pub float_code : Rvalue → (result : Home) → Option Code
+  float_code (mul_add _ ty a b c) result = do
+    code ← concrete context ty >>= precision_of >>= M.float_mul_add
+    first ← as_word context plan a
+    second ← as_word context plan b
+    third ← as_word context plan c
+    some (put (reg 0) first ++ put (reg 1) second ++ put (reg 2) third ++ words code ++ keep_result result)
   float_code (binary op ty a b) result = do
     code ← concrete context ty >>= precision_of >>= instructions op
     first ← as_word context plan a
@@ -129,7 +143,7 @@ mod _ (context : Context) (plan : Plan) where
     some (put (reg 0) first ++ code ++ keep_result result)
   float_code (unary op ty a) result = do
     single ← concrete context ty >>= precision_of
-    which ← unary_number op
+    code ← unary_instructions op single
     first ← as_word context plan a
-    some (put (reg 0) first ++ words (M.float_unary which single) ++ keep_result result)
+    some (put (reg 0) first ++ words code ++ keep_result result)
   float_code _ _ = none

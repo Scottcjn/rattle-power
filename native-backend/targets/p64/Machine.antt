@@ -484,3 +484,15 @@ float_to_integer single has_sign bits =
     joined (float_enter_one single)
       (0xFC000000 ∷ to_integer_word has_sign bits ∷ 0x7C030066 ∷ 0x40830008 ∷ 0x38600000
         ∷ clamped has_sign bits)  -- fcmpu cr0,f0,f0; convert; mffprd r3,f0; bnu +8; li r3,0
+
+pub float_neg : Bool → Option (List ℕ)
+float_neg _ = none
+
+pub float_abs : Bool → Option (List ℕ)
+float_abs _ = none
+
+pub float_copy_sign : Bool → Option (List ℕ)
+float_copy_sign _ = none
+
+pub float_mul_add : Bool → Option (List ℕ)
+float_mul_add _ = none
