@@ -6,7 +6,8 @@
 -- Registers. SP is the stack pointer, and stays a multiple of 16. X29 is the frame pointer, X27
 -- holds the address of the executable's first byte, X28 the thread pointer and X26 the stack limit;
 -- compiled code never writes the last three. X1 to X8 are work registers: a word is computed in
--- X1, the second operand of an operator is in X2, and an operator may also write X16 and X17.
+-- X1 and the second operand is in X2. Floating-point mul_add reads its addend from X3.
+-- copy_sign overwrites X2 with the combined bits. Operators may also write X16 and X17.
 -- Arguments are in X0 to X5, a result in X0. A call goes through X9, with the address for a result
 -- that goes by address in X10. X9, X11 and X12 are free at a function's entry.
 --

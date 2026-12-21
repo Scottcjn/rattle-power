@@ -230,9 +230,13 @@ Every program was built for each target from the same MIR and the same sources, 
 | `neg` | the suite with one wrong expectation | it has to fail | 2 |
 | `atomics`, `hello_line`, `panic_unwrap`, `deep` | `tests/lab/` | the x86-64 build's output | 0, 3, 132, 133 |
 | `divz` | `tests/lab/`: `9 / 0` | SIGTRAP here, SIGFPE on x86-64 ("Left out") | 133 |
+| `arm_float` | `tests/lab/arm_float.rt` | Checks both signs of zero, sign copying in both directions and single rounding of fused multiply-add for f32 and f64. Only `a64` and macOS (`m64`) support these operations. POWER and MIPS still hit stubs. | 0 on AArch64 |
+| `affinity` | `tests/lab/affinity.rt` | Prints the number of CPUs allowed by Linux. Restricting the process to one and then two CPUs with `taskset` should print 1 and then 2. | 0 on Linux |
 
-The last nine come from stage 0's front end (`build-native.sh`), the others from the full compiler's. The targets'
-standard errors are the same too, byte for byte, panic messages included.
+The two new regression programs use the full front end and are outside the 47-program counts above.
+Of the original 47, the nine from `suite` through `divz` use stage 0's front end (`build-native.sh`).
+The rest use the full compiler's front end. Standard error matched byte for byte across targets
+in the original runs, including panic messages.
 
 **Functions that aren't compiled** ("stubs": they trap if called). One in `bank`, the same on every target, which upstream's own
 small backend for x86-64 leaves out too, and which `bank` never calls. The other programs have none.
@@ -535,12 +539,13 @@ benchmark. `floats` prints every NaN as `nan`, because the bits of a NaN may dif
 |---|---|---|
 | `bank` | 1 | 1 |
 | the other 25 `first_programs` and the nine above | 0 | 0 |
-| `listing_tool` (the whole front end as a program, 79 crates) | not built | 4 |
+| `listing_tool` (the whole front end as a program, 79 crates) | not built | 4 in round 3 |
 
 `bank`'s one is also left out by upstream's own small backend for x86-64 (**ran**: the same
 function, `callee 13897609943367572646` with the same arguments), and `bank` never calls it on
-the way to its expected output. Two of `listing_tool`'s four use floats (one of them with a 128-bit
-integer) and the other two are `mul_add`, for `f64` and `f32`.
+the way to its expected output. The `listing_tool` count records the original round 3 build.
+The AArch64 backend now emits FMADD for both `f64` and `f32`, so those two
+`mul_add` stubs no longer apply. The other two involved floating-point operations, one with a 128-bit integer.
 
 **The front end runs natively on ARM** (**ran**, M2 guest; `results/front-native-m2.txt`).
 `listing_tool` is upstream's whole front end, 79 crates, compiled by this backend to a 118 MB aarch64
