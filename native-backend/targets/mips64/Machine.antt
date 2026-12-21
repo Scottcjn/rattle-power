@@ -742,3 +742,15 @@ float_to_integer is_single has_sign bits =
             ∷ joined (constant_words 2 (2 ^ bits - 1)) (over E.bc1t rest [])) in
       E.dmtc1 0 f4 ∷ nop ∷ E.c_olt double f4 f0 ∷ E.ori 2 0 0 ∷ over E.bc1f most_test [] in
     all_stored (joined enter (elim has_sign [ true ↦ signed | false ↦ unsigned ]))
+
+pub float_neg : Bool → Option (List ℕ)
+float_neg _ = none
+
+pub float_abs : Bool → Option (List ℕ)
+float_abs _ = none
+
+pub float_copy_sign : Bool → Option (List ℕ)
+float_copy_sign _ = none
+
+pub float_mul_add : Bool → Option (List ℕ)
+float_mul_add _ = none

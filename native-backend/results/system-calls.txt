@@ -1,21 +1,21 @@
-54 rows, each with 3 numbers: all as in the headers
+55 rows, each with 3 numbers: all as in the headers
 
 301 names that a program may call; std makes 91 of them itself
-with a routine: 68 on the Linux targets, 56 on macOS
+with a routine: 69 on the Linux targets, 56 on macOS
 
-std calls these, and no Linux target has a routine: 48
+std calls these, and no Linux target has a routine: 47
   accept4 bind connect copy_file_range fcntl_dupfd_cloexec flock getpeername getsockname 
   getsockopt_broadcast getsockopt_error getsockopt_ip_multicast_loop getsockopt_ip_multicast_ttl 
   getsockopt_ip_ttl getsockopt_ipv6_multicast_loop getsockopt_nodelay getsockopt_rcvtimeo 
   getsockopt_sndtimeo getxattrat ioctl_fionbio ioctl_tcgets listen poll recvfrom recvfrom_no_address 
-  recvmsg rt_sigprocmask_block sched_getaffinity sendmsg sendto setsockopt_broadcast 
-  setsockopt_ip_add_membership setsockopt_ip_drop_membership setsockopt_ip_multicast_loop 
-  setsockopt_ip_multicast_ttl setsockopt_ip_ttl setsockopt_ipv6_add_membership 
-  setsockopt_ipv6_drop_membership setsockopt_ipv6_multicast_loop setsockopt_nodelay setsockopt_rcvtimeo 
-  setsockopt_reuseaddr setsockopt_sndtimeo setxattrat shutdown signalfd4 socket socketpair utimensat 
+  recvmsg rt_sigprocmask_block sendmsg sendto setsockopt_broadcast setsockopt_ip_add_membership
+  setsockopt_ip_drop_membership setsockopt_ip_multicast_loop setsockopt_ip_multicast_ttl
+  setsockopt_ip_ttl setsockopt_ipv6_add_membership setsockopt_ipv6_drop_membership
+  setsockopt_ipv6_multicast_loop setsockopt_nodelay setsockopt_rcvtimeo setsockopt_reuseaddr
+  setsockopt_sndtimeo setxattrat shutdown signalfd4 socket socketpair utimensat
 
-std calls these, and only macOS has no routine: 5
-  pipe2 preadv preadv2 pwritev pwritev2 
+std calls these, and only macOS has no routine: 6
+  pipe2 preadv preadv2 pwritev pwritev2 sched_getaffinity
 
 std doesn't, and no Linux target has a routine: 185
   accept accept4_no_address adjtimex cachestat capget capset chroot clock_adjtime clock_settime 

@@ -19,6 +19,11 @@ ADD, EOR, DMB; `targets/p64/Machine.antt`: the trap word, `bns`, `neg`, and for 
 `lbarx`/`lharx`/`lwarx`/`ldarx`, `stbcx.`/`sthcx.`/`stwcx.`/`stdcx.`, `add`, `cmpd`, `bne`) were
 written from memory of the public instruction formats and checked only by running them.
 
+Additional encodings in `targets/a64/Machine.antt` for both precisions:
+FNEG, FABS, BFXIL, FMADD and FMOV from X3 to D2 or W3 to S2. I assembled the
+mnemonics with GNU `as` and compared the words with `objdump -d` on AArch64 Linux.
+BFXIL inserts the low 63 or 31 bits and preserves the sign in the destination.
+
 Linux's system-call numbers (`src/Numbers.antt` and the numbers in
 `src/Runtime.antt`) are facts read from installed header files
 (`/usr/include/asm-generic/unistd.h` for aarch64, the `powerpc64le-linux-gnu` cross
@@ -53,6 +58,9 @@ proof siblings' convention restates facts read in `a64-model/README.md`; no text
 `patches/INDEX.md` (it names the siblings' patch files and does not contain them); `patches/0005-*.patch` (a diff, so it quotes
 lines of upstream's files; the new file in it, `library/std/src/fs/target.rt`, is lab text and
 carries no header yet, which upstream's tree would need before it could be offered).
+
+The additional regression programs `tests/lab/arm_float.rt` and `tests/lab/affinity.rt`
+are original tests under GPL-3.0-or-later.
 
 Added when MIPS and macOS were merged (2026-12-19), all new lab work, GPL-3.0-or-later: `tests/abi/calls.py` (it reads upstream's table
 of calls and Linux's headers when it runs, and contains neither), `results/run-set.sh`, `results/four-targets.py`,

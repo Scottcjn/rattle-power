@@ -43,6 +43,7 @@ rows = [
   row "writev" 146 66 5019, row "exit_group" 234 94 5205, row "getpid" 20 172 5038,
   row "gettid" 207 178 5178, row "getppid" 64 173 5108, row "getuid" 24 174 5100,
   row "geteuid" 49 175 5105, row "getgid" 47 176 5102, row "getegid" 50 177 5106,
+  row "sched_getaffinity" 223 123 5196,
   row "clock_gettime" 246 113 5222, row "clock_getres" 247 114 5223, row "nanosleep" 162 101 5034,
   row "clock_nanosleep" 248 115 5224, row "getrandom" 359 278 5313, row "dup" 41 23 5031,
   row "dup3" 316 24 5286, row "pipe2" 317 59 5287, row "fsync" 118 82 5072,

@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Linux: run under taskset with one CPU, then two. Expect 1, then 2.
+#![dialect(Rust)]
+
+fn main() -> u8 {
+    match std::thread::available_parallelism() {
+        Ok(n) => { println!("{}", n.get()); 0 }
+        Err(_) => 1,
+    }
+}

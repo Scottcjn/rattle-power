@@ -152,7 +152,7 @@ was exercised only by the ordinary tests passing with the larger frames.
 | `MapPages`, `UnmapPages`, `RemapPages` | pages for the heap | `mmap` 90 / 222, `munmap` 91 / 215, `mremap` 163 / 216 |
 | `Wait`, `Wake` | futexes, for locks | `futex` 221 / 98, `sched_yield` 158 / 124 |
 | `Settings`, `IgnoreAction` | data: the runtime's settings, the `SIG_IGN` action (upstream's bytes) | |
-| one routine for each call in `src/Numbers.antt` (54) and each older call that it rewrites (14) | arguments narrowed as upstream's table says, then the call | the table there has the numbers |
+| one routine for each call in `src/Numbers.antt` (55) and each older call that it rewrites (14) | arguments narrowed as upstream's table says, then the call | the table there has the numbers |
 
 Which of them has run: `tests/lab/calls.rt`, `kinds.rt`, `files_more.rt` and upstream's `tests/files` call most of the file
 routines, the clocks and the errors on each target. A row that no program calls is **inferred** to work.
@@ -162,19 +162,19 @@ routines, the clocks and the errors on each target. A row that no program calls 
 | | Linux targets | macOS |
 |---|---|---|
 | names of calls that upstream lets a program make | 301 | 301 |
-| with a routine here | 68 | 56 |
-| of the 91 that `std` makes itself, with a routine | 43 | 38 |
+| with a routine here | 69 | 56 |
+| of the 91 that `std` makes itself, with a routine | 44 | 38 |
 
-All 54 rows have the headers' numbers on the three Linux targets. What `std` calls and **no** target has: sockets (36 names), `ioctl`
+All 55 rows have the headers' numbers on the three Linux targets. What `std` calls and **no** target has: sockets (36 names), `ioctl`
 (2), `flock`, `fcntl_dupfd_cloexec`, `copy_file_range`, `getxattrat`, `setxattrat`, `utimensat` (a file's times), `poll`,
-`signalfd4`, `rt_sigprocmask_block` (signals), `sched_getaffinity` (the number of processors). macOS lacks `pipe2`, `preadv`, `preadv2`,
+`signalfd4` and `rt_sigprocmask_block` (signals). macOS lacks `sched_getaffinity`, `pipe2`, `preadv`, `preadv2`,
 `pwritev` and `pwritev2` too. `results/system-calls.txt` has the full lists. Starting another process isn't in that table.
 
 ## Left out, on purpose
 
 - **System calls outside `src/Numbers.antt`**: the section above. A function that names one traps as it starts.
-- **`mul_add`** and the floats of the 128-bit integers: not compiled, as in upstream's small
-  backend.
+- POWER and MIPS lack floating-point negation, absolute value, `copy_sign` and `mul_add`.
+  All targets still lack conversions between floats and 128-bit integers.
 - **Division by zero.** The x86-64 `div` faults (SIGFPE), and upstream's word language gives the
   division no meaning then (`CanApply divide b = 0 < b`, `bootstrap/proof/src/Machine/Meaning.antt:67`).
   `divdu`, `udiv` and MIPS's `ddivu` fault on nothing, so `Risc.operate` tests the divisor and traps (SIGTRAP),
@@ -230,9 +230,13 @@ Every program was built for each target from the same MIR and the same sources, 
 | `neg` | the suite with one wrong expectation | it has to fail | 2 |
 | `atomics`, `hello_line`, `panic_unwrap`, `deep` | `tests/lab/` | the x86-64 build's output | 0, 3, 132, 133 |
 | `divz` | `tests/lab/`: `9 / 0` | SIGTRAP here, SIGFPE on x86-64 ("Left out") | 133 |
+| `arm_float` | `tests/lab/arm_float.rt` | Checks both signs of zero, sign copying in both directions and single rounding of fused multiply-add for f32 and f64. Only `a64` and macOS (`m64`) support these operations. POWER and MIPS still hit stubs. | 0 on AArch64 |
+| `affinity` | `tests/lab/affinity.rt` | Prints the number of CPUs allowed by Linux. Restricting the process to one and then two CPUs with `taskset` should print 1 and then 2. | 0 on Linux |
 
-The last nine come from stage 0's front end (`build-native.sh`), the others from the full compiler's. The targets'
-standard errors are the same too, byte for byte, panic messages included.
+The two new regression programs use the full front end and are outside the 47-program counts above.
+Of the original 47, the nine from `suite` through `divz` use stage 0's front end (`build-native.sh`).
+The rest use the full compiler's front end. Standard error matched byte for byte across targets
+in the original runs, including panic messages.
 
 **Functions that aren't compiled** ("stubs": they trap if called). One in `bank`, the same on every target, which upstream's own
 small backend for x86-64 leaves out too, and which `bank` never calls. The other programs have none.
@@ -535,12 +539,13 @@ benchmark. `floats` prints every NaN as `nan`, because the bits of a NaN may dif
 |---|---|---|
 | `bank` | 1 | 1 |
 | the other 25 `first_programs` and the nine above | 0 | 0 |
-| `listing_tool` (the whole front end as a program, 79 crates) | not built | 4 |
+| `listing_tool` (the whole front end as a program, 79 crates) | not built | 4 in round 3 |
 
 `bank`'s one is also left out by upstream's own small backend for x86-64 (**ran**: the same
 function, `callee 13897609943367572646` with the same arguments), and `bank` never calls it on
-the way to its expected output. Two of `listing_tool`'s four use floats (one of them with a 128-bit
-integer) and the other two are `mul_add`, for `f64` and `f32`.
+the way to its expected output. The `listing_tool` count records the original round 3 build.
+The AArch64 backend now emits FMADD for both `f64` and `f32`, so those two
+`mul_add` stubs no longer apply. The other two involved floating-point operations, one with a 128-bit integer.
 
 **The front end runs natively on ARM** (**ran**, M2 guest; `results/front-native-m2.txt`).
 `listing_tool` is upstream's whole front end, 79 crates, compiled by this backend to a 118 MB aarch64
@@ -561,7 +566,7 @@ programs are as trustworthy as the tests above, and a test of a thread program i
 about its races. The byte counts in the next section are of round 2's sources and were not
 taken again.
 
-**Known limits.** 234 of the 302 system-call names in the libraries have no routine; no `mul_add`
+**Known limits at the time of round 3.** 234 of the 302 system-call names in the libraries have no routine; no `mul_add`
 and no floats of 128-bit integers; nothing tested on other machines, page sizes or kernels.
 
 **Older executables.** 15 of the 26 `first_programs` executables were built before the last change
